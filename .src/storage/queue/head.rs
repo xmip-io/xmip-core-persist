@@ -76,15 +76,21 @@ fn a_head_read_where_it_is_answers_as_the_range_does_whatever_its_queue_holds() 
     assert!(alike(&node, 8), "the third claimed by another node");
     settled(&node, 1);
     assert!(
-        !alike(&node, 8),
-        "the first settled: none held where the first is kept"
+        alike(&node, 8),
+        "the first settled: the first kept one past it, the next read where it is"
     );
     settled(&node, 4);
-    assert!(!alike(&node, 8), "the fourth settled out of turn");
+    assert!(
+        alike(&node, 8),
+        "the fourth settled out of turn: the first kept where it was"
+    );
     settled(&node, 2);
     clock.pass(LEASE * 2);
     settled(&node, 3);
-    assert!(!alike(&node, 8), "two left, the first kept where it was");
+    assert!(
+        !alike(&node, 8),
+        "two left, the first kept where the fourth was: none held there"
+    );
     for id in [5, 6] {
         settled(&node, id);
     }

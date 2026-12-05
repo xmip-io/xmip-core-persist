@@ -23,8 +23,9 @@
 //! that index from its place, and then a read of each entry it finds; a
 //! gap is never read. The queue's first place is found when a read asks
 //! for it, by the same range; the one writer never walks a gap to move it:
-//! what it keeps as the first is a place no entry is held before, moved to
-//! the next once the queue is emptied. An embedded store made before the
+//! what it keeps as the first is a place no entry is held before, moved one
+//! past the entry there as that is taken out (2026-12-05) and to the next
+//! once the queue is emptied. An embedded store made before the
 //! index lacks it, and before the first release nothing migrates it.
 
 use codec::cursor::Cursor;
@@ -198,9 +199,18 @@ pub(crate) fn take_out<R: Engine>(
     let mut places = places(store, batch, kinds, queue)?;
     places.count = places.count.saturating_sub(1);
     if places.count == 0 {
-        // Empty: its first is its next. Otherwise it stays where it is, a
-        // place none is held before, and a read finds the first.
+        // Empty: its first is its next.
         places.first = places.next;
+    } else if sequence == places.first {
+        // Its first taken out, as a sequence's head and a queue taken in
+        // its order are: the place after it is one none is held before,
+        // and a read starts there rather than walking every place taken
+        // out since the queue was last empty, which a store keeps marked
+        // until it compacts them (2026-12-05, open problem 328: a burst
+        // of 2,000 files in order spent two thirds of its processor time
+        // so). Taken out of turn, it stays where it is, and a read finds
+        // the first; the writer walks no gap.
+        places.first = sequence.saturating_add(1);
     }
     batch.put(
         kinds.places,
@@ -406,7 +416,11 @@ mod tests {
         );
         store.apply_indexed(&changes, &entries).expect("written");
         let left = places(&store, &Batch::empty(0), KINDS, QUEUE).expect("places");
-        assert_eq!((left.first, left.count), (0, 1), "kept where it was");
+        assert_eq!(
+            (left.first, left.count),
+            (1, 1),
+            "moved past its first, never to the end of the gap"
+        );
         counted.read();
         let (places, entries) = page(&store, KINDS, QUEUE, 0, 10).expect("a page");
         assert_eq!((places.first, sequences(&entries)), (GAP, vec![GAP]));
@@ -419,5 +433,19 @@ mod tests {
         store.apply_indexed(&changes, &entries).expect("written");
         let (places, _) = page(&store, KINDS, QUEUE, 0, 10).expect("emptied");
         assert_eq!((places.first, places.count), (GAP + 1, 0));
+    }
+
+    #[test]
+    fn one_taken_out_of_turn_leaves_the_first_where_it_is() {
+        let counted = Counted::default();
+        let store = queue(&counted, &[0, GAP], GAP + 1);
+        let (changes, entries) = taken_out(&store, GAP);
+        store.apply_indexed(&changes, &entries).expect("written");
+        let left = places(&store, &Batch::empty(0), KINDS, QUEUE).expect("places");
+        assert_eq!((left.first, left.count), (0, 1), "the oldest still held");
+        counted.read();
+        let (places, entries) = page(&store, KINDS, QUEUE, 0, 1).expect("its head");
+        assert_eq!((places.first, sequences(&entries)), (0, vec![0]));
+        assert_eq!(counted.read(), (2, 0), "its places and its head; no range");
     }
 }
