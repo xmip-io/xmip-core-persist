@@ -5,10 +5,11 @@ generator, `Uuid::now_v7()` behind `xmip-core`'s `id.rs`, and every record
 Xmip Storage keeps is keyed by one.
 
 **The engine does not see this key.** ADR-0063 encrypts everything Xmip
-stores, and `EncryptedStore` hands an engine HMAC-SHA-256 of a record's kind
-and key, not the key itself, so a record's name does not leak. A keyed hash
-does not keep order: what follows about appending and range scans holds for
-the identifier, not for what RocksDB or SQLite is keyed by. A scan by time
+stores, and `EncryptedStore` hands an engine keyed BLAKE3 of a record's kind
+and key (ADR-0063, amendment 2026-11-02), not the key itself, so a record's
+name does not leak. A keyed hash does not keep order: what follows about
+appending and range scans holds for the identifier, not for what RocksDB or
+SQLite is keyed by. A scan by time
 reads an index of its own, whose entry's key is the one engine key not
 hashed, so it sorts (`EncryptedStore::apply_indexed`,
 `EncryptedStore::scan_index`). That is the cost the owner's requirement
