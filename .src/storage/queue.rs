@@ -237,13 +237,18 @@ pub(crate) fn remember(batch: &mut Batch<'_>, kinds: Kinds, (queue, about): (u12
 /// first — one ordered range of its index from that place, and a read of
 /// each entry the range finds. A place taken out is in no index, so a gap
 /// is never read. The first is the first the range finds where the read
-/// starts at the kept first; past it, a range of one from there finds it.
+/// starts at the kept first; read from past it, it is the kept first,
+/// before which no entry is held, and no range looks for the first: one
+/// would walk every place taken out of turn since, once for every place
+/// read, which a burst of 20,000 files side by side on a disk did with
+/// three fifths of its processor time (2026-12-06, open problem 329).
 ///
-/// **A head is read where it is** (2026-11-17). One entry asked for from
-/// the kept first — a sequence's head (`XmipStorage::read_head`) — is read
-/// at that place first: no entry is held before it, so one held there is
-/// the first, and no range is read. Only where none is held there, a place
-/// taken out ahead of the rest, is the range read.
+/// **One entry is read where it is** (2026-11-17; past the first,
+/// 2026-12-06). One entry asked for — a sequence's head from the kept
+/// first (`XmipStorage::read_head`), or the Message a send claimed at its
+/// own place (`XmipStorage::read_claimed`) — is read at that place first:
+/// one held there is the one a range from there would find, and no range
+/// is read. Only where none is held there is the range read.
 pub(crate) fn page<R: Engine>(
     store: &EncryptedStore<R>,
     kinds: Kinds,
@@ -263,10 +268,9 @@ pub(crate) fn page<R: Engine>(
     }
     let at = from.max(places.first);
     if most == 1
-        && at == places.first
-        && let Some(head) = view.get(kinds.entry, &entry_key(queue, at))?
+        && let Some(entry) = view.get(kinds.entry, &entry_key(queue, at))?
     {
-        return Ok((places, vec![head]));
+        return Ok((places, vec![entry]));
     }
     scanned(&view, (kinds, queue), places, (at, most))
 }
@@ -285,13 +289,15 @@ fn scanned<R: Engine>(
     } else {
         placed_from(view, kinds, queue, at, most)?
     };
-    let first = match found.first() {
-        Some(&(sequence, _)) if at == places.first => Some(sequence),
-        _ => placed_from(view, kinds, queue, places.first, 1)?
-            .first()
-            .map(|&(sequence, _)| sequence),
-    };
-    places.first = first.unwrap_or(places.next);
+    if at == places.first {
+        let first = match found.first() {
+            Some(&(sequence, _)) => Some(sequence),
+            None => placed_from(view, kinds, queue, at, 1)?
+                .first()
+                .map(|&(sequence, _)| sequence),
+        };
+        places.first = first.unwrap_or(places.next);
+    }
     let mut entries = Vec::with_capacity(found.len());
     for (sequence, _) in found {
         // Written and taken out with its entry, an index entry finds one;
@@ -359,8 +365,8 @@ mod tests {
         assert_eq!((places.first, entries.len()), (0, 0));
         assert_eq!(
             counted.read(),
-            (1, 2),
-            "its places; a range, and one for its first"
+            (1, 1),
+            "its places and a range; the kept first, no range for it"
         );
     }
 
@@ -396,12 +402,31 @@ mod tests {
         assert_eq!(sequences(&entries), [GAP]);
         assert_eq!(
             counted.read(),
-            (2, 2),
-            "one entry; a range, and one for its first"
+            (2, 1),
+            "its places and one entry; one range, none for its first"
         );
         let (_, entries) = page(&store, KINDS, QUEUE, GAP + 1, 10).expect("past it");
         assert_eq!(entries.len(), 0);
         counted.read();
+    }
+
+    /// A Message a send claimed is read at its own place, as a head is:
+    /// past the first, across whatever was taken out of turn before it,
+    /// no range is read (2026-12-06, open problem 329).
+    #[test]
+    fn one_entry_past_the_first_is_read_where_it_is_and_the_kept_first_said() {
+        let counted = Counted::default();
+        let store = queue(&counted, &[0, GAP], GAP + 1);
+        let (places, entries) = page(&store, KINDS, QUEUE, GAP, 1).expect("its place");
+        assert_eq!((places.first, sequences(&entries)), (0, vec![GAP]));
+        assert_eq!(counted.read(), (2, 0), "its places and its entry; no range");
+        let (places, entries) = page(&store, KINDS, QUEUE, 1, 1).expect("none there");
+        assert_eq!((places.first, sequences(&entries)), (0, vec![GAP]));
+        assert_eq!(
+            counted.read(),
+            (3, 1),
+            "its places, the place asked and the entry found; one range"
+        );
     }
 
     #[test]

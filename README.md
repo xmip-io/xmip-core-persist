@@ -96,10 +96,12 @@ and 9).
   (`held_place`, `dead_message_place`, `failed_message_place`; on a server,
   the table's primary key), written and taken out with each entry: a page
   is one ordered range from its place, a gap never read, and the queue's
-  first place is found by the read that asks for it, never by the writer
-  walking a gap — a sequence's head, one entry from the kept first, is
-  read at that place and the range only where none is held there
-  (`queue::page`; ADR-0018, amendment 2026-11-17) (open problem 40;
+  first place is found by a read from its kept first, never by the writer
+  walking a gap, nor by a read from past it, which says the kept first — one
+  entry asked for, a sequence's head from the kept first or a Message at
+  its own place, is read at that place and the range only where none is
+  held there (`queue::page`; ADR-0018, amendments 2026-11-17 and
+  2026-12-06) (open problem 40;
   ADR-0013, amendment 2026-10-19; an
   embedded store made before it lacks the index, and nothing migrates it
   before the first release); read a Send Port's queue by when each is due
