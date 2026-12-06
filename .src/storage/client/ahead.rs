@@ -93,7 +93,7 @@ pub(super) mod tests {
     use xcore::{JourneyId, MessageId};
 
     use crate::fixture::{Hooked, Hooks, Memory};
-    use crate::storage::authority::Authority;
+    use crate::storage::authority::{Authority, nodes};
     use crate::storage::client::PASS_OVER;
     use crate::storage::{
         Embedded, JourneyFacts, JourneyRecord, StorageClient, StorageServer, XmipStorage,
@@ -121,7 +121,8 @@ pub(super) mod tests {
         let node: Arc<dyn XmipStorage> = Arc::new(node.expect("opened"));
         let authority = Authority::new();
         let listener = TcpListener::bind("127.0.0.1:0").expect("bound");
-        let server = StorageServer::start(node, listener, &authority.issue(&authority));
+        let presented = authority.issue(&authority);
+        let server = StorageServer::start(node, listener, &presented, &nodes());
         let server = server.expect("served");
         let at = [server.address().to_string()];
         let identity = authority.issue(&authority);

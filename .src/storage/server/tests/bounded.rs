@@ -21,7 +21,7 @@ use super::super::accepting::{Accepting, accept};
 use super::super::{ALPN, LISTENER, Serving, StorageServer};
 use super::{BOUND, node, storage};
 use crate::storage::XmipStorage;
-use crate::storage::authority::Authority;
+use crate::storage::authority::{Authority, nodes};
 
 /// How long a test waits on a peer the server holds to see it held.
 const SHORT: Duration = Duration::from_millis(300);
@@ -33,7 +33,7 @@ fn bounded(limits: Limits) -> (StorageServer, Authority) {
     let authority = Authority::new();
     let listener = TcpListener::bind("127.0.0.1:0").expect("bound");
     let identity = authority.issue(&authority);
-    let server = StorageServer::start(storage(), listener, &identity).expect("served");
+    let server = StorageServer::start(storage(), listener, &identity, &nodes()).expect("served");
     server.limit(limits);
     (server, authority)
 }
@@ -142,6 +142,7 @@ fn a_failed_accept_is_asked_again_after_a_pause_never_at_once() {
         serving: Arc::new(Serving {
             storage: storage(),
             node: None,
+            nodes: nodes(),
             peers: Arc::default(),
             waiters: Arc::default(),
         }),

@@ -12,7 +12,7 @@ use xcore::JourneyId;
 use super::{Bootstrap, StorageNode, Timings};
 use crate::Engine;
 use crate::fixture::{Hooked, Hooks, Memory};
-use crate::storage::authority::Authority;
+use crate::storage::authority::{Authority, nodes};
 use crate::storage::{JourneyFacts, JourneyRecord, StorageClient, StorageServer, XmipStorage};
 
 fn timings() -> Timings {
@@ -63,7 +63,8 @@ fn served_by(
     presenting(own, at, &authority.issue(authority), timings)
 }
 
-/// [`served_by`], presenting `identity` to the others and to whoever asks.
+/// [`served_by`], presenting `identity` to the others and to whoever asks,
+/// each a node of [`nodes`].
 fn presenting(
     own: &Own,
     (listener, listed): (TcpListener, &[String]),
@@ -76,7 +77,7 @@ fn presenting(
     );
     let node = StorageNode::new(own.engines.clone(), keys, listed, identity, timings)
         .expect("a Storage node");
-    let server = StorageServer::several(&node, listener, identity).expect("served");
+    let server = StorageServer::several(&node, listener, identity, &nodes()).expect("served");
     (node, server)
 }
 

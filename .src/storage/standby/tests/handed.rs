@@ -4,13 +4,14 @@
 //! Xmip's own mutual TLS on loopback.
 
 use super::*;
+use crate::storage::authority::NODE;
 
 /// The Storage node of `listed` at `listener`, presenting a certificate
-/// naming `node`, served and started.
+/// naming `node`, one of the cluster's `nodes`, served and started.
 fn named(
     own: &Own,
     (listener, listed): (TcpListener, &[String]),
-    (authority, node): (&Authority, &str),
+    (authority, node, nodes): (&Authority, &str, &[String]),
 ) -> (Arc<StorageNode>, StorageServer) {
     let identity = authority.issue_node(authority, node);
     let keys = (
@@ -19,7 +20,7 @@ fn named(
     );
     let storage = StorageNode::new(own.engines.clone(), keys, listed, &identity, timings())
         .expect("a Storage node");
-    let server = StorageServer::several(&storage, listener, &identity).expect("served");
+    let server = StorageServer::several(&storage, listener, &identity, nodes).expect("served");
     (storage, server)
 }
 
@@ -28,15 +29,21 @@ fn a_primary_counts_what_it_hands_each_standby_by_the_node_its_certificate_names
     let authority = Authority::new();
     let cluster = configure::fixture::test_cluster();
     let [first_node, second_node] = [0, 1].map(|at| cluster.node(at).name.clone());
+    // The two Storage nodes, and the node whose client writes to them.
+    let nodes = [first_node.clone(), second_node.clone(), NODE.to_string()];
     let (mut bound, listed) = listeners(2);
     let second_listener = bound.pop().expect("two");
     let first_listener = bound.pop().expect("one");
     let (first, second) = (Own::new(), Own::new());
-    let (one, one_server) = named(&first, (first_listener, &listed), (&authority, &first_node));
+    let (one, one_server) = named(
+        &first,
+        (first_listener, &listed),
+        (&authority, &first_node, &nodes),
+    );
     let (two, two_server) = named(
         &second,
         (second_listener, &listed),
-        (&authority, &second_node),
+        (&authority, &second_node, &nodes),
     );
     for storage in [&one, &two] {
         storage.start(Duration::from_secs(5)).expect("started");
@@ -64,7 +71,11 @@ fn a_primary_counts_what_it_hands_each_standby_by_the_node_its_certificate_names
     }
     // Started again empty, the same node: copied whole, then each write.
     let listener = TcpListener::bind(&listed[1]).expect("bound again");
-    let (late, late_server) = named(&Own::new(), (listener, &listed), (&authority, &second_node));
+    let (late, late_server) = named(
+        &Own::new(),
+        (listener, &listed),
+        (&authority, &second_node, &nodes),
+    );
     late.start(Duration::from_secs(5)).expect("started");
     let caught_up = || {
         one.followers()

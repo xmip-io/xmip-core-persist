@@ -12,7 +12,7 @@ use secret::{Held, KekName};
 use super::*;
 use crate::fixture::Memory;
 use crate::fixture::crowd::{Node, node};
-use crate::storage::authority::Authority;
+use crate::storage::authority::{Authority, nodes};
 use crate::storage::client::{PASS_OVER, TIMEOUT};
 use crate::storage::{Position, StorageClient, StorageServer, Waiter, XmipStorage};
 
@@ -296,8 +296,8 @@ fn served(identity: impl Fn(&Authority) -> tls::Identity) -> (StorageServer, Sto
     let storage: Arc<dyn XmipStorage> = Arc::new(opened);
     let authority = Authority::new();
     let listener = TcpListener::bind("127.0.0.1:0").expect("bound");
-    let server =
-        StorageServer::start(storage, listener, &authority.issue(&authority)).expect("served");
+    let presented = authority.issue(&authority);
+    let server = StorageServer::start(storage, listener, &presented, &nodes()).expect("served");
     let at = [server.address().to_string()];
     let client = StorageClient::new(&at, &identity(&authority), TIMEOUT, PASS_OVER).expect("one");
     (server, client)

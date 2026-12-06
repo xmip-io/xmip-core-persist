@@ -351,7 +351,7 @@ mod tests {
         Publication, Replay, Replayed, StorageServer, StreamChunk, XmipStorage,
     };
 
-    use crate::storage::authority::Authority;
+    use crate::storage::authority::{Authority, nodes};
 
     fn storage() -> Arc<dyn XmipStorage> {
         let keys = Held::new(secret::fixture::Memory::default());
@@ -368,7 +368,7 @@ mod tests {
 
     fn serve(storage: &Arc<dyn XmipStorage>, identity: &tls::Identity) -> StorageServer {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-        StorageServer::start(Arc::clone(storage), listener, identity).expect("served")
+        StorageServer::start(Arc::clone(storage), listener, identity, &nodes()).expect("served")
     }
 
     fn journey(body: &[u8]) -> JourneyRecord {
@@ -1041,6 +1041,38 @@ mod tests {
             behind.read_journey(journey(b"").journey).expect("read"),
             None
         );
+        server.stop();
+    }
+
+    /// A node's certificate under the anchors, issued to a name that is
+    /// none of the cluster's nodes, asks Xmip Storage nothing (ADR-0034,
+    /// amendment 2026-12-06). Until 2026-12-06 it was admitted as a node,
+    /// and the cluster's authority issued one to any client on the premises
+    /// that proved a name.
+    #[test]
+    fn a_node_certificate_naming_none_of_the_cluster_s_nodes_asks_xmip_storage_nothing() {
+        let authority = Authority::new();
+        let behind = storage();
+        let server = serve(&behind, &authority.issue(&authority));
+        let at = [server.address().to_string()];
+        let stranger = authority.issue_node(&authority, "thief.example");
+        let stranger = StorageClient::new(&at, &stranger, TIMEOUT, PASS_OVER).expect("client");
+        let name = xcore::SecretName::new("partner-x").expect("a name");
+        let refused = stranger.read_secret(&name).expect_err("none of its nodes");
+        assert!(refused.to_string().contains("may not read"), "{refused}");
+        assert!(
+            stranger
+                .write_journey(&journey(b"from a stranger"))
+                .is_err()
+        );
+        assert_eq!(
+            behind.read_journey(journey(b"").journey).expect("read"),
+            None
+        );
+        let node = StorageClient::new(&at, &authority.issue(&authority), TIMEOUT, PASS_OVER)
+            .expect("client");
+        node.write_journey(&journey(b"from a node"))
+            .expect("a node of the cluster writes");
         server.stop();
     }
 

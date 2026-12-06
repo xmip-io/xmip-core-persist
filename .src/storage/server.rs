@@ -91,9 +91,10 @@ pub struct StorageServer {
 }
 
 impl StorageServer {
-    /// Serve `storage` to every node that connects to `listener` and
-    /// presents a certificate reaching `identity`'s anchors, presenting
-    /// `identity`'s own.
+    /// Serve `storage` to every node of the cluster's `nodes` that connects
+    /// to `listener` and presents a certificate reaching `identity`'s
+    /// anchors, issued to the node (`admitted`), presenting `identity`'s
+    /// own.
     ///
     /// # Errors
     ///
@@ -103,10 +104,12 @@ impl StorageServer {
         storage: Arc<dyn XmipStorage>,
         listener: TcpListener,
         identity: &tls::Identity,
+        nodes: &[String],
     ) -> Result<Self, PersistError> {
         let serving = Serving {
             storage,
             node: None,
+            nodes: nodes.to_vec(),
             peers: Arc::default(),
             waiters: Arc::default(),
         };
@@ -114,9 +117,9 @@ impl StorageServer {
     }
 
     /// Serve `node`, one Storage node of several, as [`StorageServer::start`]
-    /// serves one: its operations while it is the primary, and to the other
-    /// Storage nodes what it is now and, while primary, its writes
-    /// (`super::standby`).
+    /// serves one to the cluster's `nodes`: its operations while it is the
+    /// primary, and to the other Storage nodes what it is now and, while
+    /// primary, its writes (`super::standby`).
     ///
     /// # Errors
     ///
@@ -125,10 +128,12 @@ impl StorageServer {
         node: &Arc<StorageNode>,
         listener: TcpListener,
         identity: &tls::Identity,
+        nodes: &[String],
     ) -> Result<Self, PersistError> {
         let serving = Serving {
             storage: node.served(),
             node: Some(Arc::clone(node)),
+            nodes: nodes.to_vec(),
             peers: Arc::default(),
             waiters: Arc::default(),
         };
@@ -247,6 +252,9 @@ impl Drop for StorageServer {
 struct Serving {
     storage: Arc<dyn XmipStorage>,
     node: Option<Arc<StorageNode>>,
+    /// The cluster's nodes, the only callers it admits as nodes
+    /// (`admitted`).
+    nodes: Vec<String>,
     /// What each node that called it asked of it (`counted`).
     peers: Arc<Peers>,
     /// The waits on queues it holds, each ended by its token or as the
@@ -319,7 +327,7 @@ fn serve(
         // Read once the first request is, so a connection that asks
         // nothing is counted against no node.
         let ((who, standing), counted) = proven.get_or_insert_with(|| {
-            let (who, standing) = caller(&watched.guarded);
+            let (who, standing) = caller(&watched.guarded, &serving.nodes);
             let counted = serving.peers.of(who.as_deref(), standing);
             ((who, standing), counted)
         });

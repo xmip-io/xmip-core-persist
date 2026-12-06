@@ -12,7 +12,7 @@ use xmip_core_persist::fixture::Memory;
 use xmip_core_persist::storage::standby::Timings;
 use xmip_core_persist::storage::{StorageNode, StorageServer, UNWAITED, WRITER_KEPT};
 
-use super::authority::Authority;
+use super::authority::{Authority, nodes};
 
 /// A Storage node and its server.
 pub type Served = (Arc<StorageNode>, StorageServer);
@@ -62,7 +62,7 @@ pub fn served(
     );
     let node = StorageNode::new(own.engines.clone(), keys, listed, &identity, timings)
         .expect("a Storage node");
-    let server = StorageServer::several(&node, listener, &identity).expect("served");
+    let server = StorageServer::several(&node, listener, &identity, &nodes()).expect("served");
     (node, server)
 }
 

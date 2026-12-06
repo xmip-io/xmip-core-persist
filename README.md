@@ -396,7 +396,14 @@ and 9).
   each a frame of `xmip-core-library-net`'s (`net::frame`) holding the
   record in its one binary form, `xmip-core-library-codec`'s
   `codec::form::Form`, the form either database seals it in; a thread per
-  connection, synchronous. Its listener is bounded as every listener of
+  connection, synchronous. It admits as a node only a certificate that
+  authenticates servers too and whose common name is one of the cluster's
+  nodes, the list its node's slice carries and the server is started with
+  (`StorageServer::start` and `several`, `server/admitted.rs`, compared by
+  `tls::Name::one_of`; ADR-0034, amendment 2026-12-06); any other asks it
+  nothing. Until 2026-12-06 any certificate of the cluster's authority that
+  authenticated servers was a node's, and the authority issued one to any
+  client on the premises that proved a name. Its listener is bounded as every listener of
   Xmip's own parts is (`net::accepting`, `tls::bounded`;
   `storage/server/accepting.rs`): at most `[tuning] storage_connections`
   at once (1,024), `storage_handshakes` of them in their handshake (64),

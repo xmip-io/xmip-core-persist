@@ -112,7 +112,7 @@ impl Peers {
 
 #[cfg(test)]
 mod tests {
-    use super::super::admitted::{NODE, PERSON};
+    use super::super::admitted::{NODE, OTHER};
     use super::*;
     use crate::storage::record::Claim;
     use xcore::JourneyId;
@@ -141,7 +141,7 @@ mod tests {
             .of(Some("O=Xmip,CN=edge-01"), NODE)
             .expect("a node is counted");
         assert!(
-            peers.of(Some("CN=a-person"), PERSON).is_none(),
+            peers.of(Some("CN=a-person"), OTHER).is_none(),
             "a person never"
         );
         assert!(peers.of(None, NODE).is_none(), "no subject, no count");

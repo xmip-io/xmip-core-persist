@@ -13,7 +13,7 @@ use xcore::JourneyId;
 
 use super::StorageServer;
 use crate::fixture::Memory;
-use crate::storage::authority::Authority;
+use crate::storage::authority::{Authority, nodes};
 use crate::storage::client::{PASS_OVER, TIMEOUT};
 use crate::storage::{Embedded, StorageClient, XmipStorage};
 
@@ -58,8 +58,8 @@ fn node(server: &StorageServer, authority: &Authority) -> StorageClient {
 fn served() -> (StorageServer, StorageClient) {
     let authority = Authority::new();
     let listener = TcpListener::bind("127.0.0.1:0").expect("bound");
-    let server =
-        StorageServer::start(storage(), listener, &authority.issue(&authority)).expect("served");
+    let presented = authority.issue(&authority);
+    let server = StorageServer::start(storage(), listener, &presented, &nodes()).expect("served");
     let node = node(&server, &authority);
     (server, node)
 }
