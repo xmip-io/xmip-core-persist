@@ -6,8 +6,9 @@ crates it named (`doc/planning/allocation.toml`); every store keys by `Uuid::now
 
 
 **Since 2026-09-25 the engine does not see this key.** ADR-0063 encrypts
-everything Xmip stores, and `EncryptedStore` hands an engine HMAC-SHA-256 of a
-record's kind and key, not the key itself, so a record's name does not leak.
+everything Xmip stores, and `EncryptedStore` hands an engine keyed BLAKE3 of a
+record's kind and key (ADR-0063, amendment 2026-11-02), not the key itself,
+so a record's name does not leak.
 A keyed hash does not keep order: what follows about appending and range scans
 holds for the identifier, not for what RocksDB is keyed by, and a scan by time
 needs an index of its own when it is wanted. That is the cost the owner's

@@ -35,7 +35,7 @@ layer that encrypts everything Xmip stores of its own (ADR-0063 clause 2).
 - **`EncryptedStore<E: Engine>`** — the encryption, above every engine, once.
   Each record is AES-256-GCM under a fresh nonce with its place — its kind and
   key — as associated data, so a record copied under another key is refused.
-  The key it is found by is HMAC-SHA-256 of that place under a second key, so
+  The key it is found by is keyed BLAKE3 of that place under a second key, so
   an engine's files hold neither what is stored nor the names it is stored
   under. Both keys are derived (HKDF-SHA-256) from one data key, created with
   the store, kept in it wrapped by the key home (`xmip-core-secret`) under a
