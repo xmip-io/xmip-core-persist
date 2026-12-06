@@ -3,6 +3,7 @@
 //! it changes — the threads that wait for it to settle, and its node, which
 //! publishes at once (open problem 140; ADR-0056, amendment 2026-11-24).
 
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 use xcore::lock::{Locked, ReadWriteLocked};
@@ -68,6 +69,31 @@ impl StorageNode {
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
+    }
+
+    /// Wait while `holds`, within the silence, counted again from each time
+    /// the successor its stop hands over to says it is keeping its epoch
+    /// still ([`StorageNode::heard_successor`]): what a stop in order and an
+    /// operation asked meanwhile wait by. The successor's disk is never held
+    /// to a bound (ADR-0018, amendment 2026-11-09); only its silence ends the
+    /// wait (the owner, 2026-12-05; ADR-0056, amendment 2026-12-05).
+    pub(super) fn settle_while_heard(&self, holds: impl Fn() -> bool) {
+        loop {
+            let heard = self.successor_heard.load(Ordering::SeqCst);
+            let unheard = || self.successor_heard.load(Ordering::SeqCst) == heard;
+            self.settle_while(self.timings.silence, || holds() && unheard());
+            if !holds() || unheard() {
+                return;
+            }
+        }
+    }
+
+    /// The successor its stop hands over to said it is keeping its epoch
+    /// still: every wait by [`StorageNode::settle_while_heard`] counts its
+    /// silence from now.
+    pub(super) fn heard_successor(&self) {
+        self.successor_heard.fetch_add(1, Ordering::SeqCst);
+        self.notify_settled();
     }
 
     /// `epoch` written, durable on return, where it is later than the one

@@ -1,35 +1,25 @@
 # xmip-core-persist
 
-Durable runtime state behind one Xmip store contract: execution checkpoints,
-Journey recovery, leases and deduplication — and, since 2026-09-25, the one
-layer that encrypts everything Xmip stores of its own (ADR-0063 clause 2).
+Durable state: everything Xmip keeps of its own, encrypted in one layer
+above every engine (ADR-0063 clause 2), and Xmip Storage, the doorway every
+node reaches it through. Every record the runtime keeps — a Stream's
+chunks, a Message, a Journey, a claim, what a paused Subscription holds,
+operator state — is written through Xmip Storage, below; a moment in a
+record is nanoseconds since the Unix epoch, the unit of `xcore::Clock`,
+never text. Every error is a `PersistError`.
 
 ## What it is
 
-- **The records** — `DurableJourneyState` (the whole Journey, so the chain
-  limit survives a restart), `DurableExecutionCheckpoint`, `RecoveryLease`,
-  `DeduplicationRecord`, keyed by the estate's identifiers. A moment in a
-  record — when a wait gives up, when a lease lapses — is nanoseconds since
-  the Unix epoch, the unit of `xcore::Clock`, never text.
-- **What a paused Subscription leaves** — `SubscriptionHold`, a
-  Subscription's standing on a node (paused or not, by whom, since when,
-  and the range of what it holds), and `HeldMessage`, each
-  Message it held while paused, in the order held. A keyed store keeps no
-  order, so the range is the index. A held Message is released once its
-  Subscription picks it up; the Message has gone on its way (ADR-0013,
-  amendment 2026-09-30).
-- **`RuntimeStore`** — what the runtime writes and recovers them through.
-  Every error is a `PersistError`.
 - **`Engine`** — bytes under bytes: `read`, `write` (durable on return),
   `write_new` (one step, `false` when taken), `remove`, `apply` a batch whole
   — each change handed borrowed where its writer keeps it
-  (`BorrowedChange`; 2026-11-20) —
+  (`BorrowedChange`) —
   and `scan` a range of keys in their byte order or the reverse, and `view`:
   one consistent view (`Reads`) every read through which sees the records as
   they stood — a `RocksDB` snapshot, `SQLite`'s one connection held, the
   engine in memory its records held — so a queue's page reads its index
   entries and the records they find in one state, never short of what is
-  held mid-write (`EncryptedStore::viewed`, 2026-10-27). An engine sees only
+  held mid-write (`EncryptedStore::viewed`). An engine sees only
   a keyed hash — or an index entry's sortable key — as the key and a sealed
   record as the value.
 - **`EncryptedStore<E: Engine>`** — the encryption, above every engine, once.
@@ -39,8 +29,8 @@ layer that encrypts everything Xmip stores of its own (ADR-0063 clause 2).
   an engine's files hold neither what is stored nor the names it is stored
   under. Both keys are derived (HKDF-SHA-256) from one data key, created with
   the store, kept in it wrapped by the key home (`xmip-core-secret`) under a
-  named key-encryption key. `EncryptedStore` is a `RuntimeStore`. An index
-  entry (`apply_indexed`, `scan_index`; proposed 2026-10-09) is the one key
+  named key-encryption key. An index
+  entry (`apply_indexed`, `scan_index`) is the one key
   not hashed, so it sorts: the caller builds it from its values in the
   clear; its value is the record's identifier, sealed with the whole key as
   associated data.
@@ -172,7 +162,7 @@ and 9).
   (`HandOn::leaves`)
   and the places it takes (`HandOn::queued`), the queues it moves to the
   end of keeping what its place kept (`HandOn::requeued`, an Operator's
-  Retry, built 2026-10-04), the queue it waits in Failed and why, entered
+  Retry), the queue it waits in Failed and why, entered
   in that queue's index of failed Messages (`HandOn::failed`), the queues
   whose index it leaves (`HandOn::cleared`, an Operator's Retry or
   Dismiss), the queue it waits in for a retry and how long, its due time
@@ -262,7 +252,7 @@ and 9).
   Message, with the digest of what was asked — of every identifier it
   carries: its Message, Journeys, places held and their queues, Dead
   Message Queue entry's queue, audit record, claims asked with their
-  holders and tokens, and its lease, since 2026-11-14 never its bodies —
+  holders and tokens, and its lease, never its bodies —
   so asked again it writes
   nothing — no Message another node moved on since is written back or
   queued again — and answers the claims of it still held under their
@@ -273,8 +263,8 @@ and 9).
   claim keeps which of the two ended it. And `query`: the identifiers of the
   records one index of one table finds (`Query`, `Ask`, `Span`), which the
   caller reads as it reads any record.
-- **Laid-out columns** (proposed 2026-10-09; the owner, the same day: *Store
-  it in the clear*, *All columns shall be laid out*) — the Journey, Message,
+- **Laid-out columns** (the owner, 2026-10-09: *Store it in the clear*,
+  *All columns shall be laid out*) — the Journey, Message,
   held, Dead Message Queue, audit and administration tables keep every
   single value of their records in columns of their own, in the clear,
   beside the sealed body; a list — entries, Sections, context, properties,
@@ -339,7 +329,7 @@ and 9).
   authenticated against the store again; every other read is. At most the
   Storage node's `[tuning] storage_writer_kept` bytes, `WRITER_KEPT`,
   each record counted as memory holds it — its place inline twice and the
-  room its value was written in (2026-11-17) —
+  room its value was written in —
   sixteen mebibytes, by default (`Embedded::keep_written`,
   `standby::Timings::writer_kept`), the first kept let go of first; a node
   opened anew or a standby promoted keeps none, and a writer that panicked
@@ -357,10 +347,8 @@ and 9).
   share counts (amendment 2026-11-15). The sync is a thread of
   its own (`xmip-storage-sync`), handed each batch once it is written, so
   the writer decides the next batch while the last syncs and one sync makes
-  every batch written meanwhile durable together; until 2026-10-21 the
-  writer synced each batch itself, and a Publication waited out the
-  previous Message's hand-on sync before it was decided (ADR-0018,
-  amendment 2026-10-21).
+  every batch written meanwhile durable together (ADR-0018, amendment
+  2026-10-21).
   Each operation is decided on a stage of its own over the batch, and the
   batch takes the stage only once the whole operation has been decided —
   a batch that wrote nothing yet, a lone write's, takes its first stage's
@@ -379,7 +367,7 @@ and 9).
   A batch that writes nothing — a Publication, a hand-on or a claim asked
   again and found written — is durable with the latest batch handed to the
   sync, never before what it found is, and says what it worked itself,
-  never the latest batch's (`Durable::beside`, 2026-11-15). **A sync that fails stops the
+  never the latest batch's (`Durable::beside`). **A sync that fails stops the
   Storage node** (fail-stop, `EncryptedStore::sync`): the writes before it
   are in the engine, readable and perhaps answered, and may or may not
   reach the disk, so every read and write through the store is refused
@@ -407,11 +395,8 @@ and 9).
   `StorageServer::limit`, the node's). While it closes connections past a
   count it says so (`StorageServer::refusing`), which its node publishes
   at `<node>/storage`. A stop ends a handshake in progress at its next
-  look, every 50 ms, and joins every connection's thread. Until 2026-12-02
-  each connection had a thread before TLS said who called, its handshake
-  read inside the request loop, so a peer saying nothing held a thread for
-  good, and a failed accept was asked again at once (the outside review of
-  2026-11-28, on unbounded accepts; ADR-0031, amendment 2026-12-02). A stop ends
+  look, every 50 ms, and joins every connection's thread (ADR-0031,
+  amendment 2026-12-02). A stop ends
   each connection at its next read,
   the question in hand answered, so a node asking again as soon as it is
   answered never holds the stop (ADR-0056, amendment 2026-11-12, *a
@@ -501,7 +486,13 @@ and 9).
   answers, none is a primary and none other holds that epoch, the primary
   that handed over not asked once it acknowledged that epoch
   (`Shipped::Acknowledged`), and asked as every other where it did not; a
-  standby told another succeeds rests a beat and follows it. An operation
+  standby told another succeeds rests a beat and follows it. The primary
+  waits for that answer for as long as its successor says, each beat, that
+  it is keeping the epoch still (`Succeeding::Keeping`), the silence counted
+  again from each, so a slow disk lengthens the stop rather than leaving the
+  cluster without a primary, and only the successor's silence ends the wait
+  (open problem 161; the owner, 2026-12-05; amendment 2026-12-05;
+  `standby/tests/handover.rs`). An operation
   asked of the stopping primary is held until it handed over, then refused
   naming its successor, and the successor holds what it is asked from its
   answer until it serves. Only a Storage node listed follows, by the
@@ -514,9 +505,7 @@ and 9).
   round at a time and none within `[tuning] storage_silence` of the last,
   since a primary asks each that often anyway; a `follow` refused
   meanwhile is refused as not listed, asking none (open problem 160;
-  ADR-0056, amendment 2026-12-02; `standby/tests/admitted.rs`). Until
-  2026-12-02 every refused `follow`, a person's included, had the primary
-  handshake with each one listed. The former primary
+  ADR-0056, amendment 2026-12-02; `standby/tests/admitted.rs`). The former primary
   keeps its positions again, so it follows its successor on from where it
   stopped, never copied whole. A standby is following
   (`StorageNode::is_following`) only once its primary has handed it a frame
@@ -549,21 +538,17 @@ and 9).
   under way, and hands on everything written before the standbys'
   connections end, at once (open problem 94): it wakes the shipping that
   waits out a beat — which reads what it waits on before whether its node
-  stops, so a stop between the two is never waited out a beat, as it was
-  until 2026-11-23 — and cuts a whole copy it hands on short before its next
+  stops, so a stop between the two is never waited out a beat — and cuts a whole copy it hands on short before its next
   page, the standby copying still and never promoted. Each turn of the
   shipping hands its writes on in one write, a frame each
-  (`wire::appended`), where each was written and flushed alone, some 60 µs a
-  write on Windows. A standby's stop
+  (`wire::appended`). A standby's stop
   shuts the socket it follows on, so a read of its primary's next frame ends
   there on Linux and macOS, and within the server's watch of 50 ms on
   Windows (open problem 100), which wakes such a read only as its peer
   closes (the read is the estate's watched connection, `net::watched`, its
   silence counted on the node's Clock); and its whole copy's wipe of its
   own databases looks at the stop between pages, each scan on from the last
-  key it removed; until
-  2026-11-22 a standby copied whole outlived its service manager's 90 s and
-  was killed. A primary knows each standby by the node its
+  key it removed. A primary knows each standby by the node its
   certificate names — read by the reading the traffic counts use, its
   address kept as evidence — and counts what it hands each: each write,
   each entry of a whole copy, and the bytes of both, added atomically as
@@ -705,8 +690,7 @@ lose and duplicate the following.
 `EncryptedStore::get` answers `PersistError::Refused { scope, reason }` — a
 failure, never a missing record. The caller audits it as a failure with that
 scope and reason (ADR-0062, ADR-0063 Consequences); persist does not audit on
-its own, because `xmip-core-audit`'s program-level API was not landed when
-this was built (2026-09-25) and a store should not choose its caller's sink.
+its own, since a store should not choose its caller's sink.
 
 ## The engines
 
@@ -715,7 +699,7 @@ Each a technology mounted beside `.src` (ADR-0049, ADR-0015 amendment
 
 | engine | store | crate |
 | --- | --- | --- |
-| `rocksdb` | the runtime database: Messages, Journeys, claims, checkpoints | `xmip-core-persist-rocksdb` |
+| `rocksdb` | the runtime database, the Ledger: Stream chunks, Messages, Journeys, claims and queues | `xmip-core-persist-rocksdb` |
 | `sqlite` | the administration database and the audit database, each a store of its own; in memory for a Storage node under test | `xmip-core-persist-sqlite` |
 
 `Engine::apply` writes a batch whole or not at all, durable on return: a
@@ -744,7 +728,7 @@ departure of it through (open problem 38, 2026-10-19). A Ledger Stream's
 read starts at a chunk where the reader took those before it
 (`ChunkReader::shared_from`, the bytes it took given, so the length is
 still held): what a departure fallen behind that one read asks for, the
-chunks it missed and never one it took (2026-10-20).
+chunks it missed and never one it took.
 
 RocksDB's own encryption hook and SQLCipher are not used: each would be a
 second way, for one engine (ADR-0063 clause 2). A device build leaves
@@ -755,7 +739,7 @@ second way, for one engine (ADR-0063 clause 2). A device build leaves
 
 Not runtime orchestration, which is `xmip-core-runtime`'s. Not a range scan
 by a record's key: a keyed hash does not keep the order of what it hashes, so
-the chronological scans `doc/record-identifier.md` describes for UUIDv7 keys
+the chronological scans [`doc/record-identifier.md`](doc/record-identifier.md) describes for UUIDv7 keys
 are the searchable columns' indexes, by a time column, not the lookup key,
 and a queue's order is its index by place.
 Not a pattern search: a name is found by equality alone. Not rotation: one

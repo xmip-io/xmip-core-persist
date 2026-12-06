@@ -1,35 +1,108 @@
 //! What the review of the switchover found (open problems 134 to 136 and
 //! 139; ADR-0056, amendment 2026-11-24; the owner, 2026-11-24: *Do as you
-//! propose*), over Xmip's own mutual TLS on loopback: a successor that keeps
-//! its epoch past the silence while its former primary comes back leaves one
-//! primary of the epoch; only a Storage node listed, by the certificate it
-//! proves, may follow; a stop an operation outlasts takes no write after it
-//! and names no successor; and a write asked while the primary drains is
-//! answered by its successor, never refused.
+//! propose*), over Xmip's own mutual TLS on loopback: a successor heard
+//! keeping its epoch past the silence is waited for, acknowledged and
+//! promoted (open problem 161; ADR-0056, amendment 2026-12-05; the owner,
+//! 2026-12-05: *Yes, keep waiting while the successor works*), and one silent
+//! past it while its former primary comes back leaves one primary of the
+//! epoch; only a Storage node listed, by the certificate it proves, may
+//! follow; a stop an operation outlasts takes no write after it and names no
+//! successor; and a write asked while the primary drains is answered by its
+//! successor, never refused.
 
 use std::sync::atomic::Ordering;
 
 use super::admitted::{asking_to_follow, refusal};
 use super::*;
 
-#[test]
-fn a_successor_keeping_its_epoch_past_the_silence_leaves_one_primary_of_the_epoch() {
-    let authority = Authority::new();
-    let (bound, listed) = listeners(2);
+/// Two Storage nodes settled, the second's runtime database on a disk the
+/// test stalls, `timings` each node's own.
+fn on_a_stalled_disk(
+    first: &Own,
+    (bound, listed): (Vec<TcpListener>, &[String]),
+    (authority, timings): (&Authority, [Timings; 2]),
+) -> (Arc<Hooks>, [(Arc<StorageNode>, StorageServer); 2]) {
     let disk = Arc::new(Hooks::default());
-    let first = Own::new();
     let mut second = Own::new();
     second.engines[0] = Arc::new(Hooked::new(Memory::default(), &disk));
-    let [(one, one_server), (two, two_server)] = settled(
-        [&first, &second],
-        (bound, &listed),
-        (&authority, timings()),
-        20,
-    );
+    let nodes = settled_each([first, &second], (bound, listed), (authority, timings), 20);
+    (disk, nodes)
+}
+
+#[test]
+fn a_successor_heard_keeping_its_epoch_past_the_silence_is_acknowledged_and_promoted() {
+    let authority = Authority::new();
+    let (bound, listed) = listeners(2);
+    let first = Own::new();
+    let (disk, [(one, one_server), (two, two_server)]) =
+        on_a_stalled_disk(&first, (bound, &listed), (&authority, [timings(); 2]));
     let epoch = one.standing().epoch;
 
-    // The successor's disk stalls past the silence: its primary's stop waits
-    // that long for its answer, and ends without it.
+    // The successor's disk stalls three silences, and it says each beat that
+    // it is keeping the epoch still: its primary's stop waits on for it.
+    disk.hold_writes();
+    let stopping = {
+        let one = Arc::clone(&one);
+        std::thread::spawn(move || one.stop())
+    };
+    assert!(
+        disk.write_held(Duration::from_secs(5)),
+        "the successor keeps its epoch"
+    );
+    std::thread::sleep(timings().silence * 3);
+    assert!(
+        !stopping.is_finished(),
+        "the stop ended while its successor was heard: {}",
+        one.said()
+    );
+    disk.release_writes();
+    stopping.join().expect("stopped");
+    let kept = format!("which kept epoch {}", epoch + 1);
+    assert!(one.said().contains(&kept), "{}", one.said());
+    one_server.stop();
+
+    // Acknowledged, it is promoted with its former primary gone, and the
+    // former primary, back, follows it: one primary, of the new epoch.
+    assert!(
+        until(Duration::from_secs(5), || two.is_primary()),
+        "{}",
+        two.said()
+    );
+    assert_eq!(two.standing().epoch, epoch + 1, "{}", two.said());
+    let (back, back_server) = again(&first, (&listed, 0), &authority);
+    assert!(
+        until(Duration::from_secs(5), || following(&back)),
+        "it follows its successor: {} / {}",
+        back.said(),
+        two.said()
+    );
+    assert!(!back.is_primary(), "{}", back.said());
+    assert_eq!(back.standing().epoch, epoch + 1, "{}", back.said());
+    for (node, server) in [(back, back_server), (two, two_server)] {
+        node.stop();
+        server.stop();
+    }
+}
+
+#[test]
+fn a_successor_silent_past_the_silence_as_it_keeps_its_epoch_leaves_one_primary_of_the_epoch() {
+    let authority = Authority::new();
+    let (bound, listed) = listeners(2);
+    let first = Own::new();
+    // The successor says it is keeping its epoch less often than its
+    // primary's silence: to its primary it is silent, as one paused or cut
+    // off is.
+    let silent = Timings {
+        beat: timings().silence * 2,
+        ..timings()
+    };
+    let (disk, [(one, one_server), (two, two_server)]) =
+        on_a_stalled_disk(&first, (bound, &listed), (&authority, [timings(), silent]));
+    let epoch = one.standing().epoch;
+
+    // The successor's disk stalls past the silence and nothing is heard of
+    // it: its primary's stop waits that long for its answer, and ends
+    // without it.
     disk.hold_writes();
     one.stop();
     one_server.stop();
@@ -37,6 +110,7 @@ fn a_successor_keeping_its_epoch_past_the_silence_leaves_one_primary_of_the_epoc
         disk.write_held(Duration::from_secs(5)),
         "the successor keeps its epoch"
     );
+    assert!(one.said().contains("did not answer"), "{}", one.said());
 
     // The former primary back, first listed, holding as many writes as its
     // successor, which has not kept the next epoch yet: promoted in it.
