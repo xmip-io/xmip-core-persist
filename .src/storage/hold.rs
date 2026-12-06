@@ -78,7 +78,10 @@ pub struct Held {
 /// ones asked for, oldest first.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HeldQueue {
-    /// The place of the oldest it still holds; `next` where it holds none.
+    /// The place of the oldest it still holds, where the read started at
+    /// the queue's kept first; read from past it, the kept first, before
+    /// which none is held (`queue::page`, 2026-12-06); `next` where it holds
+    /// none.
     pub first: u64,
     /// The place the next it holds takes.
     pub next: u64,

@@ -17,19 +17,27 @@
 //! answers its successor's answer, that epoch kept, with its own
 //! ([`Shipped::Acknowledged`]), then keeps its positions again, so once back
 //! it follows its successor on from where it stopped, never copied whole.
-//! An operation asked of it while it stops is held until it has said who
-//! succeeds it, then refused in words naming that one, so the node asks it
-//! next (open problem 139).
+//! It waits for that answer for as long as it hears the successor say it is
+//! keeping the epoch still ([`Succeeding::Keeping`]), the silence counted
+//! again from each time, so a slow disk lengthens the stop rather than
+//! leaving the cluster without a primary, and only the successor's silence
+//! ends the wait (the owner, 2026-12-05: *Yes, keep waiting while the
+//! successor works*; ADR-0056, amendment 2026-12-05). Until that day it
+//! waited within the silence alone, and the syncs of a loaded machine
+//! outlasted it (open problem 161). An operation asked of it while it stops
+//! is held until it has said who succeeds it, then refused in words naming
+//! that one, so the node asks it next (open problem 139).
 //!
 //! **The successor** syncs what it took and, where it is ready, holds every
 //! write its primary said and is of its epoch, keeps the next epoch,
-//! durable, and says so ([`Succeeding::Kept`]), or why not. It holds every
-//! operation asked of it from then until it serves. It is promoted where
-//! every other Storage node listed answers, none is a primary and none other
-//! holds that epoch or a later one. The primary that handed over is not
-//! asked once it acknowledged the epoch kept: it can then never be promoted
-//! in it. Where it did not — its stop ended past the silence, a disk
-//! stalled — it is asked as every other, so a former primary come back and
+//! durable, and says so ([`Succeeding::Kept`]), or why not, a thread of its
+//! own saying each beat meanwhile that it is keeping it still. It holds
+//! every operation asked of it from then until it serves. It is promoted
+//! where every other Storage node listed answers, none is a primary and
+//! none other holds that epoch or a later one. The primary that handed over
+//! is not asked once it acknowledged the epoch kept: it can then never be
+//! promoted in it. Where it did not — its successor fell silent, paused or
+//! cut off — it is asked as every other, so a former primary come back and
 //! promoted in that epoch first is found, and never two are promoted in it
 //! (open problem 134). A standby told another succeeds rests a beat before
 //! it asks, and finds the successor the primary.
@@ -40,7 +48,9 @@
 //! off and serving on.
 
 use std::io::{Read, Write};
+use std::sync::Mutex;
 use std::sync::atomic::Ordering;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use xcore::lock::Locked;
 
 use net::watched::Watched;
@@ -115,11 +125,11 @@ impl StorageNode {
         self.handing.store(drained && synced, Ordering::SeqCst);
         self.drained.store(true, Ordering::SeqCst);
         self.notify_settled();
-        // Each standby's shipping hands on the last writes now, not a beat on.
+        // Each standby's shipping hands on the last writes now, not a beat on,
+        // and says who succeeds it: waited for within the silence, and on for
+        // as long as that successor says it is keeping its epoch still.
         self.copies.wake();
-        self.settle_while(self.timings.silence, || {
-            self.shipping.load(Ordering::SeqCst) > 0
-        });
+        self.settle_while_heard(|| self.shipping.load(Ordering::SeqCst) > 0);
         // Said who succeeds it: what it holds goes there now, before its own
         // positions are kept.
         self.handed.store(true, Ordering::SeqCst);
@@ -162,7 +172,8 @@ impl StorageNode {
     /// successor — this standby, where its stop drained and it is the first
     /// handed every write, or the one named before; none where its stop did
     /// not drain. Where this one succeeds it, its answer is waited for,
-    /// within the silence, said, and, the epoch kept, acknowledged.
+    /// within the silence counted again from each time it says it is keeping
+    /// the epoch still, said, and, the epoch kept, acknowledged.
     ///
     /// # Errors
     ///
@@ -194,18 +205,28 @@ impl StorageNode {
             silence: Some(self.timings.silence),
             ..Watched::new(connection, || false, || self.clock.monotonic_nanos())
         };
-        let said = match wire::receive::<Succeeding>(&mut answering) {
-            Ok(Some(Succeeding::Kept(kept))) => {
-                // It kept the epoch: this node, started again, finds it kept
-                // and is never promoted in it, so its successor need not ask.
-                let _ = send(&mut answering, &Shipped::Acknowledged(kept));
-                format!("stopped in order, handing over to {address}, which kept epoch {kept}")
+        let said = loop {
+            match wire::receive::<Succeeding>(&mut answering) {
+                // Its disk is taking its time, and it is there: read on, the
+                // silence counted from now, here and by the stop.
+                Ok(Some(Succeeding::Keeping)) => self.heard_successor(),
+                Ok(Some(Succeeding::Kept(kept))) => {
+                    // It kept the epoch: this node, started again, finds it
+                    // kept and is never promoted in it, so its successor need
+                    // not ask.
+                    let _ = send(&mut answering, &Shipped::Acknowledged(kept));
+                    break format!(
+                        "stopped in order, handing over to {address}, which kept epoch {kept}"
+                    );
+                }
+                Ok(Some(Succeeding::Declined(why))) => {
+                    break format!("stopped in order; {address} does not succeed it: {why}");
+                }
+                Ok(None) => break format!("stopped in order; {address} went unanswering"),
+                Err(error) => {
+                    break format!("stopped in order; {address} did not answer: {error}");
+                }
             }
-            Ok(Some(Succeeding::Declined(why))) => {
-                format!("stopped in order; {address} does not succeed it: {why}")
-            }
-            Ok(None) => format!("stopped in order; {address} went unanswering"),
-            Err(error) => format!("stopped in order; {address} did not answer: {error}"),
         };
         self.told(&said);
         Ok(())
@@ -215,11 +236,12 @@ impl StorageNode {
     /// next writes `next`, naming `successor`. Named, what it took synced
     /// first — ready where that catches it up — and, where it is ready,
     /// holds every write the primary said and is of its epoch, the next
-    /// epoch kept, durable; its primary told on `connection` either way, and
-    /// its acknowledgment read there. Another named, it defers to that one.
+    /// epoch kept, durable; its primary told on `connection` meanwhile that
+    /// it is keeping it still, and either way how it ended, and its
+    /// acknowledgment read there. Another named, it defers to that one.
     pub(super) fn succeeding(
         &self,
-        connection: &mut (impl Read + Write),
+        connection: &mut (impl Read + Write + Send),
         (epoch, next, successor): (u64, [u64; DATABASES], Option<u32>),
         taking: &mut Taking,
     ) -> Ended {
@@ -229,23 +251,15 @@ impl StorageNode {
         if self.place().and_then(|place| u32::try_from(place).ok()) != Some(successor) {
             return Ended::Deferring;
         }
-        let kept = self
-            .synced(&mut taking.dirty)
-            .map_err(|problem| problem.to_string())
-            .and_then(|()| self.may_succeed(epoch, next))
-            .and_then(|()| {
-                self.keep_epoch(epoch + 1)
-                    .map_err(|problem| problem.to_string())
-            });
-        let answer = match &kept {
-            Ok(()) => {
-                // Every operation asked of it is held from now until it serves.
-                self.succeeding.store(true, Ordering::SeqCst);
-                Succeeding::Kept(epoch + 1)
-            }
-            Err(why) => Succeeding::Declined(why.clone()),
-        };
-        let _ = wire::send(connection, &answer);
+        let kept = self.kept_saying_so(connection, epoch + 1, || {
+            self.synced(&mut taking.dirty)
+                .map_err(|problem| problem.to_string())
+                .and_then(|()| self.may_succeed(epoch, next))
+                .and_then(|()| {
+                    self.keep_epoch(epoch + 1)
+                        .map_err(|problem| problem.to_string())
+                })
+        });
         match kept {
             Ok(()) => {
                 let acknowledged = matches!(
@@ -259,6 +273,59 @@ impl StorageNode {
                 Ended::Lost
             }
         }
+    }
+
+    /// `keep` done on this thread — what it took synced and `epoch` kept,
+    /// durable, or why not — while a thread of its own tells its primary on
+    /// `connection`, each beat until then, that it is keeping `epoch` still
+    /// ([`Succeeding::Keeping`]), so the primary waits for as long as it hears
+    /// it, however long the disk takes (ADR-0018, amendment 2026-11-09;
+    /// ADR-0056, amendment 2026-12-05). Then its answer said there by this
+    /// thread, nothing of the other's after it: no wake stands between the
+    /// epoch kept and its answer, and a disk done within a beat says nothing
+    /// more. Where no thread can be started its primary hears the answer
+    /// alone, within its silence or not.
+    fn kept_saying_so(
+        &self,
+        connection: &mut (impl Write + Send),
+        epoch: u64,
+        keep: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let shared = Mutex::new(Some(connection));
+        let (done, keeping) = mpsc::channel::<()>();
+        std::thread::scope(|scope| {
+            let shared = &shared;
+            let saying = move || {
+                while keeping.recv_timeout(self.timings.beat) == Err(RecvTimeoutError::Timeout) {
+                    // Answered, or its primary gone: nothing more to say.
+                    let mut held = shared.locked();
+                    let Some(to) = held.as_mut() else {
+                        return;
+                    };
+                    if wire::send(to, &Succeeding::Keeping).is_err() {
+                        return;
+                    }
+                }
+            };
+            let _ = std::thread::Builder::new()
+                .name("xmip-storage-keeping".to_string())
+                .spawn_scoped(scope, saying);
+            let kept = keep();
+            let answer = match &kept {
+                Ok(()) => {
+                    // Every operation asked of it is held from now until it
+                    // serves.
+                    self.succeeding.store(true, Ordering::SeqCst);
+                    Succeeding::Kept(epoch)
+                }
+                Err(why) => Succeeding::Declined(why.clone()),
+            };
+            if let Some(connection) = shared.locked().take() {
+                let _ = wire::send(connection, &answer);
+            }
+            drop(done);
+            kept
+        })
     }
 
     /// Whether it may succeed a primary of `epoch` whose next writes are

@@ -175,17 +175,28 @@ fn following(node: &StorageNode) -> bool {
 
 /// Two Storage nodes of `listed` over `owns`, bounded by `timings`, both
 /// served before either starts; the first the primary, the second following
-/// it ready, every one of `writes` Journeys copied to it.
+/// it ready, every one of `writes` Journeys copied to it, and counted so by
+/// the primary.
 fn settled(
     owns: [&Own; 2],
-    (mut bound, listed): (Vec<TcpListener>, &[String]),
+    at: (Vec<TcpListener>, &[String]),
     (authority, timings): (&Authority, Timings),
+    writes: u128,
+) -> [(Arc<StorageNode>, StorageServer); 2] {
+    settled_each(owns, at, (authority, [timings; 2]), writes)
+}
+
+/// [`settled`], each node bounded by its own of `timings`.
+fn settled_each(
+    owns: [&Own; 2],
+    (mut bound, listed): (Vec<TcpListener>, &[String]),
+    (authority, timings): (&Authority, [Timings; 2]),
     writes: u128,
 ) -> [(Arc<StorageNode>, StorageServer); 2] {
     let second = bound.pop().expect("two");
     let first = bound.pop().expect("one");
-    let one = served_by(owns[0], (first, listed), authority, timings);
-    let two = served_by(owns[1], (second, listed), authority, timings);
+    let one = served_by(owns[0], (first, listed), authority, timings[0]);
+    let two = served_by(owns[1], (second, listed), authority, timings[1]);
     for (node, _) in [&one, &two] {
         node.start(Duration::from_secs(5)).expect("started");
     }
@@ -196,7 +207,14 @@ fn settled(
             .write_journey(&journey(number, b"before"))
             .expect("written");
     }
-    let caught_up = || following(&two.0) && two.0.standing().next == one.0.standing().next;
+    // The primary counts what it handed once the write that handed it
+    // returned, which may be after the standby took it: what it lists of
+    // its standby is read once it counts every write handed.
+    let caught_up = || {
+        following(&two.0)
+            && two.0.standing().next == one.0.standing().next
+            && one.0.followers().iter().all(|each| each.behind == 0)
+    };
     assert!(until(Duration::from_secs(5), caught_up), "{}", two.0.said());
     [one, two]
 }

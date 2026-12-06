@@ -23,7 +23,9 @@
 //! 2026-11-23; ADR-0056, amendments 2026-11-23 and 2026-11-24): every write
 //! handed on, its stop drained, it names a standby holding every one its
 //! successor, which keeps the next epoch, says so, and is promoted at once,
-//! its stopped primary not asked once it acknowledged that epoch; only a
+//! its stopped primary not asked once it acknowledged that epoch — waited
+//! for as long as the successor says it is keeping it still, so a slow disk
+//! lengthens the stop (amendment 2026-12-05); only a
 //! Storage node listed follows, by the certificate it proves ([`proven`]).
 //! Each promotion raises the epoch, and a
 //! primary that finds one of a later epoch steps down; a node keeps the
@@ -169,6 +171,10 @@ pub struct StorageNode {
     /// The place of the standby it named its successor as it stopped in
     /// order, once named: one, whichever was handed every write first.
     successor: Mutex<Option<u32>>,
+    /// How often that successor said it is keeping its epoch still: each
+    /// time counts the silence its stop waits within from then
+    /// ([`StorageNode::settle_while_heard`]; open problem 161).
+    successor_heard: AtomicUsize,
     /// The leaf certificate each Storage node listed presented as it was
     /// last asked its standing: what one proves itself by to follow
     /// ([`proven`]).
@@ -272,6 +278,7 @@ impl StorageNode {
             succeeding: AtomicBool::new(false),
             shipping: AtomicUsize::new(0),
             successor: Mutex::new(None),
+            successor_heard: AtomicUsize::new(0),
             presented: Mutex::new(vec![None; listed.len()]),
             asked_again: proven::AskedAgain::default(),
             telling: Mutex::new(None),

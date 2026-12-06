@@ -37,7 +37,7 @@ fn over(own: &Own, authority: &Authority) -> Arc<StorageNode> {
 }
 
 /// A whole copy's start from the primary of `epoch`, with its data keys.
-fn whole(epoch: u64) -> Shipped {
+pub(super) fn whole(epoch: u64) -> Shipped {
     let keys = (0..3)
         .map(|_| DataKey::generate().handed().to_vec())
         .collect();

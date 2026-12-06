@@ -4,8 +4,9 @@
 //! the writes taken meanwhile until it is caught up (`super::bootstrap`) —
 //! until the primary goes silent, declines, stops in order, saying who
 //! succeeds it (`super::succession`), or the node stops. What it took
-//! is synced on each beat, and once [`SYNC`] has passed on the node's clock
-//! since it last synced.
+//! is synced on each beat, once [`SYNC`] has passed on the node's clock
+//! since it last synced, and at once where it caught it up, so it is ready
+//! as it takes the copy that does.
 //!
 //! **A stop ends it at once** (open problem 94): the stop shuts the socket
 //! it follows on ([`Followed`]), so a read waiting for the primary's next
@@ -258,8 +259,12 @@ impl StorageNode {
                 return Err("an acknowledgment of an epoch never kept".to_string());
             }
         }
+        // At once where what it took caught it up, so it is ready then:
+        // until 2026-12-05 it waited for a frame past its span, which an
+        // idle primary sends a beat later, and a standby caught up was said
+        // ready a beat late, ten seconds under a ten-second beat.
         let now = self.clock.monotonic_nanos();
-        if between(taking.synced, now) >= SYNC {
+        if between(taking.synced, now) >= SYNC || self.replayed() {
             self.synced(&mut taking.dirty).map_err(failed)?;
             taking.synced = now;
         }

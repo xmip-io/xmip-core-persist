@@ -80,14 +80,15 @@ impl StorageNode {
     /// given back first so the drain does not wait for it, and is refused
     /// then, in words naming that one, so the node asks it next and its
     /// operation is answered, never failed through the drain (open problem
-    /// 139).
+    /// 139) — held as long as the stop waits, its successor heard keeping its
+    /// epoch on a slow disk (open problem 161).
     pub(super) fn lent(self: &Arc<Self>) -> Option<Lent> {
         self.held_while_succeeding();
         self.lent.fetch_add(1, Ordering::SeqCst);
         let lending = Lending(Arc::clone(self));
         if self.stopping() {
             drop(lending);
-            self.settle_while(self.timings.silence, || !self.handed.load(Ordering::SeqCst));
+            self.settle_while_heard(|| !self.handed.load(Ordering::SeqCst));
             return None;
         }
         let primary = self.primary()?;

@@ -522,7 +522,7 @@ mod tests {
         let pause = AdministrationRecord {
             kind: AdministrationKind::Operator,
             id: 6,
-            body: b"paused by ilian".to_vec(),
+            body: b"paused by alice".to_vec(),
             updated_unix_nanos: 0,
         };
         node.write_administration(&pause).expect("administration");

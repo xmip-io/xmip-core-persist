@@ -167,6 +167,20 @@ impl StorageNode {
         Ok(())
     }
 
+    /// Whether it is catching up and every database's copies have reached
+    /// where its copy is whole: ready once they are synced
+    /// ([`StorageNode::caught_up`]).
+    pub(super) fn replayed(&self) -> bool {
+        let Bootstrap::CatchingUp { through, .. } = self.bootstrap() else {
+            return false;
+        };
+        self.copies
+            .next()
+            .iter()
+            .zip(through)
+            .all(|(next, through)| *next >= through)
+    }
+
     /// Ready, where it is catching up and every database's copies have
     /// reached where its copy is whole: called only once each database is
     /// synced as far as its copies go, so a standby started again never
@@ -176,15 +190,7 @@ impl StorageNode {
     ///
     /// Where ready could not be written; it is still catching up then.
     pub(super) fn caught_up(&self) -> Result<(), PersistError> {
-        let Bootstrap::CatchingUp { through, .. } = self.bootstrap() else {
-            return Ok(());
-        };
-        let next = self.copies.next();
-        if next
-            .iter()
-            .zip(through)
-            .all(|(next, through)| *next >= through)
-        {
+        if self.replayed() {
             self.bootstrapped(Bootstrap::Ready, &[])?;
         }
         Ok(())

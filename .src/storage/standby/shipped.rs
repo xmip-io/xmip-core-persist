@@ -132,12 +132,15 @@ pub enum Shipped {
 }
 
 /// What the standby a primary stopping in order names its successor answers
-/// it (`Shipped::Stopped`): the epoch it kept, durable, to be promoted in,
-/// or why it does not succeed it.
+/// it (`Shipped::Stopped`): that it is keeping the next epoch still, each
+/// beat its disk takes past the first, so its primary waits for as long as
+/// it hears it (ADR-0056, amendment 2026-12-05); then the epoch it kept,
+/// durable, to be promoted in, or why it does not succeed it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Succeeding {
     Kept(u64),
     Declined(String),
+    Keeping,
 }
 
 impl Form for Succeeding {
@@ -151,6 +154,9 @@ impl Form for Succeeding {
                 out.byte(1);
                 field::text(out, reason);
             }
+            Self::Keeping => {
+                out.byte(2);
+            }
         }
     }
 
@@ -158,6 +164,7 @@ impl Form for Succeeding {
         Ok(match cursor.byte()? {
             0 => Self::Kept(cursor.u64_be()?),
             1 => Self::Declined(field::read_text(cursor)?),
+            2 => Self::Keeping,
             other => return Err(CodecError::new(format!("no answer is numbered {other}"))),
         })
     }
@@ -324,6 +331,7 @@ mod tests {
         for answer in [
             Succeeding::Kept(5),
             Succeeding::Declined("not ready".to_string()),
+            Succeeding::Keeping,
         ] {
             assert_eq!(
                 Succeeding::from_bytes(&answer.bytes()).expect("read"),
