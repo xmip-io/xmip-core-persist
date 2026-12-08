@@ -15,6 +15,8 @@
 //!   read and replay a node's Dead Message Queue; claim, renew and release
 //!   a Message — the claim a send is taken under answered ahead of its
 //!   sync, with when it is durable; hand a step on; write an audit record;
+//!   write and read what each node attempted across the firewall
+//!   (`crossing`);
 //! - **a search** of any of them: the records one index of one table finds,
 //!   in the clear (`query`, proposed 2026-10-09);
 //! - **the audit keeper**, moving audit records, each with its Streams'
@@ -48,6 +50,7 @@ mod claimed;
 pub mod client;
 mod columns;
 mod commit;
+mod crossing;
 pub mod database;
 mod dead;
 mod due;
@@ -81,6 +84,7 @@ pub use audited::{Audited, KeptStream};
 pub use chain::{canonical_form, carried_streams, chain_digest};
 pub use claimed::Claimed;
 pub use client::{Reached, StorageClient, statement};
+pub use crossing::CrossingRecord;
 pub use dead::{
     Dead, DeadEntry, DeadMessage, DeadQueue, Named, Replay, Replayed, dead_message_queue,
 };
@@ -429,6 +433,24 @@ pub trait XmipStorage: Send + Sync {
     ///
     /// When it cannot be read.
     fn read_instance_key(&self, correlation: u128) -> Result<Option<u128>, PersistError>;
+
+    /// Write each of `crossings`, each replacing the record of its key: in
+    /// order with every other write, and durable with the next durable write,
+    /// not on return, as a Stream chunk is ([`XmipStorage::write_chunk`]): a
+    /// node's counts ride the commits it makes anyway.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be written; none of `crossings` is written then.
+    fn write_crossings(&self, crossings: &[CrossingRecord]) -> Result<(), PersistError>;
+
+    /// Every crossing record, ordered by node, direction, protocol, place and peer.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be read, or fails its tag.
+    fn read_crossings(&self) -> Result<Vec<CrossingRecord>, PersistError>;
+
     /// Write an audit record to the runtime database, where it is first
     /// written (ADR-0062, amendment 2026-10-01).
     ///

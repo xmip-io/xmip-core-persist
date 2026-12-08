@@ -247,8 +247,22 @@ and 9).
   `write_secret`, which keeps the identifier of the one it replaces, read
   with its value by `read_secret` for the node that presents it
   (`StoredSecrets`, the `xcore::Secrets` a node is handed), and listed
-  without values by `list_secrets` (ADR-0019, amendment 2026-10-29). Every
-  write returns once it is durable. Every operation is all or nothing: one
+  without values by `list_secrets` (ADR-0019, amendment 2026-10-29). And
+  what each node attempted across the firewall, for the Firewall Report (the
+  owner, 2026-12-08: *Open and closed, what are Xmip banging*), in a table of
+  its own, `crossing` (`storage::crossing`, `CrossingRecord`): a record to
+  a node, a direction, a protocol, a place — a TCP port, or the path a
+  file-based Location touches — and the peer on the other side as the node
+  knew it, its identifier the first 128 bits of the SHA-256 `codec::digest`
+  of those five, each length-prefixed; every value in a column of its own,
+  the attempts and the refused among them counted, the first and the last
+  attempt's times by the node's clock, none of them set by Xmip Storage;
+  written by `write_crossings`, each over the record of its key, with no
+  read, and read whole by `read_crossings`, by one range of `crossing_node`,
+  in the order of the key (wire operations 48 and 49, answer 34). Every
+  write but a Stream chunk and a crossing returns once it is durable: those
+  two are durable with the writer's next durable write, as a node's counts
+  ride the commits it makes anyway. Every operation is all or nothing: one
   that fails half-way writes nothing of itself. A request asked again after
   a lost answer does nothing twice: a Publication is kept as written by its
   Message, with the digest of what was asked — of every identifier it
@@ -267,7 +281,7 @@ and 9).
   caller reads as it reads any record.
 - **Laid-out columns** (the owner, 2026-10-09: *Store it in the clear*,
   *All columns shall be laid out*) — the Journey, Message,
-  held, Dead Message Queue, audit and administration tables keep every
+  held, Dead Message Queue, crossing, audit and administration tables keep every
   single value of their records in columns of their own, in the clear,
   beside the sealed body; a list — entries, Sections, context, properties,
   declines — stays in the body alone, never a table of its own. An audit
@@ -722,7 +736,9 @@ write-ahead log committed under `synchronous = NORMAL`, synced with its next
 `FULL` commit. `Engine::sync` makes everything written before it durable on
 its own: RocksDB's `flush_wal`, a full checkpoint of SQLite's log. It is how
 `XmipStorage::write_chunk` writes a Stream's chunks, so
-a receive cycle costs one sync, its Publication's. A chunk is its Stream and its
+a receive cycle costs one sync, its Publication's, and how
+`XmipStorage::write_crossings` writes a node's crossing counts, with their
+index entries (`EncryptedStore::apply_indexed_deferred`). A chunk is its Stream and its
 number in it, nothing more: a Stream ends where it has no further chunk. A
 Stream is a record of its own (`StreamRecord`, `write_stream` with its last
 chunk, in the same unsynced write), written once and never changed: the one

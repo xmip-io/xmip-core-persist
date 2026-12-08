@@ -4,10 +4,10 @@
 use super::process_instance::{INSTANCE_KEY_TABLE, INSTANCE_TABLE};
 use super::searchable::{
     ADMINISTRATION, ADMINISTRATION_INDEXES, AUDIT, AUDIT_INDEXES, AUDIT_STREAM,
-    AUDIT_STREAM_INDEXES, DEAD_MESSAGE, DEAD_MESSAGE_INDEXES, FAILED_MESSAGE,
-    FAILED_MESSAGE_INDEXES, HELD, HELD_INDEXES, JOURNEY, JOURNEY_INDEXES, MEMBERSHIP,
-    MEMBERSHIP_INDEXES, MESSAGE, MESSAGE_INDEXES, OPERATOR_ACT, OPERATOR_ACT_INDEXES, SECRET,
-    SECRET_INDEXES, STREAM,
+    AUDIT_STREAM_INDEXES, CROSSING, CROSSING_INDEXES, DEAD_MESSAGE, DEAD_MESSAGE_INDEXES,
+    FAILED_MESSAGE, FAILED_MESSAGE_INDEXES, HELD, HELD_INDEXES, JOURNEY, JOURNEY_INDEXES,
+    MEMBERSHIP, MEMBERSHIP_INDEXES, MESSAGE, MESSAGE_INDEXES, OPERATOR_ACT, OPERATOR_ACT_INDEXES,
+    SECRET, SECRET_INDEXES, STREAM,
 };
 use super::version::VERSIONS;
 use super::{Column, Database, Kind, Table};
@@ -44,7 +44,7 @@ const fn versions(database: Database) -> Table {
 }
 
 /// Every table, in the order the scripts make them.
-pub const TABLES: [Table; 29] = [
+pub const TABLES: [Table; 30] = [
     versions(Database::Runtime),
     Table {
         database: Database::Runtime,
@@ -253,6 +253,18 @@ pub const TABLES: [Table; 29] = [
         key: &["sequence"],
         unique: &[],
         indexes: &[],
+    },
+    Table {
+        database: Database::Runtime,
+        name: "crossing",
+        since: 1,
+        keeps: "what each node attempted across the firewall, as it counted it: one record to \
+                each node, direction, protocol, place and far side, with how many attempts, \
+                how many of them were refused, and the first and the last on the node's clock",
+        columns: CROSSING,
+        key: &["crossing"],
+        unique: &[],
+        indexes: CROSSING_INDEXES,
     },
     versions(Database::Audit),
     Table {

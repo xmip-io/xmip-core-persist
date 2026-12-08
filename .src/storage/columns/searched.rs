@@ -5,6 +5,7 @@
 use super::super::act::{ACT, ActRecord};
 use super::super::audited::{KEPT_AUDIT_STREAMS, KeptStream};
 use super::super::commit::{DEAD, HELD, JOURNEY, MESSAGE};
+use super::super::crossing::{CROSSING, CrossingRecord};
 use super::super::dead::Dead;
 use super::super::failed::{FAILED, Failed};
 use super::super::hold::Held;
@@ -33,6 +34,7 @@ pub(super) enum Searched {
     Membership,
     Act,
     Instance,
+    Crossing,
 }
 
 impl Searched {
@@ -45,6 +47,7 @@ impl Searched {
             (Database::Runtime, HELD) => Self::Held,
             (Database::Runtime, DEAD) => Self::Dead,
             (Database::Runtime, FAILED) => Self::Failed,
+            (Database::Runtime, CROSSING) => Self::Crossing,
             (Database::Audit, KEPT_AUDIT) => Self::Audit,
             (Database::Audit, KEPT_AUDIT_STREAMS) => Self::AuditStream,
             (Database::Administration, kind) if kind.starts_with(ADMINISTRATION) => {
@@ -71,6 +74,7 @@ impl Searched {
             Self::Membership => MEMBERSHIP,
             Self::Act => ACT,
             Self::Instance => "process_instance",
+            Self::Crossing => CROSSING,
         }
     }
 
@@ -90,6 +94,7 @@ impl Searched {
             Self::Membership => row::<MemberRecord>(bytes),
             Self::Act => row::<ActRecord>(bytes),
             Self::Instance => row::<InstanceRecord>(bytes),
+            Self::Crossing => row::<CrossingRecord>(bytes),
         }
     }
 
@@ -114,6 +119,7 @@ impl Searched {
             Self::Membership => stamp::<MemberRecord>(bytes, before, now),
             Self::Act => stamp::<ActRecord>(bytes, before, now),
             Self::Instance => stamp::<InstanceRecord>(bytes, before, now),
+            Self::Crossing => stamp::<CrossingRecord>(bytes, before, now),
         }
     }
 }

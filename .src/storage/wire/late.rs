@@ -110,8 +110,9 @@ impl Request {
     }
 
     /// The operations numbered from 41 on — the administration database's
-    /// operator acts and membership, then a sequence's head read and who
-    /// follows a primary — written as `write_late` writes the rest.
+    /// operator acts and membership, then a sequence's head read, who
+    /// follows a primary, and what nodes counted across the firewall written
+    /// and read — written as `write_late` writes the rest.
     fn write_administered(&self, out: &mut Vec<u8>) {
         match self {
             Self::AskAct(act) => {
@@ -145,6 +146,13 @@ impl Request {
             }
             Self::Standbys => {
                 out.byte(47);
+            }
+            Self::WriteCrossings(crossings) => {
+                out.byte(48);
+                crossings.write(out);
+            }
+            Self::ReadCrossings => {
+                out.byte(49);
             }
             _ => {}
         }

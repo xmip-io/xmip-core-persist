@@ -337,9 +337,10 @@ mod tests {
     use super::*;
     use crate::fixture::Memory;
     use crate::storage::{
-        AdministrationKind, AdministrationRecord, Ask, AuditFacts, Dead, DeadMessage, Embedded,
-        Failed, Held, Hold, JourneyFacts, JourneyRecord, KeptAudit, KeptStream, MemberRecord,
-        MessageFacts, MessageRecord, Publication, Query, Span, XmipStorage,
+        AdministrationKind, AdministrationRecord, Ask, AuditFacts, CrossingRecord, Dead,
+        DeadMessage, Embedded, Failed, Held, Hold, JourneyFacts, JourneyRecord, KeptAudit,
+        KeptStream, MemberRecord, MessageFacts, MessageRecord, Publication, Query, Span,
+        XmipStorage,
     };
     use secret::KekName;
     use std::sync::Arc;
@@ -413,7 +414,24 @@ mod tests {
             ("audit_stream", kept_stream.row()),
             ("administration", administration.row()),
             ("membership", member().row()),
+            ("crossing", crossing().row()),
         ]
+    }
+
+    /// What a node counted where it knew no far end: every column filled,
+    /// the peer with no words.
+    fn crossing() -> CrossingRecord {
+        CrossingRecord {
+            node: "a node".to_string(),
+            direction: "inbound".to_string(),
+            protocol: "file".to_string(),
+            place: "/srv/xmip/in".to_string(),
+            peer: String::new(),
+            attempts: 3,
+            refused: 1,
+            first_unix_nanos: 1,
+            last_unix_nanos: 2,
+        }
     }
 
     /// A member stopped in order at a Storage node's place: every column

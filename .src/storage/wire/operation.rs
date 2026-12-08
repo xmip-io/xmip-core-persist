@@ -56,6 +56,8 @@ impl Request {
             Self::WriteMember(_) => ("write", "write_member"),
             Self::ReadMembers => ("read", "read_members"),
             Self::Standbys => ("read", "standbys"),
+            Self::WriteCrossings(_) => ("write", "write_crossings"),
+            Self::ReadCrossings => ("read", "read_crossings"),
         }
     }
 }

@@ -2,10 +2,11 @@
 //! that submits to it reads the answer (`super::super::commit`): written,
 //! a claim — once durable, or ahead of its sync with when it is durable —
 //! the claims a Publication's node holds — answered before its sync, with
-//! when it is durable — or a verdict, once durable, with what its batch
-//! worked for it.
+//! when it is durable — a verdict, once durable, with what its batch
+//! worked for it, or what a Replay did.
 
 use super::super::commit::{Done, Op};
+use super::super::dead::Replayed;
 use super::super::durable::Durable;
 use super::super::record::{Claim, malformed};
 use super::Embedded;
@@ -50,6 +51,14 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
 
     pub(super) fn yes(&self, op: Op) -> Result<bool, PersistError> {
         self.yes_kept(op).map(|(yes, _)| yes)
+    }
+
+    /// What a Replay did, once durable.
+    pub(super) fn replayed(&self, op: Op) -> Result<Replayed, PersistError> {
+        match self.committer.submit(op)? {
+            Done::Replayed(replayed) => Ok(replayed),
+            _ => Err(malformed("the writer answered no Replay")),
+        }
     }
 
     /// Each record its writer keeps of what it wrote, by its place, as it

@@ -125,6 +125,11 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
             storage.write_stream(&last, &stream).map(|()| Answer::Done)
         }
         Request::ReadStream(id) => storage.read_stream(id).map(Answer::Stream),
+        // Answered once written, not once durable, as a chunk is.
+        Request::WriteCrossings(crossings) => {
+            storage.write_crossings(&crossings).map(|()| Answer::Done)
+        }
+        Request::ReadCrossings => storage.read_crossings().map(Answer::Crossings),
         Request::ReadKeptAuditStream(id, stream) => storage
             .read_kept_audit_stream(id, stream)
             .map(Answer::Stream),

@@ -145,12 +145,23 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
             .map_err(PersistError::from)
     }
 
-    /// A chunk of a kept record's body: `read_kept_audit_body_chunk`.
-    pub(super) fn kept_body_chunk(
+    /// A chunk of what the keeper kept beside the record `id` — its body
+    /// where `stream` is `None`, else the Stream it carries — by its
+    /// number: `read_kept_audit_chunk`.
+    pub(super) fn kept_beside(
         &self,
         id: AuditId,
+        stream: Option<StreamId>,
         index: u32,
     ) -> Result<Option<Vec<u8>>, PersistError> {
+        match stream {
+            None => self.kept_body_chunk(id, index),
+            Some(stream) => Ok(self.kept_chunk(id, stream, index)?.map(|chunk| chunk.bytes)),
+        }
+    }
+
+    /// A chunk of a kept record's body.
+    fn kept_body_chunk(&self, id: AuditId, index: u32) -> Result<Option<Vec<u8>>, PersistError> {
         self.audit.get(KEPT_AUDIT_BODY, &body_key(id, index))
     }
 
@@ -167,8 +178,8 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
             .map_err(PersistError::from)
     }
 
-    /// A chunk of a Stream a kept record carries: `read_kept_audit_chunk`.
-    pub(super) fn kept_chunk(
+    /// A chunk of a Stream a kept record carries.
+    fn kept_chunk(
         &self,
         id: AuditId,
         stream: StreamId,

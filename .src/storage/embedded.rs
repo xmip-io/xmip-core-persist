@@ -19,11 +19,11 @@ use std::time::Duration;
 
 use codec::form::Form;
 use xcore::clock::nanos;
-use xcore::{AuditId, Clock, JourneyId, MessageId, StreamId};
+use xcore::{AuditId, Clock, JourneyId, MessageId, SecretName, StreamId};
 
 use super::audit_entry::AuditEntry;
 use super::columns::Columns;
-use super::commit::{CHUNK, Committer, Done, JOURNEY, MESSAGE, Op, STREAM};
+use super::commit::{CHUNK, Committer, JOURNEY, MESSAGE, Op, STREAM};
 use super::dead::{self, DeadEntry, DeadQueue, Replay, Replayed};
 use super::due::{self, DuePart, DueQueue};
 use super::durable::Durable;
@@ -42,10 +42,10 @@ use super::stream::{StreamRecord, chunk_key};
 use super::watch::{self, Moved, Position, Waiter, Watch};
 use super::{ActOutcome, ActRecord, FailedQueue, SecretEntry, SecretRecord, XmipStorage};
 use crate::{EncryptedStore, Engine, PersistError};
-use xcore::SecretName;
 
 mod acts;
 mod administration;
+mod crossing;
 mod epoch;
 mod held;
 mod keeper;
@@ -242,13 +242,7 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
     }
 
     fn replay(&self, replay: &Replay) -> Result<Replayed, PersistError> {
-        match self
-            .committer
-            .submit(Op::Replay(Box::new(replay.clone())))?
-        {
-            Done::Replayed(replayed) => Ok(replayed),
-            _ => Err(super::record::malformed("the writer answered no Replay")),
-        }
+        self.replayed(Op::Replay(Box::new(replay.clone())))
     }
 
     fn claim(
@@ -304,6 +298,14 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
         super::instance::read_instance_key(&self.runtime, correlation)
     }
 
+    fn write_crossings(&self, crossings: &[super::CrossingRecord]) -> Result<(), PersistError> {
+        self.crossings_written(crossings)
+    }
+
+    fn read_crossings(&self) -> Result<Vec<super::CrossingRecord>, PersistError> {
+        self.crossings_read()
+    }
+
     fn write_audit(&self, entry: &AuditEntry) -> Result<(), PersistError> {
         self.written(Op::Audit(Box::new(entry.clone())))
     }
@@ -330,10 +332,7 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
         stream: Option<StreamId>,
         index: u32,
     ) -> Result<Option<Vec<u8>>, PersistError> {
-        match stream {
-            None => self.kept_body_chunk(id, index),
-            Some(stream) => Ok(self.kept_chunk(id, stream, index)?.map(|chunk| chunk.bytes)),
-        }
+        self.kept_beside(id, stream, index)
     }
 
     fn write_administration(&self, record: &AdministrationRecord) -> Result<(), PersistError> {

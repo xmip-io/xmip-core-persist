@@ -124,6 +124,10 @@ pub(crate) enum Request {
     /// Who follows the Storage node now, as its primary counts each standby
     /// (`super::standby::followers`): asked once a wait says it changed.
     Standbys,
+    /// What a node counted across the firewall written (`super::crossing`).
+    WriteCrossings(Vec<super::CrossingRecord>),
+    /// Every crossing record.
+    ReadCrossings,
 }
 
 fn nanos(lease: Duration) -> u64 {
@@ -330,6 +334,8 @@ impl Form for Request {
             45 => Self::ReadMembers,
             46 => Self::ReadHead(cursor.u128_be()?, cursor.u32_be()?),
             47 => Self::Standbys,
+            48 => Self::WriteCrossings(Vec::read(cursor)?),
+            49 => Self::ReadCrossings,
             other => return Err(CodecError::new(format!("no operation is numbered {other}"))),
         })
     }

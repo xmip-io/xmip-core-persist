@@ -650,6 +650,17 @@ mod tests {
             self.beneath.read_instance_key(correlation)
         }
 
+        fn write_crossings(
+            &self,
+            crossings: &[crate::storage::CrossingRecord],
+        ) -> Result<(), PersistError> {
+            self.beneath.write_crossings(crossings)
+        }
+
+        fn read_crossings(&self) -> Result<Vec<crate::storage::CrossingRecord>, PersistError> {
+            self.beneath.read_crossings()
+        }
+
         fn write_audit(&self, entry: &AuditEntry) -> Result<(), PersistError> {
             self.beneath.write_audit(entry)
         }

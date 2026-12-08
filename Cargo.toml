@@ -31,7 +31,8 @@ authorize = { workspace = true }
 # name-based UUID, the identifier a held Journey's queue is found by; and
 # the estate's one SHA-256 (codec::digest): a Stream's bytes as they pass
 # once, kept in its record, what a read of an audit record's copy is held
-# to (ADR-0070), and the schema's fingerprint.
+# to (ADR-0070), the schema's fingerprint, and a crossing record's
+# identifier, the digest of its key.
 codec = { workspace = true }
 # The estate's one TCP connect, bounded, Nagle off, and the most a
 # connection is read for: how a node reaches a Storage node.

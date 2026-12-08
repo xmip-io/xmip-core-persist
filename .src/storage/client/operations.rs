@@ -10,6 +10,7 @@ use super::super::XmipStorage;
 use super::super::act::{ActOutcome, ActRecord};
 use super::super::audit_entry::AuditEntry;
 use super::super::claimed::Claimed;
+use super::super::crossing::CrossingRecord;
 use super::super::dead::{DeadEntry, DeadQueue, Replay, Replayed};
 use super::super::due::{DuePart, DueQueue};
 use super::super::durable::Durable;
@@ -29,7 +30,9 @@ use super::super::stream::StreamRecord;
 use super::super::watch::{Moved, Position, Waiter};
 use super::super::wire::{Answer, Request};
 use super::StorageClient;
-use super::expected::{acts, claimed, done, expected, held, kept_act, yes};
+use super::expected::{
+    acts, claimed, crossings, done, expected, held, kept_act, members, records, secrets, yes,
+};
 use crate::PersistError;
 use xcore::SecretName;
 
@@ -251,6 +254,16 @@ impl XmipStorage for StorageClient {
         )
     }
 
+    /// Answered by the Storage node once written there, not once durable.
+    fn write_crossings(&self, crossings: &[CrossingRecord]) -> Result<(), PersistError> {
+        let asked = Request::WriteCrossings(crossings.to_vec());
+        expected(self.ask(&asked)?, done)
+    }
+
+    fn read_crossings(&self) -> Result<Vec<CrossingRecord>, PersistError> {
+        expected(self.ask(&Request::ReadCrossings)?, crossings)
+    }
+
     fn write_audit(&self, entry: &AuditEntry) -> Result<(), PersistError> {
         expected(self.ask(&Request::WriteAudit(entry.clone()))?, done)
     }
@@ -349,10 +362,7 @@ impl XmipStorage for StorageClient {
     }
 
     fn list_secrets(&self) -> Result<Vec<SecretEntry>, PersistError> {
-        expected(self.ask(&Request::ListSecrets)?, |answer| match answer {
-            Answer::Secrets(entries) => Ok(entries),
-            other => Err(other),
-        })
+        expected(self.ask(&Request::ListSecrets)?, secrets)
     }
 
     fn write_member(&self, member: &MemberRecord) -> Result<(), PersistError> {
@@ -361,10 +371,7 @@ impl XmipStorage for StorageClient {
     }
 
     fn read_members(&self) -> Result<Vec<MemberRecord>, PersistError> {
-        expected(self.ask(&Request::ReadMembers)?, |answer| match answer {
-            Answer::Members(members) => Ok(members),
-            other => Err(other),
-        })
+        expected(self.ask(&Request::ReadMembers)?, members)
     }
 
     fn ask_act(&self, act: &ActRecord) -> Result<ActRecord, PersistError> {
@@ -387,12 +394,6 @@ impl XmipStorage for StorageClient {
     }
 
     fn query(&self, query: &Query) -> Result<Vec<u128>, PersistError> {
-        expected(
-            self.ask(&Request::Query(query.clone()))?,
-            |answer| match answer {
-                Answer::Records(records) => Ok(records),
-                other => Err(other),
-            },
-        )
+        expected(self.ask(&Request::Query(query.clone()))?, records)
     }
 }

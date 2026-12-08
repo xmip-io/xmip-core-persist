@@ -9,6 +9,7 @@ use codec::writer::ByteWriter;
 
 use super::super::act::ActRecord;
 use super::super::claimed::Claimed;
+use super::super::crossing::CrossingRecord;
 use super::super::dead::{DeadEntry, DeadQueue, Replayed};
 use super::super::due::DueQueue;
 use super::super::failed::FailedQueue;
@@ -87,6 +88,8 @@ pub(crate) enum Answer {
     Superseded(u64, String),
     /// Who follows the Storage node now (`super::super::standby::followers`).
     Standbys(Vec<Follower>),
+    /// Every crossing record, in their order (`super::super::crossing`).
+    Crossings(Vec<CrossingRecord>),
 }
 
 impl Answer {
@@ -146,6 +149,10 @@ impl Answer {
             Self::Standbys(followers) => {
                 out.byte(33);
                 followers.write(out);
+            }
+            Self::Crossings(crossings) => {
+                out.byte(34);
+                crossings.write(out);
             }
             _ => {}
         }
@@ -311,6 +318,7 @@ impl Form for Answer {
             31 => Self::Members(Vec::read(cursor)?),
             32 => Self::Superseded(cursor.u64_be()?, field::read_text(cursor)?),
             33 => Self::Standbys(Vec::read(cursor)?),
+            34 => Self::Crossings(Vec::read(cursor)?),
             other => return Err(CodecError::new(format!("no answer is numbered {other}"))),
         })
     }

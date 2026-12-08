@@ -12,9 +12,9 @@ use xcore::{AuditId, JourneyId, MessageId, StreamId};
 use crate::PersistError;
 use crate::storage::{
     ActOutcome, ActRecord, AdministrationKind, AdministrationRecord, AuditEntry, Claim, Claimed,
-    DeadEntry, DeadQueue, DuePart, DueQueue, Durable, FailedQueue, HandOn, Head, HeldQueue,
-    InstanceRecord, JourneyRecord, KeptAudit, MessageRecord, Moved, Position, Publication, Query,
-    Replay, Replayed, StreamChunk, StreamRecord, Turn, Waiter, XmipStorage,
+    CrossingRecord, DeadEntry, DeadQueue, DuePart, DueQueue, Durable, FailedQueue, HandOn, Head,
+    HeldQueue, InstanceRecord, JourneyRecord, KeptAudit, MessageRecord, Moved, Position,
+    Publication, Query, Replay, Replayed, StreamChunk, StreamRecord, Turn, Waiter, XmipStorage,
 };
 
 /// What answers now, or why nothing does.
@@ -198,6 +198,14 @@ impl XmipStorage for Delegated {
 
     fn read_instance_key(&self, correlation: u128) -> Result<Option<u128>, PersistError> {
         self.now()?.storage.read_instance_key(correlation)
+    }
+
+    fn write_crossings(&self, crossings: &[CrossingRecord]) -> Result<(), PersistError> {
+        self.now()?.storage.write_crossings(crossings)
+    }
+
+    fn read_crossings(&self) -> Result<Vec<CrossingRecord>, PersistError> {
+        self.now()?.storage.read_crossings()
     }
 
     fn write_audit(&self, entry: &AuditEntry) -> Result<(), PersistError> {
