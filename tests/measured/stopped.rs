@@ -154,7 +154,17 @@ fn a_standby_copied_whole_stops_within_a_millisecond_beyond_its_wakes() {
         let (paging, paused) = mpsc::channel();
         let (go_on, gone_on) = mpsc::channel::<()>();
         paged.between_pages(move || {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "on the Storage node's thread, it goes on whether the test still listens \
+                          or not"
+            )]
             let _ = paging.send(());
+            // Told to go on as the round drops its end.
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "the end dropped is the word to go on"
+            )]
             let _ = gone_on.recv();
         });
         let (late, late_server) = standby(&listed, &authority);
@@ -186,6 +196,11 @@ fn a_primary_handing_on_a_whole_copy_stops_within_a_millisecond_beyond_its_wakes
         // stop begins, and the copy's next page is never read.
         let stopping = Arc::clone(&one);
         paged.between_pages(move || {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "on the Storage node's thread, it goes on whether the test still listens \
+                          or not"
+            )]
             let _ = paging.send(());
             while stopping.standing().primary {
                 std::hint::spin_loop();

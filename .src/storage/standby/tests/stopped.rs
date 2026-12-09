@@ -106,7 +106,16 @@ fn a_standby_in_the_middle_of_a_whole_copy_ends_at_once_when_stopped() {
     let (paging, paused) = mpsc::channel();
     let (go_on, gone_on) = mpsc::channel::<()>();
     paged.between_pages(move || {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "on the Storage node's thread, it goes on whether the test still listens or not"
+        )]
         let _ = paging.send(());
+        // Told to go on as the test drops its end.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "the end dropped is the word to go on"
+        )]
         let _ = gone_on.recv();
     });
 
@@ -152,6 +161,10 @@ fn a_primary_handing_on_a_whole_copy_ends_at_once_when_stopped_and_its_standby_s
     let (paging, paused) = mpsc::channel();
     let node = Arc::clone(&one);
     paged.between_pages(move || {
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "on the Storage node's thread, it goes on whether the test still listens or not"
+        )]
         let _ = paging.send(());
         let deadline = Instant::now() + Duration::from_secs(5);
         while !node.stopping() && Instant::now() < deadline {
@@ -215,7 +228,8 @@ fn a_standby_wiping_its_databases_for_a_whole_copy_ends_at_once_when_stopped() {
     wiping.between_pages(move || {
         let asked = Arc::clone(&node);
         std::thread::spawn(move || {
-            let _ = tell.send(stop_taken(&asked));
+            tell.send(stop_taken(&asked))
+                .expect("the test should be waiting for the stop's time");
         });
         let deadline = Instant::now() + Duration::from_secs(5);
         while !node.stopping() && Instant::now() < deadline {

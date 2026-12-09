@@ -38,7 +38,17 @@ fn held_between_pages(hooks: &Arc<Hooks>, entered: Sender<()>, go: Receiver<()>)
         if std::thread::current().name() != Some("xmip-storage-connection") {
             return held_between_pages(&again, entered, go);
         }
+        // On the Storage node's thread: it goes on whether the test still
+        // listens or not, so a test that failed fails no node thread too.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "the test that listens has failed where it does not"
+        )]
         let _ = entered.send(());
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "told to go on, or the test gone: it goes on either way"
+        )]
         let _ = go.recv();
     });
 }
@@ -161,7 +171,9 @@ fn rolled(first: usize, meets: Meets) {
     if meets == Meets::CutShort {
         hooks.fail_scans(true);
     }
-    let _ = go.0.send(());
+    // Its other end held by the page waiting, or by the test where none is.
+    go.0.send(())
+        .expect("the page held should be waiting to go on");
     server.stop();
     hooks.fail_scans(false);
     nodes[1 - first] = Some(again(&owns[1 - first], (&listed, 1 - first), &authority));
@@ -184,7 +196,10 @@ fn rolled(first: usize, meets: Meets) {
     );
     // Nothing a Storage node answered as written is lost: each was stopped
     // in order, handing on everything it wrote.
-    let _ = stop_writing.0.send(());
+    stop_writing
+        .0
+        .send(())
+        .expect("the node writing all along should be writing until told");
     let answered = along.join().expect("written along");
     for number in (0..300).chain(away).chain(answered) {
         let read = client

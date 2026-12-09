@@ -68,6 +68,10 @@ impl Drop for Unanswering {
         self.stopping.store(true, Ordering::SeqCst);
         if let Some(accepting) = self.accepting.take() {
             let address = self.address;
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a drop must not panic; the accepting thread ends with the test either way"
+            )]
             let _ = net::accepting::woken(accepting, WAKE, || net::accepting::knock(address, WAKE));
         }
     }
@@ -90,6 +94,10 @@ pub(super) fn asking_to_follow(address: &str, identity: &tls::Identity) -> tls::
         history: 0,
         next: [1; 3],
     };
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a handshake the node refused fails the send; what it answers says so"
+    )]
     let _ = wire::send(&mut connection, &Request::Follow(asked));
     connection
 }

@@ -24,6 +24,10 @@ fn waiting_on(
         let seen = [Position::queue(9, 0)];
         while waiting.load(Ordering::SeqCst) {
             let bound = (Duration::from_millis(200), 0);
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "the wait stands as a node's does; what it answers is not asked"
+            )]
             let _ = client.wait_queues(&seen, bound, &waiter);
         }
     })

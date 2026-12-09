@@ -155,7 +155,8 @@ fn waits_racing_writes_miss_none_while_counts_are_let_go_all_along() {
                     break;
                 }
                 // Seen where it never stood: answered at once, then let go.
-                let _ = node.wait_queues(&[at(queue, 1)], (LONG, 0), &waiter);
+                node.wait_queues(&[at(queue, 1)], (LONG, 0), &waiter)
+                    .expect("a wait seen where it never stood should be answered at once");
             }
         })
     };
