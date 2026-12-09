@@ -4,6 +4,7 @@
 //! sets as it writes it ([`super::columns`]).
 
 use codec::form::Form;
+use std::time::Duration;
 
 use super::audited::KeptStream;
 use super::dead::Dead;
@@ -43,6 +44,12 @@ pub(crate) trait Columned: Form {
 /// before the epoch.
 pub(crate) fn nanos(time: i128) -> u64 {
     u64::try_from(time.max(0)).unwrap_or(u64::MAX)
+}
+
+/// A span of time in nanoseconds as a record, a frame or a figure keeps
+/// it: the most a `u64` holds at most, some 584 years.
+pub(crate) fn span_nanos(span: Duration) -> u64 {
+    u64::try_from(span.as_nanos()).unwrap_or(u64::MAX)
 }
 
 fn time(nanos: u64) -> Value {

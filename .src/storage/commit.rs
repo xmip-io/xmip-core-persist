@@ -60,6 +60,7 @@ use codec::form::Form;
 use std::time::Duration;
 use xcore::Clock;
 use xcore::spent::Spent;
+use xcore::told::told;
 
 use super::claim::{self, Standing, Stored, end, hold};
 use super::columns::Columns;
@@ -182,7 +183,12 @@ impl<R: Engine> Decides for Writer<R> {
             self.store.stop(why.to_string());
             return;
         }
-        if let Ok(next) = sequence(&self.store, NEXT) {
+        // Unread, the number goes on from where the writer had it.
+        let read = sequence(&self.store, NEXT);
+        if let Some(next) = told(
+            read,
+            "the audit sequence read again after the writer panicked",
+        ) {
             self.next = next;
         }
     }
@@ -308,6 +314,10 @@ impl<R: Engine> Writer<R> {
                 (Ok(()), done) => done.map(|done| (done, durable.clone())),
                 (Err(error), _) => Err(again(error)),
             };
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a caller gone has nothing to be told; its write stands either way"
+            )]
             let _ = reply.send(Answer::Decided(answer));
         }
         if let Some(durable) = self.under_way.take() {
@@ -364,7 +374,7 @@ impl<R: Engine> Writer<R> {
                 claims,
                 lease_nanos,
             } => {
-                let mut held = Vec::new();
+                let mut held = Vec::with_capacity(claims.len());
                 for claim in claims {
                     if let Some(stored) = self.stored(batch, &claim)?
                         && stored.held_by(&claim)
@@ -411,11 +421,11 @@ impl<R: Engine> Writer<R> {
             }
             Op::Kept(number) => {
                 let kept = match batch.read(&self.store, SEQUENCE, KEPT)? {
-                    Some(bytes) => u64::from_be_bytes(
-                        bytes
-                            .try_into()
-                            .map_err(|_| malformed("an audit sequence that is not eight bytes"))?,
-                    ),
+                    Some(bytes) => {
+                        u64::from_be_bytes(*bytes.as_array::<8>().ok_or_else(|| {
+                            malformed("an audit sequence that is not eight bytes")
+                        })?)
+                    }
                     None => 0,
                 };
                 if kept != number {

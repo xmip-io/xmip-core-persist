@@ -36,6 +36,7 @@ use super::query::Query;
 use super::record::{
     AdministrationKind, AdministrationRecord, Claim, JourneyRecord, MessageRecord, StreamChunk,
 };
+use super::row::span_nanos;
 use super::secret::SecretRecord;
 use super::standby::Follow;
 use super::stream::StreamRecord;
@@ -126,17 +127,13 @@ pub(crate) enum Request {
     Standbys,
 }
 
-fn nanos(lease: Duration) -> u64 {
-    u64::try_from(lease.as_nanos()).unwrap_or(u64::MAX)
-}
-
 impl Request {
     pub(crate) fn claim(claim: Claim, lease: Duration) -> Self {
-        Self::Claim(claim, nanos(lease))
+        Self::Claim(claim, span_nanos(lease))
     }
 
     pub(crate) fn claim_ahead(claim: Claim, lease: Duration) -> Self {
-        Self::ClaimAhead(claim, nanos(lease))
+        Self::ClaimAhead(claim, span_nanos(lease))
     }
 
     pub(crate) fn wait(
@@ -145,11 +142,11 @@ impl Request {
         (bound, due): (Duration, u32),
     ) -> Self {
         let holder = holder.unwrap_or_default().to_string();
-        Self::Wait(token, holder, seen.to_vec(), nanos(bound), due)
+        Self::Wait(token, holder, seen.to_vec(), span_nanos(bound), due)
     }
 
     pub(crate) fn renew(claims: Vec<Claim>, lease: Duration) -> Self {
-        Self::Renew(claims, nanos(lease))
+        Self::Renew(claims, span_nanos(lease))
     }
 }
 
