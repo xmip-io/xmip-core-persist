@@ -175,7 +175,8 @@ mod tests {
         ActRecord {
             act,
             node: node.to_string(),
-            noun: "subscription".to_string(),
+            object_type: "subscription".to_string(),
+            action: 0x0003_0001,
             target: "Orders".to_string(),
             word: word.to_string(),
             who: "CN=alice".to_string(),

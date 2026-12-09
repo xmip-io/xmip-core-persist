@@ -87,11 +87,18 @@ pub struct ActRecord {
     /// Its place among the acts asked of its node, from one: Xmip
     /// Storage's to set.
     pub place: u64,
-    /// What it acts on, as `observe::Noun` names it, and which one.
-    pub noun: String,
+    /// The type of what it acts on, by its word (`observe::ObjectType`),
+    /// and which one, as its type names it.
+    pub object_type: String,
     pub target: String,
-    /// The act, as `observe::Act` names it.
+    /// The action, by its typed identifier as it crosses the C ABI
+    /// (`observe::ActionId::wire`), and its word, as `observe::Act` names
+    /// the act.
+    pub action: u32,
     pub word: String,
+    /// What the asker found it as, which its node checks before it acts;
+    /// empty where nothing was expected.
+    pub expected: String,
     /// Who asked it, as the door's gate proved them.
     pub who: String,
     /// How: `mutual-tls` or `peer-credentials`.
@@ -145,9 +152,11 @@ impl Form for ActOutcome {
 impl Form for ActRecord {
     fn write(&self, out: &mut Vec<u8>) {
         out.u128_be(self.act);
-        for text in [&self.node, &self.noun, &self.target, &self.word] {
+        for text in [&self.node, &self.object_type, &self.target, &self.word] {
             field::text(out, text);
         }
+        out.u32_be(self.action);
+        field::text(out, &self.expected);
         out.u64_be(self.place);
         for text in [&self.who, &self.proven, &self.role] {
             field::text(out, text);
@@ -165,7 +174,9 @@ impl Form for ActRecord {
 
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         let act = cursor.u128_be()?;
-        let [node, noun, target, word] = [(); 4].map(|()| field::read_text(cursor));
+        let [node, object_type, target, word] = [(); 4].map(|()| field::read_text(cursor));
+        let action = cursor.u32_be()?;
+        let expected = field::read_text(cursor)?;
         let place = cursor.u64_be()?;
         let [who, proven, role] = [(); 3].map(|()| field::read_text(cursor));
         let certified = cursor.byte()? != 0;
@@ -176,9 +187,11 @@ impl Form for ActRecord {
             act,
             node: node?,
             place,
-            noun: noun?,
+            object_type: object_type?,
             target: target?,
+            action,
             word: word?,
+            expected,
             who: who?,
             proven: proven?,
             certificate: certified.then_some(certificate),
@@ -216,9 +229,11 @@ impl Columned for ActRecord {
             ("node", text(&self.node)),
             ("node_id", Some(Value::Id(Self::of_node(&self.node)))),
             ("place", Some(Value::Count(self.place))),
-            ("noun", text(&self.noun)),
+            ("object_type", text(&self.object_type)),
+            ("action", Some(Value::Count(u64::from(self.action)))),
             ("target", text(&self.target)),
             ("act_word", text(&self.word)),
+            ("expected", text(&self.expected)),
             ("who", text(&self.who)),
             ("proven", text(&self.proven)),
             ("certificate", self.certificate.clone().map(Value::Bytes)),
@@ -247,7 +262,8 @@ mod tests {
         ActRecord {
             act,
             node: node.to_string(),
-            noun: "subscription".to_string(),
+            object_type: "subscription".to_string(),
+            action: 0x0003_0001,
             target: "Orders".to_string(),
             word: "pause".to_string(),
             who: "CN=alice".to_string(),

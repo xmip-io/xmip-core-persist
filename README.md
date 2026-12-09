@@ -164,9 +164,9 @@ and 9).
   (`HandOn::leaves`)
   and the places it takes (`HandOn::queued`), the queues it moves to the
   end of keeping what its place kept (`HandOn::requeued`, an Operator's
-  Retry), the queue it waits in Failed and why, entered
+  Resume), the queue it waits in Failed and why, entered
   in that queue's index of failed Messages (`HandOn::failed`), the queues
-  whose index it leaves (`HandOn::cleared`, an Operator's Retry or
+  whose index it leaves (`HandOn::cleared`, an Operator's Resume or
   Dismiss), the queue it waits in for a retry and how long, its due time
   kept at its place there on the Storage node's clock (`HandOn::waits`,
   `Held::due_unix_nanos`; a read answers with that clock beside the
