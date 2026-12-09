@@ -120,6 +120,10 @@ pub(super) fn problems(tables: &[Table], built: u32) -> Vec<String> {
 }
 
 /// The upgrade of `database` on `server` from `from` to `to`.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "writing into a String cannot fail"
+)]
 pub(super) fn script(
     tables: &[Table],
     server: Server,
@@ -164,6 +168,10 @@ pub(super) fn script(
 /// lowercase hexadecimal: every table, column, key and index of it, by
 /// name, kind and order, and nothing of what the scripts say of them.
 #[must_use]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "writing into a String cannot fail"
+)]
 pub fn fingerprint(tables: &[Table], version: u32) -> String {
     let mut text = String::new();
     for table in tables.iter().filter(|table| table.since <= version) {
@@ -273,7 +281,7 @@ mod tests {
 
         let later = upgrade_of(RELEASES, 3, Server::SqlServer, (2, 3)).expect("written");
         assert!(!later[1].1.contains("ALTER TABLE"), "added at 2");
-        assert!(later[1].1.contains("CREATE TABLE xmip.party_contact (\n"));
+        assert!(later[1].1.contains("CREATE TABLE xmip.[party_contact] (\n"));
         let maria = upgrade_of(RELEASES, 3, Server::MariaDb, (1, 2)).expect("written");
         assert!(
             maria[1]
