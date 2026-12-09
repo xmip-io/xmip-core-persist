@@ -83,8 +83,9 @@ pub struct Hop {
     pub step: Step,
     pub node: String,
     pub definition: String,
-    /// For a sent hop, the Send Port whose Send Location `definition` sent
-    /// it; empty for any other.
+    /// The Port of the Location `definition` names: for a received hop,
+    /// the Receive Location's Receive Port; for a sent hop, the Send Port
+    /// whose Send Location sent it; empty for any other.
     pub port: String,
 }
 
@@ -102,7 +103,8 @@ pub struct HopRecord {
     pub step: Step,
     pub node: String,
     pub definition: String,
-    /// For a sent hop, its Send Port; empty for any other.
+    /// Its Location's Port: a received hop's Receive Port, a sent hop's
+    /// Send Port; empty for any other.
     pub port: String,
     /// When Xmip Storage wrote it, on its own clock.
     pub at_unix_nanos: u64,

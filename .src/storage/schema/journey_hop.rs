@@ -13,10 +13,11 @@ pub(super) const HOP_TABLE: Table = Table {
     name: "journey_hop",
     since: 1,
     keeps: "each step a Message took, by an identifier named from the Message or the \
-            Journey and the step: received at a Receive Location, work-processed by a \
-            Work Process or sent through a Send Location, the one that sent it after \
-            any failover, with its Send Port; the node that took it, written in the \
-            step's own write, a step taken again over the one before",
+            Journey and the step: received at a Receive Location, with its Receive \
+            Port, work-processed by a Work Process or sent through a Send Location, \
+            the one that sent it after any failover, with its Send Port; the node \
+            that took it, written in the step's own write, a step taken again over \
+            the one before",
     columns: JOURNEY_HOP,
     key: &["hop"],
     unique: &[],
