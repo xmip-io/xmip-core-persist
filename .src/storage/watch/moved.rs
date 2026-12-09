@@ -53,14 +53,15 @@ pub(crate) fn moved<R: Engine>(store: &EncryptedStore<R>, batch: &Batch<'_>) -> 
 /// Each queue whose places `batch` writes: its tail where an entry was put
 /// in it, its head where one was taken out.
 fn queues<R: Engine>(store: &EncryptedStore<R>, batch: &Batch<'_>) -> Vec<Change> {
-    let places = |bytes: Option<&[u8]>| bytes.map_or(Some(Places::default()), read_places);
+    let places = |bytes: Option<&[u8]>| bytes.map_or_else(|| Some(Places::default()), read_places);
     // Read only where a tail moved: a batch that takes out alone needs none.
     let mut holders = None;
     let mut changes = Vec::new();
     for (key, after) in batch.written_of(PLACES) {
-        let Some(queue) = key.try_into().ok().map(u128::from_be_bytes) else {
+        let Some(queue) = key.as_array::<16>() else {
             continue;
         };
+        let queue = u128::from_be_bytes(*queue);
         let before = batch.before(store, PLACES, key).ok();
         let (before, after) = (before.and_then(|b| places(b.as_deref())), places(after));
         let (Some(before), Some(after)) = (before, after) else {
@@ -114,7 +115,7 @@ fn counted<R: Engine>(
     batch
         .written_of(kind)
         .filter_map(|(key, after)| {
-            let id = u128::from_be_bytes(key.try_into().ok()?);
+            let id = u128::from_be_bytes(*key.as_array::<16>()?);
             let before = batch.before(store, kind, key).ok();
             match (before.and_then(|b| counted(b.as_deref())), counted(after)) {
                 (Some(before), Some(after)) => (after != before).then_some(Change {
@@ -133,7 +134,7 @@ fn holders_of(batch: &Batch<'_>) -> HashMap<u128, String> {
     batch
         .written_of(CLAIM)
         .filter_map(|(key, value)| {
-            let journey = u128::from_be_bytes(key.try_into().ok()?);
+            let journey = u128::from_be_bytes(*key.as_array::<16>()?);
             let stored = Stored::from_bytes(value?).ok()?;
             (stored.standing == Standing::Held).then_some((journey, stored.claim.holder))
         })
@@ -149,11 +150,13 @@ fn own(
 ) -> Option<String> {
     let mut own: Option<&String> = None;
     for (key, value) in batch.written_of(HELD) {
-        let (Some(at), Some(place)) = (key.get(..16), key.get(16..24)) else {
+        let Some((at, rest)) = key.split_first_chunk::<16>() else {
             continue;
         };
-        let at = u128::from_be_bytes(at.try_into().ok()?);
-        let place = u64::from_be_bytes(place.try_into().ok()?);
+        let Some(place) = rest.first_chunk::<8>() else {
+            continue;
+        };
+        let (at, place) = (u128::from_be_bytes(*at), u64::from_be_bytes(*place));
         if at != queue || place < from {
             continue;
         }
