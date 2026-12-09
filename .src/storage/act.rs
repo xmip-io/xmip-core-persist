@@ -87,12 +87,12 @@ pub struct ActRecord {
     /// Its place among the acts asked of its node, from one: Xmip
     /// Storage's to set.
     pub place: u64,
-    /// The type of what it acts on, by its word (`observe::ObjectType`),
+    /// The type of what it acts on, by its word (`action::ObjectType`),
     /// and which one, as its type names it.
     pub object_type: String,
     pub target: String,
     /// The action, by its typed identifier as it crosses the C ABI
-    /// (`observe::ActionId::wire`), and its word, as `observe::Act` names
+    /// (`action::ActionId::wire`), and its word, as `action::Act` names
     /// the act.
     pub action: u32,
     pub word: String,
