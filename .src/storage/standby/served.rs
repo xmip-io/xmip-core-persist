@@ -3,6 +3,7 @@
 //! primary, Xmip Storage as it serves the others and as its own node reaches
 //! it, and what it says of itself.
 
+use core::mem::DropGuard;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use xcore::lock::Locked;
@@ -13,16 +14,15 @@ use super::super::schema::DatabaseVersion;
 use super::{DATABASES, Delegated, Follower, Lent, Role, Standing, StorageNode};
 use crate::PersistError;
 
-/// One operation's loan of a primary's databases, given back when the
-/// operation ends.
-struct Lending(Arc<StorageNode>);
-
-impl Drop for Lending {
-    fn drop(&mut self) {
-        if self.0.lent.fetch_sub(1, Ordering::SeqCst) == 1 && self.0.stopping() {
-            self.0.notify_settled();
+/// One operation's loan of a primary's databases, given back as it drops,
+/// when the operation ends.
+fn lending(node: Arc<StorageNode>) -> DropGuard<Arc<StorageNode>, fn(Arc<StorageNode>)> {
+    let given_back: fn(Arc<StorageNode>) = |node| {
+        if node.lent.fetch_sub(1, Ordering::SeqCst) == 1 && node.stopping() {
+            node.notify_settled();
         }
-    }
+    };
+    DropGuard::new(node, given_back)
 }
 
 impl StorageNode {
@@ -85,7 +85,7 @@ impl StorageNode {
     pub(super) fn lent(self: &Arc<Self>) -> Option<Lent> {
         self.held_while_succeeding();
         self.lent.fetch_add(1, Ordering::SeqCst);
-        let lending = Lending(Arc::clone(self));
+        let lending = lending(Arc::clone(self));
         if self.stopping() {
             drop(lending);
             self.settle_while_heard(|| !self.handed.load(Ordering::SeqCst));
@@ -116,9 +116,11 @@ impl StorageNode {
     pub fn reaching(self: &Arc<Self>) -> Arc<dyn XmipStorage> {
         let node = Arc::clone(self);
         Arc::new(Delegated(Box::new(move || {
-            Ok(node
-                .lent()
-                .unwrap_or_else(|| Lent::free(Arc::clone(&node.reaching) as _)))
+            Ok(node.lent().unwrap_or_else(|| {
+                // The client, unsized to Xmip Storage as it is handed on.
+                let reaching = Arc::clone(&node.reaching);
+                Lent::free(reaching)
+            }))
         })))
     }
 
@@ -189,6 +191,7 @@ impl StorageNode {
                 }
             ),
         };
+        drop(held);
         let last = self.last.locked();
         match last.as_deref() {
             Some(last) => format!("{what}, {writes} writes held; {last}"),

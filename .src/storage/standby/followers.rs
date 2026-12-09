@@ -181,6 +181,11 @@ impl Followers {
     /// `address`, at `place` among the Storage nodes listed, handed writes
     /// from `next` on: what it is handed is counted on what was counted of
     /// it before.
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the list stays locked until the connection is counted, or the last connection of \
+                  a standby known by its address, ending meanwhile, would forget it"
+    )]
     pub(super) fn began(
         &self,
         (node, address): (Option<&str>, &str),

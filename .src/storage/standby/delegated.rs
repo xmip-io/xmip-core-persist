@@ -4,17 +4,19 @@
 //! node asking it (`StorageNode::served`), or the primary, reached over the
 //! wire, for its own work (`StorageNode::reaching`).
 
+use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use xcore::{AuditId, JourneyId, MessageId, StreamId};
+use xcore::{AuditId, JourneyId, MessageId, SecretName, StreamId};
 
 use crate::PersistError;
 use crate::storage::{
     ActOutcome, ActRecord, AdministrationKind, AdministrationRecord, AuditEntry, Claim, Claimed,
     DeadEntry, DeadQueue, DuePart, DueQueue, Durable, FailedQueue, HandOn, Head, HeldQueue,
-    InstanceRecord, JourneyRecord, KeptAudit, MessageRecord, Moved, Position, Publication, Query,
-    Replay, Replayed, StreamChunk, StreamRecord, Turn, Waiter, XmipStorage,
+    InstanceRecord, JourneyRecord, KeptAudit, MemberRecord, MessageRecord, Moved, Position,
+    Publication, Query, Replay, Replayed, SecretEntry, SecretRecord, StreamChunk, StreamRecord,
+    Turn, Waiter, XmipStorage,
 };
 
 /// What answers now, or why nothing does.
@@ -39,8 +41,22 @@ impl Lent {
     }
 }
 
+impl fmt::Debug for Lent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Lent")
+            .field("held", &self.held.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 /// Xmip Storage asked of what [`Now`] says answers, operation by operation.
 pub struct Delegated(pub Now);
+
+impl fmt::Debug for Delegated {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Delegated").finish_non_exhaustive()
+    }
+}
 
 impl Delegated {
     fn now(&self) -> Result<Lent, PersistError> {
@@ -249,26 +265,23 @@ impl XmipStorage for Delegated {
         self.now()?.storage.remove_administration(kind, id)
     }
 
-    fn write_secret(&self, secret: &crate::storage::SecretRecord) -> Result<(), PersistError> {
+    fn write_secret(&self, secret: &SecretRecord) -> Result<(), PersistError> {
         self.now()?.storage.write_secret(secret)
     }
 
-    fn read_secret(
-        &self,
-        name: &xcore::SecretName,
-    ) -> Result<Option<crate::storage::SecretRecord>, PersistError> {
+    fn read_secret(&self, name: &SecretName) -> Result<Option<SecretRecord>, PersistError> {
         self.now()?.storage.read_secret(name)
     }
 
-    fn list_secrets(&self) -> Result<Vec<crate::storage::SecretEntry>, PersistError> {
+    fn list_secrets(&self) -> Result<Vec<SecretEntry>, PersistError> {
         self.now()?.storage.list_secrets()
     }
 
-    fn write_member(&self, member: &crate::storage::MemberRecord) -> Result<(), PersistError> {
+    fn write_member(&self, member: &MemberRecord) -> Result<(), PersistError> {
         self.now()?.storage.write_member(member)
     }
 
-    fn read_members(&self) -> Result<Vec<crate::storage::MemberRecord>, PersistError> {
+    fn read_members(&self) -> Result<Vec<MemberRecord>, PersistError> {
         self.now()?.storage.read_members()
     }
 

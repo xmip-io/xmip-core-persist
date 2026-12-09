@@ -3,10 +3,10 @@
 //! it changes — the threads that wait for it to settle, and its node, which
 //! publishes at once (open problem 140; ADR-0056, amendment 2026-11-24).
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
-use xcore::lock::{Locked, ReadWriteLocked};
+use xcore::lock::{Locked, ReadWriteLocked, Waited};
 
 use super::{EPOCH, Primary, StorageNode};
 use crate::PersistError;
@@ -63,12 +63,9 @@ impl StorageNode {
             let Some(left) = deadline.checked_duration_since(Instant::now()) else {
                 break;
             };
-            settling = self
-                .settled
-                .wait_timeout(settling, left)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
+            settling = self.settled.waited_for(settling, left).0;
         }
+        drop(settling);
     }
 
     /// Wait while `holds`, within the silence, counted again from each time
@@ -110,6 +107,7 @@ impl StorageNode {
         self.engines[0].write(EPOCH, &epoch.to_be_bytes())?;
         let mut held = self.held.write_locked();
         held.epoch = held.epoch.max(epoch);
+        drop(held);
         Ok(())
     }
 

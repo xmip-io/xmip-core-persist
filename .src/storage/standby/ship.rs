@@ -8,14 +8,21 @@
 //! begins or ends following is told to every wait on the primary
 //! (`Watched::Standbys`).
 
-use std::io::{Read, Write};
+use std::error::Error;
+use std::fmt;
+use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
-use super::super::wire;
-use super::copies::DATABASES;
+use net::NetError;
+use secret::SecretError;
+use tls::TlsError;
+
+use super::super::wire::{self, Answer};
+use super::copies::{Behind, DATABASES};
 use super::follow::LAST;
 use super::followers::Handed;
-use super::succession::Shipping;
+use super::succession::shipping;
 use super::{Follow, Shipped, StorageNode};
 use crate::encrypted_store::{DATA_KEY, OWN};
 use crate::{Engine, PersistError};
@@ -39,7 +46,7 @@ impl StorageNode {
         (asked, place): (&Follow, usize),
         (standby, server): ((Option<&str>, &str), &AtomicBool),
     ) {
-        let _shipping = Shipping::of(self);
+        let _shipping = shipping(self);
         let at = u32::try_from(place).ok();
         let handed = self.followers.began(standby, (asked.next, at));
         self.standbys_moved();
@@ -47,7 +54,11 @@ impl StorageNode {
         self.followers.ended(&handed);
         self.standbys_moved();
         if let Err(reason) = shipped {
-            let _ = wire::send(connection, &Shipped::Declined(reason));
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a standby that went hears nothing more; one still there is told why"
+            )]
+            let _ = wire::send(connection, &Shipped::Declined(reason.to_string()));
         }
     }
 
@@ -65,16 +76,16 @@ impl StorageNode {
         connection: &mut (impl Read + Write),
         (asked, place): (&Follow, usize),
         (handed, server): (&Handed, &AtomicBool),
-    ) -> Result<(), String> {
+    ) -> Result<(), StandbyError> {
         let epoch = self.held().epoch;
         if !self.is_primary() {
-            return Err(self.said());
+            return Err(StandbyError::NotPrimary(self.said()));
         }
         if asked.epoch > epoch {
-            return Err(format!(
-                "a primary of epoch {epoch}, before the epoch {} its standby met",
-                asked.epoch
-            ));
+            return Err(StandbyError::Earlier {
+                epoch,
+                met: asked.epoch,
+            });
         }
         let mut next = if self.copies.follows(asked.history, asked.next).is_ok() {
             asked.next
@@ -99,7 +110,7 @@ impl StorageNode {
             let drained = self.drained.load(Ordering::SeqCst);
             let stopping = drained || server.load(Ordering::SeqCst);
             if !self.is_primary() {
-                return Err(format!("{} stepped down", self.said()));
+                return Err(StandbyError::SteppedDown(self.said()));
             }
             let moved = self.turn(connection, &mut next, handed)?;
             if stopping && !moved {
@@ -134,16 +145,17 @@ impl StorageNode {
         connection: &mut impl Write,
         next: &mut [u64; DATABASES],
         handed: &Handed,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, StandbyError> {
         let (mut frames, mut sizes) = (Vec::new(), Vec::new());
         for (database, next) in next.iter_mut().enumerate() {
-            let copies = self.copies.since(database, *next, TURN).map_err(|_| {
-                "the standby fell further behind than this Storage node keeps".to_string()
-            })?;
+            let copies = self
+                .copies
+                .since(database, *next, TURN)
+                .map_err(StandbyError::Behind)?;
             let at = u8::try_from(database).unwrap_or_default();
             for (number, changes) in copies {
                 let copy = Shipped::Copy(at, number, changes.to_vec());
-                sizes.push(wire::appended(&mut frames, &copy).map_err(|e| e.to_string())?);
+                sizes.push(wire::appended(&mut frames, &copy).map_err(StandbyError::Io)?);
                 *next = number + 1;
             }
         }
@@ -151,7 +163,7 @@ impl StorageNode {
             connection
                 .write_all(&frames)
                 .and_then(|()| connection.flush())
-                .map_err(|e| format!("the standby went: {e}"))?;
+                .map_err(StandbyError::Went)?;
         }
         for bytes in &sizes {
             handed.wrote(*bytes);
@@ -173,22 +185,15 @@ impl StorageNode {
         &self,
         connection: &mut impl Write,
         (epoch, handed, server): (u64, &Handed, &AtomicBool),
-    ) -> Result<[u64; DATABASES], String> {
-        let failed = |e: PersistError| e.to_string();
-        let stopped = || {
-            (self.stopping() || server.load(Ordering::SeqCst))
-                .then(|| "this Storage node is stopping: its whole copy is cut short".to_string())
-        };
+    ) -> Result<[u64; DATABASES], StandbyError> {
+        let stopped = || self.stopping() || server.load(Ordering::SeqCst);
         let mut keys = Vec::with_capacity(DATABASES);
         for engine in &self.engines {
-            let wrapped = engine
-                .read(DATA_KEY)
-                .map_err(failed)?
-                .ok_or("a database with no data key")?;
+            let wrapped = engine.read(DATA_KEY)?.ok_or(StandbyError::NoDataKey)?;
             let key = self
                 .keys
                 .unwrap(&self.kek, &wrapped)
-                .map_err(|e| e.to_string())?;
+                .map_err(StandbyError::Key)?;
             keys.push(key.handed().to_vec());
         }
         let history = self.copies.history();
@@ -199,10 +204,10 @@ impl StorageNode {
             from[database] = self.copies.next()[database];
             let mut first = Vec::new();
             loop {
-                if let Some(cut) = stopped() {
-                    return Err(cut);
+                if stopped() {
+                    return Err(StandbyError::CutShort);
                 }
-                let page = engine.scan(&first, &LAST, PAGE, false).map_err(failed)?;
+                let page = engine.scan(&first, &LAST, PAGE, false)?;
                 let Some((last, _)) = page.last() else {
                     break;
                 };
@@ -223,9 +228,7 @@ impl StorageNode {
             let through = self.copies.next()[database];
             // Every entry handed on was written before this sync began, so
             // the copy is whole only of what is on disk here.
-            self.copies
-                .sync(database, engine.as_ref())
-                .map_err(failed)?;
+            self.copies.sync(database, engine.as_ref())?;
             send(
                 connection,
                 &Shipped::Copied(number, from[database], through),
@@ -237,6 +240,120 @@ impl StorageNode {
 
 /// `frame` handed to the standby on `connection`, and how many bytes it
 /// took.
-pub(super) fn send(connection: &mut impl Write, frame: &Shipped) -> Result<usize, String> {
-    wire::sent(connection, frame).map_err(|e| format!("the standby went: {e}"))
+pub(super) fn send(connection: &mut impl Write, frame: &Shipped) -> Result<usize, StandbyError> {
+    wire::sent(connection, frame).map_err(StandbyError::Went)
+}
+
+/// Why a primary's handing on to a standby, or a standby's following of its
+/// primary, ended, in the words each says it in.
+#[derive(Debug)]
+pub(super) enum StandbyError {
+    Persist(PersistError),
+    Key(SecretError),
+    Net(NetError),
+    Tls(TlsError),
+    Io(io::Error),
+    /// The standby a frame was handed to went.
+    Went(io::Error),
+    /// The primary said nothing for the silence.
+    Silent(Duration, io::Error),
+    /// The primary ended the connection.
+    Closed,
+    /// A whole copy's end came with no start.
+    NoStart,
+    Declined(String),
+    StoppedInOrder,
+    /// An acknowledgment of an epoch never kept.
+    Unkept,
+    /// It is the primary no more: what it says of itself.
+    NotPrimary(String),
+    SteppedDown(String),
+    /// A primary of `epoch`, before the epoch its standby `met`.
+    Earlier {
+        epoch: u64,
+        met: u64,
+    },
+    /// Further behind than this node keeps: which way, for its `Debug`.
+    Behind(
+        #[expect(
+            dead_code,
+            reason = "read by its Debug alone; its words are the same either way"
+        )]
+        Behind,
+    ),
+    NoDataKey,
+    /// The node stops: its whole copy is cut short.
+    CutShort,
+    /// Another answer than its standing to what it is.
+    Answered(Box<Option<Answer>>),
+    /// A standby not ready, as its bootstrap says.
+    NotReady(String),
+    /// It holds the writes before `held`, its primary those before `next`.
+    Holds {
+        held: [u64; DATABASES],
+        next: [u64; DATABASES],
+    },
+    /// It met another epoch than its primary's.
+    Met {
+        met: u64,
+        epoch: u64,
+    },
+}
+
+impl fmt::Display for StandbyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Persist(error) => fmt::Display::fmt(error, f),
+            Self::Key(error) => fmt::Display::fmt(error, f),
+            Self::Net(error) => fmt::Display::fmt(error, f),
+            Self::Tls(error) => fmt::Display::fmt(error, f),
+            Self::Io(error) => fmt::Display::fmt(error, f),
+            Self::Went(error) => write!(f, "the standby went: {error}"),
+            Self::Silent(silence, error) => write!(f, "heard nothing for {silence:?}: {error}"),
+            Self::Closed => f.write_str("the primary ended the connection"),
+            Self::NoStart => f.write_str("a whole copy's end with no start"),
+            Self::Declined(reason) => write!(f, "declined: {reason}"),
+            Self::StoppedInOrder => f.write_str("the primary stopped in order"),
+            Self::Unkept => f.write_str("an acknowledgment of an epoch never kept"),
+            Self::NotPrimary(said) => f.write_str(said),
+            Self::SteppedDown(said) => write!(f, "{said} stepped down"),
+            Self::Earlier { epoch, met } => write!(
+                f,
+                "a primary of epoch {epoch}, before the epoch {met} its standby met"
+            ),
+            Self::Behind(_) => {
+                f.write_str("the standby fell further behind than this Storage node keeps")
+            }
+            Self::NoDataKey => f.write_str("a database with no data key"),
+            Self::CutShort => {
+                f.write_str("this Storage node is stopping: its whole copy is cut short")
+            }
+            Self::Answered(other) => write!(f, "answered {other:?}"),
+            Self::NotReady(bootstrap) => write!(f, "a standby {bootstrap}"),
+            Self::Holds { held, next } => write!(
+                f,
+                "it holds the writes before {held:?}, its primary those before {next:?}"
+            ),
+            Self::Met { met, epoch } => write!(f, "it met epoch {met}, its primary is of {epoch}"),
+        }
+    }
+}
+
+impl Error for StandbyError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Persist(error) => Some(error),
+            Self::Key(error) => Some(error),
+            Self::Net(error) => Some(error),
+            Self::Tls(error) => Some(error),
+            Self::Io(error) | Self::Went(error) | Self::Silent(_, error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<PersistError> for StandbyError {
+    fn from(error: PersistError) -> Self {
+        Self::Persist(error)
+    }
 }

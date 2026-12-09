@@ -27,6 +27,7 @@
 //! Until 2026-12-02 every refused `follow`, a person's included, had every
 //! one listed asked again, a handshake with each.
 
+use core::mem::DropGuard;
 use std::sync::Mutex;
 use std::time::Duration;
 use xcore::Clock;
@@ -73,8 +74,9 @@ impl StorageNode {
             .enumerate()
             .filter(|(place, kept)| Some(*place) != own && kept.as_deref() == Some(leaf))
             .map(|(place, _)| place);
-        let first = places.next();
-        if places.next().is_some() {
+        let (first, second) = (places.next(), places.next());
+        drop(presented);
+        if second.is_some() {
             return None;
         }
         first
@@ -115,18 +117,13 @@ impl AskedAgain {
             }
             *last = Round::UnderWay;
         }
-        let _ending = Ending(self, clock);
+        // The round under way, ended as this drops, at its clock's reading
+        // then.
+        let _ending = DropGuard::new(&self.0, |round: &Mutex<Round>| {
+            *round.locked() = Round::Ended(clock.monotonic_nanos());
+        });
         ask();
         true
-    }
-}
-
-/// A round under way, ended as it is dropped, at its clock's reading then.
-struct Ending<'a>(&'a AskedAgain, &'a dyn Clock);
-
-impl Drop for Ending<'_> {
-    fn drop(&mut self) {
-        *self.0.0.locked() = Round::Ended(self.1.monotonic_nanos());
     }
 }
 

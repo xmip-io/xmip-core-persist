@@ -31,6 +31,7 @@ use super::super::wire::{self, Request};
 use super::bootstrap::{BOOTSTRAP, Bootstrap};
 use super::copies::DATABASES;
 use super::position::position;
+use super::ship::StandbyError;
 use super::succession::Ended;
 use super::{EPOCH, Follow, Shipped, StorageNode};
 use crate::encrypted_store::{DATA_KEY, OWN};
@@ -102,7 +103,12 @@ impl Followed {
 
     /// The socket followed on shut, both ways, where there is one.
     pub(super) fn shut(&self) {
-        if let Some(socket) = self.socket.locked().take() {
+        let socket = self.socket.locked().take();
+        if let Some(socket) = socket {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a socket its peer closed refuses a shutdown; the read on it ends either way"
+            )]
             let _ = socket.shutdown(Shutdown::Both);
         }
     }
@@ -123,7 +129,11 @@ impl StorageNode {
         let mut taking = Taking::new(self.clock.monotonic_nanos());
         let followed = self.following(address, &mut taking);
         self.followed.hold(None);
-        let _ = self.synced(&mut taking.dirty);
+        // Told apart from the node's own words (`StorageNode::told`).
+        xcore::told::told(
+            self.synced(&mut taking.dirty),
+            "a standby's sync of the copies it took as it stopped following",
+        );
         followed.unwrap_or_else(|problem| {
             if !self.stopping() {
                 self.told(&format!("stopped following {address}: {problem}"));
@@ -139,17 +149,17 @@ impl StorageNode {
     /// on a socket shut from another thread only when its peer closes — and
     /// the socket held for the stop to shut, which ends the read at once
     /// where the platform wakes it, Linux and macOS.
-    fn following(&self, address: &str, taking: &mut Taking) -> Result<Ended, String> {
+    fn following(&self, address: &str, taking: &mut Taking) -> Result<Ended, StandbyError> {
         let mut connection = self.connect(address, self.timings.silence)?;
         // Held before the stop is looked at, so a stop that shuts nothing
         // yet is seen before the first read.
         self.followed.hold(connection.sock.try_clone().ok());
         let asked = self.asked();
-        wire::send(&mut connection, &Request::Follow(asked)).map_err(|e| e.to_string())?;
+        wire::send(&mut connection, &Request::Follow(asked)).map_err(StandbyError::Io)?;
         connection
             .sock
             .set_read_timeout(Some(WATCH))
-            .map_err(|e| e.to_string())?;
+            .map_err(StandbyError::Io)?;
         let mut watched = Watched {
             silence: Some(self.timings.silence),
             ..Watched::new(
@@ -160,8 +170,8 @@ impl StorageNode {
         };
         while !self.stopping() {
             let frame = wire::receive::<Shipped>(&mut watched)
-                .map_err(|e| format!("heard nothing for {:?}: {e}", self.timings.silence))?
-                .ok_or("the primary ended the connection")?;
+                .map_err(|e| StandbyError::Silent(self.timings.silence, e))?
+                .ok_or(StandbyError::Closed)?;
             // Handed its first frame, it is following: told, so its node
             // publishes it at once.
             if !self.followed.heard.swap(true, Ordering::SeqCst) {
@@ -201,28 +211,26 @@ impl StorageNode {
     ///
     /// Where the primary declines, a frame comes out of order or a write
     /// fails: it stops following then.
-    pub(super) fn take(&self, frame: Shipped, taking: &mut Taking) -> Result<(), String> {
-        let failed = |e: PersistError| e.to_string();
+    pub(super) fn take(&self, frame: Shipped, taking: &mut Taking) -> Result<(), StandbyError> {
         match frame {
             Shipped::Beat(epoch) => {
-                self.keep_epoch(epoch).map_err(failed)?;
-                self.synced(&mut taking.dirty).map_err(failed)?;
+                self.keep_epoch(epoch)?;
+                self.synced(&mut taking.dirty)?;
                 taking.synced = self.clock.monotonic_nanos();
             }
             Shipped::Copy(database, number, changes) => {
                 let at = usize::from(database);
                 self.copies
-                    .copied(self.engines[at].as_ref(), (at, number), changes.into())
-                    .map_err(failed)?;
+                    .copied(self.engines[at].as_ref(), (at, number), changes.into())?;
                 taking.dirty[at] = true;
             }
             Shipped::Whole(history, epoch, keys) => {
                 // Nothing held is any history's until the copy is whole, and
                 // the node is not promoted until it is ready (`Bootstrap`).
-                self.bootstrapped(Bootstrap::Copying, &[]).map_err(failed)?;
+                self.bootstrapped(Bootstrap::Copying, &[])?;
                 self.copies.restart(0, [1; DATABASES]);
-                self.wiped(&keys).map_err(failed)?;
-                self.keep_epoch(epoch).map_err(failed)?;
+                self.wiped(&keys)?;
+                self.keep_epoch(epoch)?;
                 taking.whole = Some(Whole {
                     history,
                     epoch,
@@ -237,27 +245,22 @@ impl StorageNode {
                     .collect();
                 let at = usize::from(database);
                 let changes = borrowed(&changes);
-                self.engines[at].apply_deferred(&changes).map_err(failed)?;
+                self.engines[at].apply_deferred(&changes)?;
                 taking.dirty[at] = true;
             }
             Shipped::Copied(database, from, through) => {
-                let copying = taking
-                    .whole
-                    .as_mut()
-                    .ok_or("a whole copy's end with no start")?;
+                let copying = taking.whole.as_mut().ok_or(StandbyError::NoStart)?;
                 copying.said[usize::from(database)] = Some((from, through));
                 if let Some(whole) = taking.whole.take_if(|w| w.said.iter().all(Option::is_some)) {
-                    self.copied_whole(&whole).map_err(failed)?;
+                    self.copied_whole(&whole)?;
                     taking.dirty = [false; DATABASES];
                 }
             }
-            Shipped::Declined(reason) => return Err(format!("declined: {reason}")),
+            Shipped::Declined(reason) => return Err(StandbyError::Declined(reason)),
             // Answered on the connection before it is taken: following ends
             // there (`super::succession`), the acknowledgment read there too.
-            Shipped::Stopped(..) => return Err("the primary stopped in order".to_string()),
-            Shipped::Acknowledged(_) => {
-                return Err("an acknowledgment of an epoch never kept".to_string());
-            }
+            Shipped::Stopped(..) => return Err(StandbyError::StoppedInOrder),
+            Shipped::Acknowledged(_) => return Err(StandbyError::Unkept),
         }
         // At once where what it took caught it up, so it is ready then:
         // until 2026-12-05 it waited for a frame past its span, which an
@@ -265,7 +268,7 @@ impl StorageNode {
         // ready a beat late, ten seconds under a ten-second beat.
         let now = self.clock.monotonic_nanos();
         if between(taking.synced, now) >= SYNC || self.replayed() {
-            self.synced(&mut taking.dirty).map_err(failed)?;
+            self.synced(&mut taking.dirty)?;
             taking.synced = now;
         }
         Ok(())
