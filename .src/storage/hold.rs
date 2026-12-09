@@ -388,6 +388,7 @@ mod tests {
                 },
                 claims: Vec::new(),
                 lease_nanos: 0,
+                hop: None,
             })
             .expect("published");
         }
@@ -411,6 +412,7 @@ mod tests {
             cleared: Vec::new(),
             waits: None,
             kept_for_nanos: None,
+            hop: None,
         };
         assert!(node.hand_on(retried).expect("handed on").0);
         let read = node.read_held(queue, 0, 10).expect("read");

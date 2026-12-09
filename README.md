@@ -284,7 +284,15 @@ and 9).
   the clear, its state sealed in the body — found by its Work Process, newest
   written first (`Ask::InstancesOf`, index `process_instance_work_process`;
   ADR-0066, amendment 2026-11-25), its keys in `instance_key` beside
-  it.
+  it. Each step a Message takes is a row of `journey_hop` (`Hop`,
+  `HopRecord`): received at a Receive Location, work-processed by a Work
+  Process or sent through a Send Location, the node that took it, the
+  Definition, for a send its Send Port, the Message, its Journey and when,
+  written in the Publication or the hand-on that takes the step and named
+  from its Message or Journey and its step, so a step taken again is one
+  row at its latest; found by its Message (`Ask::HopsOf`) and by its step
+  and Definition, newest first (`Ask::HopsAt`; ADR-0066, amendment
+  2026-12-09).
   The writer
   says the values, typed, beside the body (`JourneyFacts`, `MessageFacts`,
   `AuditFacts`; the runtime fills them in one place from its objects); the

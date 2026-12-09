@@ -44,6 +44,7 @@ impl Request {
             Self::Turn(_) => ("write", "turn"),
             Self::ReadInstance(_) => ("read", "read_instance"),
             Self::ReadInstanceKey(_) => ("read", "read_instance_key"),
+            Self::ReadHop(_) => ("read", "read_hop"),
             Self::WriteSecret(_) => ("write", "write_secret"),
             Self::ReadSecret(_) => ("read", "read_secret"),
             Self::ListSecrets => ("read", "list_secrets"),

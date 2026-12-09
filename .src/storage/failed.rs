@@ -259,6 +259,7 @@ mod tests {
                 },
                 claims: Vec::new(),
                 lease_nanos: 0,
+                hop: None,
             })
             .expect("published");
         }
@@ -295,6 +296,7 @@ mod tests {
             cleared: Vec::new(),
             waits: None,
             kept_for_nanos: None,
+            hop: None,
         }
     }
 

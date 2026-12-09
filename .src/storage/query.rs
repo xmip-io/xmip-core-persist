@@ -13,6 +13,7 @@ use codec::field;
 use codec::form::Form;
 use codec::writer::ByteWriter;
 
+use super::hop::Step;
 use super::record::AdministrationKind;
 use super::row::Value;
 use super::schema::Database;
@@ -78,6 +79,15 @@ pub enum Ask {
     },
     /// A Work Process's Instances, by when each was last written.
     InstancesOf { work_process: String },
+    /// Every step a Message took, by when (`super::hop`).
+    HopsOf { message: u128 },
+    /// The steps of one kind a Definition took — the Messages a Receive
+    /// Location received or a Send Location sent — by when.
+    HopsAt {
+        step: Step,
+        definition: String,
+        at: Span,
+    },
 }
 
 /// A question, and how many of its answers, in what order.
@@ -141,6 +151,8 @@ impl Ask {
             Self::InstancesOf { .. } => {
                 (Runtime, "process_instance", "process_instance_work_process")
             }
+            Self::HopsOf { .. } => (Runtime, "journey_hop", "journey_hop_message"),
+            Self::HopsAt { .. } => (Runtime, "journey_hop", "journey_hop_definition"),
         }
     }
 
@@ -158,7 +170,16 @@ impl Ask {
             | Self::MessagesAfter { message: id }
             | Self::AuditOfJourney { journey: id }
             | Self::AuditOfMessage { message: id }
-            | Self::AuditOfStream { stream: id } => (vec![Value::Id(*id)], None),
+            | Self::AuditOfStream { stream: id }
+            | Self::HopsOf { message: id } => (vec![Value::Id(*id)], None),
+            Self::HopsAt {
+                step,
+                definition,
+                at,
+            } => (
+                vec![Value::Text(step.word().to_string()), name(definition)],
+                Some(*at),
+            ),
             Self::MessagesCreated { created: span } | Self::AuditOccurred { occurred: span } => {
                 (Vec::new(), Some(*span))
             }
@@ -228,9 +249,20 @@ impl Form for Ask {
             | Self::MessagesAfter { message: id }
             | Self::AuditOfJourney { journey: id }
             | Self::AuditOfMessage { message: id }
-            | Self::AuditOfStream { stream: id } => {
+            | Self::AuditOfStream { stream: id }
+            | Self::HopsOf { message: id } => {
                 out.byte(self.number());
                 out.u128_be(*id);
+            }
+            Self::HopsAt {
+                step,
+                definition,
+                at,
+            } => {
+                out.byte(self.number());
+                step.write(out);
+                field::text(out, definition);
+                at.write(out);
             }
             Self::MessagesCreated { created: span }
             | Self::AuditOccurred { occurred: span }
@@ -348,6 +380,14 @@ impl Form for Ask {
             19 => Self::InstancesOf {
                 work_process: field::read_text(cursor)?,
             },
+            20 => Self::HopsOf {
+                message: cursor.u128_be()?,
+            },
+            21 => Self::HopsAt {
+                step: Step::read(cursor)?,
+                definition: field::read_text(cursor)?,
+                at: Span::read(cursor)?,
+            },
             other => return Err(CodecError::new(format!("no question is numbered {other}"))),
         })
     }
@@ -376,6 +416,8 @@ impl Ask {
             Self::AuditOfStream { .. } => 17,
             Self::AuditChain { .. } => 18,
             Self::InstancesOf { .. } => 19,
+            Self::HopsOf { .. } => 20,
+            Self::HopsAt { .. } => 21,
         }
     }
 }
@@ -452,6 +494,12 @@ mod tests {
             },
             Ask::InstancesOf {
                 work_process: "Order in parts".to_string(),
+            },
+            Ask::HopsOf { message: 9 },
+            Ask::HopsAt {
+                step: Step::Sent,
+                definition: "Billing".to_string(),
+                at: span,
             },
         ];
         for ask in asks {

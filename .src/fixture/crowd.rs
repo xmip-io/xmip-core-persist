@@ -88,6 +88,7 @@ pub fn publication(ids: std::ops::Range<u128>) -> Publication {
         },
         claims: Vec::new(),
         lease_nanos: 0,
+        hop: None,
     }
 }
 
@@ -124,6 +125,7 @@ pub fn hand_on(claim: Claim) -> HandOn {
         cleared: Vec::new(),
         waits: None,
         kept_for_nanos: None,
+        hop: None,
     }
 }
 

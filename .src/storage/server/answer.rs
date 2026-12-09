@@ -72,6 +72,9 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
         Request::ReadInstanceKey(id) => storage
             .read_instance_key(id)
             .map(|found| Answer::Records(found.into_iter().collect())),
+        Request::ReadHop(id) => storage
+            .read_hop(id)
+            .map(|record| Answer::Hop(record.map(Box::new))),
         Request::WriteAudit(entry) => storage.write_audit(&entry).map(|()| Answer::Done),
         Request::KeepAudit(most, chunk) => storage
             .keep_audit(most, usize::try_from(chunk).unwrap_or(usize::MAX))

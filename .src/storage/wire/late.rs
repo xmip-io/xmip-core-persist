@@ -146,6 +146,10 @@ impl Request {
             Self::Standbys => {
                 out.byte(47);
             }
+            Self::ReadHop(id) => {
+                out.byte(48);
+                out.u128_be(*id);
+            }
             _ => {}
         }
     }

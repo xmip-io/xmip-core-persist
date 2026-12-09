@@ -372,6 +372,7 @@ mod tests {
             audit: audit.clone(),
             claims: Vec::new(),
             lease_nanos: 3,
+            hop: None,
         };
         let mut without = published.clone();
         without.dead = None;
@@ -384,6 +385,7 @@ mod tests {
             &audit.bytes(),
             &[0, 0, 0, 0],
             &3u64.to_be_bytes(),
+            &[0],
         ]
         .concat();
         assert_eq!(published.bytes(), expected, "handed on in its Publication");

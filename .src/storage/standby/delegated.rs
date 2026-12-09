@@ -200,6 +200,10 @@ impl XmipStorage for Delegated {
         self.now()?.storage.read_instance_key(correlation)
     }
 
+    fn read_hop(&self, hop: u128) -> Result<Option<crate::storage::HopRecord>, PersistError> {
+        self.now()?.storage.read_hop(hop)
+    }
+
     fn write_audit(&self, entry: &AuditEntry) -> Result<(), PersistError> {
         self.now()?.storage.write_audit(entry)
     }

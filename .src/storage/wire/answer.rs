@@ -13,6 +13,7 @@ use super::super::dead::{DeadEntry, DeadQueue, Replayed};
 use super::super::due::DueQueue;
 use super::super::failed::FailedQueue;
 use super::super::hold::HeldQueue;
+use super::super::hop::HopRecord;
 use super::super::instance::InstanceRecord;
 use super::super::kept_audit::KeptAudit;
 use super::super::membership::MemberRecord;
@@ -87,6 +88,8 @@ pub(crate) enum Answer {
     Superseded(u64, String),
     /// Who follows the Storage node now (`super::super::standby::followers`).
     Standbys(Vec<Follower>),
+    /// A step a Message took, or none (`super::super::hop`).
+    Hop(Option<Box<HopRecord>>),
 }
 
 impl Answer {
@@ -146,6 +149,10 @@ impl Answer {
             Self::Standbys(followers) => {
                 out.byte(33);
                 followers.write(out);
+            }
+            Self::Hop(record) => {
+                out.byte(34);
+                write_optional(out, record.as_ref());
             }
             _ => {}
         }
@@ -311,6 +318,7 @@ impl Form for Answer {
             31 => Self::Members(Vec::read(cursor)?),
             32 => Self::Superseded(cursor.u64_be()?, field::read_text(cursor)?),
             33 => Self::Standbys(Vec::read(cursor)?),
+            34 => Self::Hop(read_optional(cursor)?),
             other => return Err(CodecError::new(format!("no answer is numbered {other}"))),
         })
     }

@@ -57,6 +57,7 @@ mod facts;
 mod failed;
 mod hand_on;
 mod hold;
+mod hop;
 mod instance;
 mod kept_audit;
 mod membership;
@@ -91,6 +92,7 @@ pub use facts::{AuditFacts, JourneyFacts, MessageFacts};
 pub use failed::{Failed, FailedQueue, Failure};
 pub use hand_on::{HandOn, Wait};
 pub use hold::{Head, Held, HeldQueue, Hold, named};
+pub use hop::{Hop, HopRecord, Step, hop_id};
 pub use instance::{InstanceKey, InstanceRecord, InstanceWrite, Turn};
 pub use kept_audit::KeptAudit;
 pub use membership::MemberRecord;
@@ -429,6 +431,14 @@ pub trait XmipStorage: Send + Sync {
     ///
     /// When it cannot be read.
     fn read_instance_key(&self, correlation: u128) -> Result<Option<u128>, PersistError>;
+
+    /// The step a Message took kept as `hop` (`hop`), where the Ledger
+    /// keeps one: what [`Ask::HopsOf`] and [`Ask::HopsAt`] find.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be read.
+    fn read_hop(&self, hop: u128) -> Result<Option<HopRecord>, PersistError>;
     /// Write an audit record to the runtime database, where it is first
     /// written (ADR-0062, amendment 2026-10-01).
     ///

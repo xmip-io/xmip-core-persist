@@ -16,6 +16,7 @@ use super::super::durable::Durable;
 use super::super::failed::FailedQueue;
 use super::super::hand_on::HandOn;
 use super::super::hold::{Head, HeldQueue};
+use super::super::hop::HopRecord;
 use super::super::instance::{InstanceRecord, Turn};
 use super::super::kept_audit::KeptAudit;
 use super::super::membership::MemberRecord;
@@ -29,7 +30,9 @@ use super::super::stream::StreamRecord;
 use super::super::watch::{Moved, Position, Waiter};
 use super::super::wire::{Answer, Request};
 use super::StorageClient;
-use super::expected::{acts, claimed, done, expected, held, kept_act, yes};
+use super::expected::{
+    acts, claimed, done, expected, held, kept_act, kept_hop, kept_instance, yes,
+};
 use crate::PersistError;
 use xcore::SecretName;
 
@@ -232,13 +235,11 @@ impl XmipStorage for StorageClient {
     }
 
     fn read_instance(&self, instance: u128) -> Result<Option<InstanceRecord>, PersistError> {
-        expected(
-            self.ask(&Request::ReadInstance(instance))?,
-            |answer| match answer {
-                Answer::Instance(record) => Ok(record.map(|record| *record)),
-                other => Err(other),
-            },
-        )
+        expected(self.ask(&Request::ReadInstance(instance))?, kept_instance)
+    }
+
+    fn read_hop(&self, hop: u128) -> Result<Option<HopRecord>, PersistError> {
+        expected(self.ask(&Request::ReadHop(hop))?, kept_hop)
     }
 
     fn read_instance_key(&self, correlation: u128) -> Result<Option<u128>, PersistError> {

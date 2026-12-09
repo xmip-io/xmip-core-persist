@@ -60,14 +60,20 @@ pub fn read<S: XmipStorage + ?Sized>(
     })
 }
 
-fn write_optional<T: Form>(out: &mut Vec<u8>, value: Option<&T>) {
+/// `value`, where there is one, after a byte saying whether there is: the
+/// one form of an optional value, which every record with one writes.
+pub(super) fn write_optional<T: Form>(out: &mut Vec<u8>, value: Option<&T>) {
     out.byte(u8::from(value.is_some()));
     if let Some(value) = value {
         value.write(out);
     }
 }
 
-fn read_optional<T: Form>(cursor: &mut Cursor<'_>) -> codec::Result<Option<T>> {
+/// A value [`write_optional`] wrote, where it wrote one.
+///
+/// # Errors
+/// The bytes are cut short or say what no value of it is.
+pub(super) fn read_optional<T: Form>(cursor: &mut Cursor<'_>) -> codec::Result<Option<T>> {
     match cursor.byte()? {
         0 => Ok(None),
         _ => T::read(cursor).map(Some),
@@ -149,6 +155,7 @@ mod tests {
             },
             claims: Vec::new(),
             lease_nanos: 0,
+            hop: None,
         };
         node.publish(publication).expect("published");
         let claimed = node.read_claimed(QUEUE, 0, journey).expect("read");

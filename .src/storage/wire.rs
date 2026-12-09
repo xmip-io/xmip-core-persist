@@ -124,6 +124,8 @@ pub(crate) enum Request {
     /// Who follows the Storage node now, as its primary counts each standby
     /// (`super::standby::followers`): asked once a wait says it changed.
     Standbys,
+    /// A step a Message took, by its identifier (`super::hop`).
+    ReadHop(u128),
 }
 
 fn nanos(lease: Duration) -> u64 {
@@ -330,6 +332,7 @@ impl Form for Request {
             45 => Self::ReadMembers,
             46 => Self::ReadHead(cursor.u128_be()?, cursor.u32_be()?),
             47 => Self::Standbys,
+            48 => Self::ReadHop(cursor.u128_be()?),
             other => return Err(CodecError::new(format!("no operation is numbered {other}"))),
         })
     }
@@ -419,6 +422,7 @@ mod tests {
                 after_nanos: 1,
             }),
             kept_for_nanos: None,
+            hop: None,
         }
     }
 
@@ -460,6 +464,7 @@ mod tests {
                 },
                 claims: vec![claim.clone()],
                 lease_nanos: 30_000_000_000,
+                hop: None,
             })),
             Request::ReadDead(7, 2, 64),
             Request::ReadDeadMessage(7, MessageId::new(1)),
