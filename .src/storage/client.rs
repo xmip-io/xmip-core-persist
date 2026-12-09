@@ -98,6 +98,7 @@ pub const PASS_OVER: Duration = Duration::from_secs(5);
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Why a Storage node did not answer a request.
+#[derive(Debug)]
 enum Asked {
     /// It is a standby, in its words.
     Standby(String),
@@ -112,6 +113,8 @@ impl std::fmt::Display for Asked {
         }
     }
 }
+
+impl std::error::Error for Asked {}
 
 /// What a node last came to with one Storage node: what every surface
 /// shows of the Storage a node uses (`<node>/storage`).
@@ -147,6 +150,26 @@ pub struct StorageClient {
     pinned: Option<usize>,
     /// Who follows the primary, as it last said, shared by every clone.
     standbys: Arc<standbys::Standbys>,
+}
+
+/// The Storage nodes as listed and how they are asked — never the client
+/// configuration, which holds its identity's secret.
+impl std::fmt::Debug for StorageClient {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let nodes: Vec<&str> = self
+            .nodes
+            .iter()
+            .map(|node| node.address.as_str())
+            .collect();
+        formatter
+            .debug_struct("StorageClient")
+            .field("nodes", &nodes)
+            .field("timeout", &self.timeout)
+            .field("pass_over", &self.pass_over)
+            .field("epoch", &self.epoch)
+            .field("pinned", &self.pinned)
+            .finish_non_exhaustive()
+    }
 }
 
 impl StorageClient {
@@ -473,7 +496,7 @@ mod tests {
                 .expect("client"),
         );
 
-        let statement = super::super::statement(&client);
+        let statement = statement(&client);
         for round in 0..4u8 {
             statement
                 .write_journey(&journey(&[b'r', round]))
@@ -522,7 +545,7 @@ mod tests {
     impl XmipStorage for LosesAnswer {
         fn publish(&self, publication: Publication) -> Result<(Vec<Claim>, Durable), PersistError> {
             let held = self.beneath.publish(publication)?;
-            let meanwhile = self.meanwhile.lock().expect("meanwhile").take();
+            let meanwhile = self.meanwhile.locked().take();
             let Some(meanwhile) = meanwhile else {
                 return Ok(held);
             };
@@ -995,7 +1018,7 @@ mod tests {
         holding(&second, 1);
         second.stop();
         let refused = refused.join().expect("ended");
-        assert!(refused.is_err(), "refused: {refused:?}");
+        assert_matches!(refused, Err(_), "refused: {refused:?}");
     }
 
     #[test]
@@ -1036,7 +1059,7 @@ mod tests {
         let name = xcore::SecretName::new("partner-x").expect("a name");
         let refused = person.read_secret(&name).expect_err("a person is no node");
         assert!(refused.to_string().contains("may not read"), "{refused}");
-        assert!(person.write_journey(&journey(b"from a person")).is_err());
+        assert_matches!(person.write_journey(&journey(b"from a person")), Err(_));
         assert_eq!(
             behind.read_journey(journey(b"").journey).expect("read"),
             None
@@ -1060,11 +1083,7 @@ mod tests {
         let name = xcore::SecretName::new("partner-x").expect("a name");
         let refused = stranger.read_secret(&name).expect_err("none of its nodes");
         assert!(refused.to_string().contains("may not read"), "{refused}");
-        assert!(
-            stranger
-                .write_journey(&journey(b"from a stranger"))
-                .is_err()
-        );
+        assert_matches!(stranger.write_journey(&journey(b"from a stranger")), Err(_));
         assert_eq!(
             behind.read_journey(journey(b"").journey).expect("read"),
             None
@@ -1080,9 +1099,13 @@ mod tests {
     fn no_storage_node_or_one_without_a_port_is_refused_before_anything_is_asked() {
         let authority = Authority::new();
         let identity = authority.issue(&authority);
-        assert!(StorageClient::new(&[], &identity, TIMEOUT, PASS_OVER).is_err());
+        assert_matches!(
+            StorageClient::new(&[], &identity, TIMEOUT, PASS_OVER),
+            Err(_)
+        );
         let portless = ["storage-1.example".to_string()];
-        assert!(StorageClient::new(&portless, &identity, TIMEOUT, PASS_OVER).is_err());
+        let refused = StorageClient::new(&portless, &identity, TIMEOUT, PASS_OVER);
+        assert_matches!(refused, Err(_));
     }
 
     #[test]
@@ -1125,7 +1148,7 @@ mod tests {
         let (taken, durable) = only_claims
             .claim_ahead(id, &holder, 7, TIMEOUT)
             .expect("claimed");
-        assert!(taken.is_some(), "taken");
+        assert_matches!(taken, Some(_), "taken");
         assert_eq!(durable.told(), Some(true), "durable as answered");
     }
 }

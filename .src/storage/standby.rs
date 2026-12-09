@@ -187,6 +187,22 @@ pub struct StorageNode {
     telling: Mutex<Option<Told>>,
 }
 
+/// Who it is among those listed and how far its work is — never its keys
+/// or its client configuration, which hold secrets.
+impl std::fmt::Debug for StorageNode {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("StorageNode")
+            .field("process", &self.process)
+            .field("listed", &self.listed)
+            .field("place", &self.place)
+            .field("stopping", &self.stopping)
+            .field("lent", &self.lent)
+            .field("shipping", &self.shipping)
+            .finish_non_exhaustive()
+    }
+}
+
 impl StorageNode {
     /// A Storage node over `engines` — runtime, administration, audit —
     /// sealed under `kek` in `keys`, one of the Storage nodes `listed`,
@@ -236,7 +252,7 @@ impl StorageNode {
         };
         let epoch = engines[0]
             .read(EPOCH)?
-            .and_then(|bytes| <[u8; 8]>::try_from(bytes).ok())
+            .and_then(|bytes| bytes.as_array::<8>().copied())
             .map_or(0, u64::from_be_bytes);
         let bootstrap = bootstrap::kept(engines[0].as_ref())?;
         let (timeout, pass_over) = (timings.timeout, timings.pass_over);
@@ -320,10 +336,13 @@ impl StorageNode {
     }
 
     fn primary(&self) -> Option<Arc<Primary>> {
-        match &self.held().role {
+        let held = self.held();
+        let primary = match &held.role {
             Role::Primary(primary) => Some(Arc::clone(primary)),
             _ => None,
-        }
+        };
+        drop(held);
+        primary
     }
 
     /// Whether it is the primary now.

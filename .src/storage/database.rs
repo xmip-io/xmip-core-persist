@@ -38,6 +38,10 @@ use super::schema::Database;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Server {
     PostgreSql,
+    #[expect(
+        clippy::enum_variant_names,
+        reason = "SQL Server is the product's own name, as the other two are theirs"
+    )]
     SqlServer,
     MariaDb,
 }

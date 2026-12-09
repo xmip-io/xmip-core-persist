@@ -109,11 +109,10 @@ pub(crate) fn places<R: Engine>(
     kinds: Kinds,
     queue: u128,
 ) -> Result<Places, PersistError> {
-    batch
-        .read(store, kinds.places, &places_key(queue))?
-        .map_or(Ok(Places::default()), |bytes| {
-            Ok(Places::from_bytes(&bytes)?)
-        })
+    let Some(bytes) = batch.read(store, kinds.places, &places_key(queue))? else {
+        return Ok(Places::default());
+    };
+    Ok(Places::from_bytes(&bytes)?)
 }
 
 /// An entry about `about` placed at the end of `queue`, in `batch`: the
@@ -175,10 +174,10 @@ pub(crate) fn placed<R: Engine>(
     if bytes.is_empty() {
         return Ok(Placed::TakenOut);
     }
-    let array: [u8; 8] = bytes
-        .try_into()
-        .map_err(|_| super::record::malformed("a place that is not eight bytes"))?;
-    Ok(Placed::At(u64::from_be_bytes(array)))
+    let place = bytes
+        .as_array::<8>()
+        .ok_or_else(|| super::record::malformed("a place that is not eight bytes"))?;
+    Ok(Placed::At(u64::from_be_bytes(*place)))
 }
 
 /// The entry at `sequence` in `queue` taken out, in `batch`: what was kept
@@ -262,7 +261,9 @@ pub(crate) fn page<R: Engine>(
     let view = store.viewed()?;
     let places = view
         .get(kinds.places, &places_key(queue))?
-        .map_or(Ok(Places::default()), |bytes| Places::from_bytes(&bytes))?;
+        .map(|bytes| Places::from_bytes(&bytes))
+        .transpose()?
+        .unwrap_or_default();
     if places.count == 0 {
         return Ok((places, Vec::new()));
     }

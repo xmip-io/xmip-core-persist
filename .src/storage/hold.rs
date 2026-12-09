@@ -60,6 +60,11 @@ pub struct Held {
     pub hold: Hold,
     /// When Xmip Storage held it, in nanoseconds since the Unix epoch:
     /// Xmip Storage's to set.
+    #[expect(
+        clippy::struct_field_names,
+        reason = "a record's times are named for the moment each keeps, as every record's \
+                  are: this one's moment is the record's own word, and the runtime reads it so"
+    )]
     pub held_unix_nanos: u64,
     /// Whether the Message failed here and waits for an operator: Xmip
     /// Storage's to set, in the write that enters it in its queue's index

@@ -397,6 +397,7 @@ mod tests {
     use super::*;
     use crate::storage::{AuditFacts, JourneyFacts, MessageFacts};
     use crate::storage::{DeadEntry, DeadQueue, FailedQueue, HeldQueue, Replayed};
+    use std::assert_matches;
 
     /// The hand-on of a send of the Message `claim` names, delivered.
     fn delivered(claim: &Claim) -> HandOn {
@@ -440,7 +441,7 @@ mod tests {
             Request::ReadHeld(7, 2, 64),
             Request::ReadHead(7, 2),
             Request::ReadFailed(7, 2, 64),
-            Request::ReadDue(7, crate::storage::DuePart::Waiting, (3, 2), 64),
+            Request::ReadDue(7, DuePart::Waiting, (3, 2), 64),
             Request::HandOn(delivered(&claim)),
             Request::RemoveAdministration(AdministrationKind::Operator, 3),
             Request::Publish(Box::new(Publication {
@@ -475,7 +476,7 @@ mod tests {
                     facts: AuditFacts::default(),
                 },
             })),
-            Request::Query(super::super::Query {
+            Request::Query(Query {
                 ask: super::super::Ask::MessagesFromParty {
                     party: "partner-x".to_string(),
                     created: super::super::Span::ALL,
@@ -619,7 +620,7 @@ mod tests {
 
     #[test]
     fn a_stream_s_record_and_its_last_chunk_cross_a_frame_as_they_were() {
-        let record = super::super::StreamRecord {
+        let record = StreamRecord {
             stream: StreamId::new(1),
             length: 5,
             chunks: 1,
@@ -662,10 +663,10 @@ mod tests {
         let mut wire = Vec::new();
         send(&mut wire, &Request::KeepAudit(1, 4096)).expect("sent");
         let cut = &wire[..wire.len() - 1];
-        assert!(receive::<Request>(&mut &cut[..]).is_err());
+        assert_matches!(receive::<Request>(&mut &cut[..]), Err(_));
         let nothing = [0, 0, 0, 1, 99];
-        assert!(receive::<Request>(&mut &nothing[..]).is_err());
+        assert_matches!(receive::<Request>(&mut &nothing[..]), Err(_));
         let huge = (u32::MAX).to_be_bytes();
-        assert!(receive::<Request>(&mut &huge[..]).is_err());
+        assert_matches!(receive::<Request>(&mut &huge[..]), Err(_));
     }
 }
