@@ -35,7 +35,7 @@ use crate::{Change, Engine, PersistError, borrowed};
 pub const DATABASES: usize = 3;
 
 /// One write as kept: its number, and its changes.
-pub type Copy = (u64, Arc<[Change]>);
+pub(super) type Copy = (u64, Arc<[Change]>);
 
 /// One database's writes as kept, oldest first.
 #[derive(Default)]

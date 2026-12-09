@@ -154,7 +154,7 @@ fn cost(place: &Place, value: Option<&Vec<u8>>) -> usize {
         Place::Short { .. } => 0,
         Place::Long(bytes) => bytes.capacity(),
     };
-    2 * (core::mem::size_of::<Place>() + spilled) + value.map_or(0, Vec::capacity) + OVERHEAD
+    2 * (size_of::<Place>() + spilled) + value.map_or(0, Vec::capacity) + OVERHEAD
 }
 
 #[cfg(test)]

@@ -40,7 +40,7 @@ use crate::{EncryptedStore, Engine, IndexScan, PersistError, Viewed};
 
 /// A queue with a gap of a million places, and what it costs: for tests.
 #[cfg(any(test, feature = "test-support"))]
-pub mod gap;
+pub(super) mod gap;
 
 /// A head read where it is, held to what the range reads.
 #[cfg(test)]

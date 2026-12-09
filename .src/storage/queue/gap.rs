@@ -17,12 +17,12 @@ use crate::fixture::Counted;
 use crate::{EncryptedStore, IndexEntry, RecordChange};
 
 /// The queue every entry here is held in.
-pub const QUEUE: u128 = 7;
+pub(crate) const QUEUE: u128 = 7;
 /// A gap of a million places.
-pub const GAP: u64 = 1_000_000;
+pub(crate) const GAP: u64 = 1_000_000;
 
 /// What the writer applies: the changes and their index entries.
-pub type Laid = (Vec<RecordChange<'static>>, Vec<IndexEntry>);
+pub(crate) type Laid = (Vec<RecordChange<'static>>, Vec<IndexEntry>);
 
 /// `changes` written as the one writer writes them: each entry with its
 /// index entries.
@@ -33,7 +33,7 @@ fn written(store: &EncryptedStore<&Counted>, changes: Vec<RecordChange<'_>>) {
 }
 
 /// The Message held at `sequence`, its Journey numbered one past it.
-pub fn held(sequence: u64) -> Vec<u8> {
+pub(crate) fn held(sequence: u64) -> Vec<u8> {
     hold::Held {
         sequence,
         hold: Hold {
@@ -50,7 +50,11 @@ pub fn held(sequence: u64) -> Vec<u8> {
 
 /// A queue whose entries at `kept` it still holds, the rest of the places
 /// before `next` taken out.
-pub fn queue<'c>(counted: &'c Counted, kept: &[u64], next: u64) -> EncryptedStore<&'c Counted> {
+pub(crate) fn queue<'c>(
+    counted: &'c Counted,
+    kept: &[u64],
+    next: u64,
+) -> EncryptedStore<&'c Counted> {
     let keys = secret::Held::new(secret::fixture::Memory::default());
     let kek = KekName::new("runtime").expect("a name");
     let store = EncryptedStore::open(counted, &keys, &kek).expect("open");
@@ -75,7 +79,7 @@ pub fn queue<'c>(counted: &'c Counted, kept: &[u64], next: u64) -> EncryptedStor
 /// The entry at `sequence` taken out as the one writer decides it, and
 /// what its batch writes laid out as the writer lays it out: the writer's
 /// whole part of it.
-pub fn taken_out(store: &EncryptedStore<&Counted>, sequence: u64) -> Laid {
+pub(crate) fn taken_out(store: &EncryptedStore<&Counted>, sequence: u64) -> Laid {
     let mut batch = Batch::empty(0);
     take_out(store, &mut batch, KINDS, QUEUE, sequence).expect("taken");
     let left = places(store, &batch, KINDS, QUEUE).expect("places");

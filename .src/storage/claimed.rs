@@ -37,7 +37,7 @@ pub struct Claimed {
 /// # Errors
 ///
 /// When one cannot be read, or fails its tag.
-pub fn read<S: XmipStorage + ?Sized>(
+pub(super) fn read<S: XmipStorage + ?Sized>(
     storage: &S,
     (queue, at): (u128, u64),
     journey: JourneyId,
