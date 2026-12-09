@@ -176,12 +176,12 @@ pub enum Replayed {
 pub(crate) fn keep<R: Engine>(
     store: &EncryptedStore<R>,
     batch: &mut Batch<'_>,
-    dead: &DeadMessage,
+    dead: DeadMessage,
 ) -> Result<(), PersistError> {
     let about = (dead.queue, dead.message.value());
     queue::place(store, batch, KINDS, about, |sequence| Dead {
         sequence,
-        message: dead.clone(),
+        message: dead,
     })
     .map(drop)
 }
@@ -242,10 +242,10 @@ pub(crate) fn read_one<R: Engine>(
     let Some(place) = store.get(DEAD_MESSAGE, &queue::by_key(queue, message.value()))? else {
         return Ok(DeadEntry::Never);
     };
-    let Ok(place) = <[u8; 8]>::try_from(place.as_slice()) else {
+    let Some(place) = place.as_array::<8>() else {
         return Ok(DeadEntry::Replayed);
     };
-    let at = queue::entry_key(queue, u64::from_be_bytes(place));
+    let at = queue::entry_key(queue, u64::from_be_bytes(*place));
     Ok(match store.get(DEAD, &at)? {
         Some(bytes) => DeadEntry::Kept(Box::new(Dead::from_bytes(&bytes)?)),
         None => DeadEntry::Never,
@@ -257,6 +257,7 @@ mod tests {
     use super::*;
     use crate::storage::{AuditFacts, MessageFacts, MessageRecord, Publication};
     use codec::cursor::Cursor;
+    use std::assert_matches;
     use xcore::AuditId;
 
     #[test]
@@ -297,7 +298,7 @@ mod tests {
                 replayed
             );
         }
-        assert!(Replayed::from_bytes(&[3]).is_err());
+        assert_matches!(Replayed::from_bytes(&[3]), Err(_));
         let refused = DeadMessage::read_numbered(&mut Cursor::new(&[2])).expect_err("another form");
         assert_eq!(
             refused.message,

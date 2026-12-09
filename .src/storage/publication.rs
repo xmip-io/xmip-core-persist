@@ -107,7 +107,7 @@ pub(crate) fn decide<R: Engine>(
                 ),
             });
         }
-        let mut held = Vec::new();
+        let mut held = Vec::with_capacity(publication.claims.len());
         for asked in &publication.claims {
             if let Some(stored) = claim::stored(store, batch, asked)?
                 && stored.asked_by(asked)
@@ -136,15 +136,15 @@ pub(crate) fn decide<R: Engine>(
     for kept in holds {
         hold::keep(store, batch, kept)?;
     }
-    if let Some(entry) = &dead {
+    if let Some(entry) = dead {
         dead::keep(store, batch, entry)?;
     }
     let until = now.saturating_add(i128::from(lease_nanos));
-    let mut held = Vec::new();
+    let mut held = Vec::with_capacity(claims.len());
     for asked in claims {
         held.extend(claim::take(store, batch, asked, (now, until, epoch))?);
     }
-    batch.put(PUBLICATION, key.to_vec(), Some(digest));
+    batch.put(PUBLICATION, key.to_vec(), Some(digest.to_vec()));
     Ok(Decided::Now(held, Box::new(audit)))
 }
 
@@ -155,7 +155,7 @@ pub(crate) fn decide<R: Engine>(
 /// its lease. A Publication asked again carries the same; one built again
 /// draws a new audit record and new claim tokens. Until 2026-11-14 the whole
 /// Publication was written out again, its bodies with it, and hashed.
-fn identity(publication: &Publication) -> Vec<u8> {
+fn identity(publication: &Publication) -> [u8; codec::sha1::DIGEST_LENGTH] {
     // Written in the room it takes, never grown (2026-11-20).
     let claims: usize = (publication.claims.iter())
         .map(|asked| 32 + super::facts::word(&asked.holder))
@@ -193,7 +193,7 @@ fn identity(publication: &Publication) -> Vec<u8> {
         out.u128_be(asked.token);
     }
     out.u64_be(publication.lease_nanos);
-    codec::sha1::digest(&out).to_vec()
+    codec::sha1::digest(&out)
 }
 
 /// A length as a count of four bytes, at most what it holds.
@@ -263,6 +263,7 @@ impl Form for Publication {
 mod tests {
     use super::*;
     use crate::storage::{AuditFacts, JourneyFacts, MessageFacts};
+    use std::assert_matches;
     use xcore::{AuditId, JourneyId, MessageId};
 
     #[test]
@@ -290,11 +291,11 @@ mod tests {
                 journey: JourneyId::new(3),
                 body: b"held".to_vec(),
             }],
-            dead: Some(super::super::DeadMessage {
+            dead: Some(DeadMessage {
                 queue: 6,
                 message: MessageId::new(1),
                 node: "a node".to_string(),
-                ..super::super::DeadMessage::default()
+                ..DeadMessage::default()
             }),
             audit: AuditEntry {
                 id: AuditId::new(4),
@@ -347,9 +348,9 @@ mod tests {
             let mut other = claiming();
             change(&mut other);
             let refused = node.publish(other);
-            assert!(
-                matches!(&refused, Err(PersistError::Failed { reason }) if reason.contains("before")),
-                "{refused:?}"
+            assert_matches!(
+                &refused,
+                Err(PersistError::Failed { reason }) if reason.contains("before")
             );
         };
         // The same Message, Journeys and claims, each with something of its

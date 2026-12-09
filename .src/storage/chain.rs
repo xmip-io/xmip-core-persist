@@ -41,7 +41,6 @@ use xcore::StreamId;
 use xcore::audit_chain::{self, Head};
 
 use super::audit_entry::AuditEntry;
-use super::facts::AuditFacts;
 use super::kept_audit::KeptAudit;
 use super::record::malformed;
 use super::stream::{DIGEST, StreamRecord};
@@ -55,14 +54,9 @@ pub(crate) const CHAIN: &str = "audit-chain-head";
 /// (ADR-0070 clause 5): what its digest is taken over.
 #[must_use]
 pub fn canonical_form(kept: &KeptAudit, streams: &[StreamRecord]) -> Vec<u8> {
-    let unsealed = KeptAudit {
-        facts: AuditFacts {
-            digest: [0; DIGEST],
-            kept_unix_nanos: 0,
-            ..kept.facts.clone()
-        },
-        ..kept.clone()
-    };
+    let mut unsealed = kept.clone();
+    unsealed.facts.digest = [0; DIGEST];
+    unsealed.facts.kept_unix_nanos = 0;
     let mut out = unsealed.bytes();
     out.u32_be(u32::try_from(streams.len()).unwrap_or(u32::MAX));
     for stream in streams {

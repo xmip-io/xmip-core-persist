@@ -29,6 +29,7 @@ mod searched;
 
 use super::row::{Columned, Row, Value};
 use super::schema::{Database, Index, TABLES, Table};
+use std::borrow::Cow;
 use std::hash::BuildHasherDefault;
 
 use crate::encrypted_store::place::{PlaceMap, place};
@@ -157,22 +158,27 @@ impl Columns {
         let mut latest: PlaceMap<usize> =
             PlaceMap::with_capacity_and_hasher(changes.len(), BuildHasherDefault::default());
         for change in 0..changes.len() {
-            let (kind, key, _) = &changes[change];
-            let kind = *kind;
+            // What a change replaces in the batch is an earlier change's,
+            // read where it lies, never copied (2026-12-09).
+            let (earlier, rest) = changes.split_at_mut(change);
+            let Some((kind, key, value)) = rest.first_mut() else {
+                break;
+            };
+            let kind: &'a str = kind;
             let Some(searched) = Searched::of(self.database, kind) else {
                 continue;
             };
             let at = place(kind, key);
             let made = laid.remove(&*at);
             let last = latest.insert(at, change);
-            let before = match last {
-                Some(last) => changes[last].2.clone(),
+            let before: Option<Cow<'_, [u8]>> = match last {
+                Some(last) => earlier[last].2.as_deref().map(Cow::Borrowed),
                 None => match made {
                     Some(made) => {
                         entries.extend(made);
                         continue;
                     }
-                    None => kept(kind, &changes[change].1)?,
+                    None => kept(kind, key)?.map(Cow::Owned),
                 },
             };
             if let Some(before) = &before {
@@ -180,11 +186,11 @@ impl Columns {
                 let gone = self.entries(searched.table(), &row, id)?;
                 entries.extend(gone.into_iter().map(|key| (key, None)));
             }
-            if let Some(bytes) = &changes[change].2 {
+            if let Some(bytes) = value {
                 let (bytes, row, id) = searched.stamped(bytes, before.as_deref(), now)?;
                 let kept = self.entries(searched.table(), &row, id)?;
                 entries.extend(kept.into_iter().map(|key| (key, Some(id))));
-                changes[change].2 = Some(bytes);
+                *value = Some(bytes);
             }
         }
         Ok((changes, entries))
@@ -279,13 +285,20 @@ impl Columns {
         range: Option<(u64, u64)>,
     ) -> Result<(&'static Index, Option<Range>), PersistError> {
         let (index, prefix) = self.prefix(at, equal)?;
+        // The first key is the prefix itself, gone on from in the room it
+        // was made in; only the last is made anew.
         let keys = match range {
             Some((from, to)) if from > to => None,
-            Some((from, to)) => Some((
-                [prefix.as_slice(), &from.to_be_bytes()].concat(),
-                [prefix.as_slice(), &to.to_be_bytes(), &[0xFF; 17]].concat(),
-            )),
-            None => Some((prefix.clone(), [prefix.as_slice(), &[0xFF; 64]].concat())),
+            Some((from, to)) => {
+                let last = [prefix.as_slice(), &to.to_be_bytes(), &[0xFF; 17]].concat();
+                let mut first = prefix;
+                first.extend_from_slice(&from.to_be_bytes());
+                Some((first, last))
+            }
+            None => {
+                let last = [prefix.as_slice(), &[0xFF; 64]].concat();
+                Some((prefix, last))
+            }
         };
         Ok((index, keys))
     }
@@ -342,6 +355,7 @@ mod tests {
         MessageFacts, MessageRecord, Publication, Query, Span, XmipStorage,
     };
     use secret::KekName;
+    use std::assert_matches;
     use std::sync::Arc;
     use std::time::Duration;
     use xcore::clock::Stepped;
@@ -823,9 +837,9 @@ mod tests {
         node.runtime()
             .put(PLACES, &places_key(9), b"torn")
             .expect("torn");
-        assert!(
-            node.publish(published(1, "partner-x", "Billing", "Active"))
-                .is_err()
+        assert_matches!(
+            node.publish(published(1, "partner-x", "Billing", "Active")),
+            Err(_)
         );
         let party = Ask::MessagesFromParty {
             party: "partner-x".to_string(),
