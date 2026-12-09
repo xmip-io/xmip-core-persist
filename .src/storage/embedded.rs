@@ -95,25 +95,6 @@ pub struct Embedded<R: Engine + 'static, A: Engine> {
 }
 
 impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
-    /// The runtime database's store, for a test that reaches past the
-    /// operations to the engine.
-    #[must_use]
-    pub fn runtime(&self) -> &EncryptedStore<R> {
-        &self.runtime
-    }
-
-    /// The administration database's store, likewise.
-    #[must_use]
-    pub fn administration(&self) -> &EncryptedStore<A> {
-        &self.administration
-    }
-
-    /// The audit database's store, likewise.
-    #[must_use]
-    pub fn audit(&self) -> &EncryptedStore<A> {
-        &self.audit
-    }
-
     /// Every wait on its queues refused from now on, `why`, the one under
     /// way among them: as a Storage node of several is the primary no more,
     /// so each node waiting asks the next at once (`super::watch`).

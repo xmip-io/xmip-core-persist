@@ -109,10 +109,11 @@ pub struct HopRecord {
 }
 
 /// The identifier of the hop `step` of `subject` — the Message received,
-/// or the Journey a turn or a send took.
+/// or the Journey a turn or a send took — named from both, the same on
+/// every node.
 #[must_use]
 pub fn hop_id(subject: u128, step: Step) -> u128 {
-    super::hold::named(&format!("xmip:///hop/{}/{subject:032x}", step.word()))
+    super::hold::named(&format!("journey-hop/{}/{subject:032x}", step.word()))
 }
 
 impl Hop {
