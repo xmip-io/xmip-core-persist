@@ -152,11 +152,11 @@ impl Columned for KeptSecret {
 mod tests {
     use super::*;
     use std::assert_matches;
+    use xcore::{Clock, SystemClock};
 
     #[test]
     fn a_value_is_kept_sealed_and_opens_only_under_its_name_and_kind() {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-        let drawn = format!("drawn-{:x}", now.map_or_default(|t| t.as_nanos()));
+        let drawn = format!("drawn-{:x}", SystemClock.unix_timestamp_nanos());
         let name = SecretName::new("partner-x").expect("a name");
         let secret = Secret::new(name, SecretKind::Password, drawn.clone().into()).expect("one");
         let record = SecretRecord {

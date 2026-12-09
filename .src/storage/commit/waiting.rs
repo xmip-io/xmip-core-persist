@@ -199,6 +199,10 @@ mod tests {
                 "a batch that panics"
             );
             for (_, reply) in group {
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "a caller gone has nothing to be told"
+                )]
                 let _ = reply.send(Answer::Decided(Ok((Done::Written, Durable::kept()))));
             }
         }

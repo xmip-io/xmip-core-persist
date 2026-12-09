@@ -150,14 +150,14 @@ mod tests {
         let (administration, audit) = (Memory::default(), Memory::default());
         let keys = Held::new(secret::fixture::Memory::default());
         let kek = KekName::new("storage").expect("name");
-        let open = || super::super::Embedded::open(runtime, &administration, &audit, &keys, &kek);
+        let open = || Embedded::open(runtime, &administration, &audit, &keys, &kek);
         let node = open().expect("opened");
         let said: Vec<String> = node
             .versions()
             .iter()
             .map(|held| format!("{}: {}", held.database.word(), held.evidence()))
             .collect();
-        let at = version::VERSION;
+        let at = VERSION;
         assert_eq!(
             said,
             [
@@ -172,7 +172,7 @@ mod tests {
         newer
             .put(VERSIONS, &(at + 1).to_be_bytes(), &row)
             .expect("recorded");
-        let refused = open().err().expect("newer than the build");
+        let refused = open().expect_err("newer than the build");
         let said = refused.to_string();
         assert!(
             said.starts_with("the audit database holds schema version"),

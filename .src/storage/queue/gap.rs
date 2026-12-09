@@ -3,6 +3,10 @@
 //! what `queue`'s tests read, and what the module's timing program
 //! (`tests/measured`) times and holds to the millisecond rule. A test's,
 //! never a node's.
+#![expect(
+    clippy::expect_used,
+    reason = "test support: a queue a test builds, where a failed step is the test failing"
+)]
 
 use codec::form::Form;
 use secret::KekName;

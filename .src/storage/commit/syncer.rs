@@ -23,6 +23,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use xcore::spent::Spent;
+use xcore::told::joined;
 
 use super::super::durable::Durable;
 use crate::{EncryptedStore, Engine, PersistError};
@@ -66,11 +67,14 @@ impl Syncer {
 }
 
 impl Drop for Syncer {
-    /// Every batch handed over is synced before the thread ends.
+    /// Every batch handed over is synced before the thread ends, and a
+    /// panic on it told. The join stays here until the writer, the
+    /// committer and an embedded node stop it by a method of their own: a
+    /// reopen counts on every batch synced once the writer is let go of.
     fn drop(&mut self) {
         self.written = None;
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            joined(thread, "the Storage node's sync thread").unwrap_or_default();
         }
     }
 }

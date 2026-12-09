@@ -202,21 +202,22 @@ impl Batch<'_> {
         kind: &'static str,
         key: &[u8],
     ) -> Result<Option<Vec<u8>>, PersistError> {
-        self.read_at(store, (kind, key), &place(kind, key))
+        self.read_at(store, (kind, key), place(kind, key))
     }
 
-    /// [`Batch::read`] of the place `at`, `kind` `key`'s.
+    /// [`Batch::read`] of the place `at`, `kind` `key`'s, handed down to
+    /// where it is kept.
     fn read_at<R: Engine>(
         &self,
         store: &EncryptedStore<R>,
         (kind, key): (&'static str, &[u8]),
-        at: &Place,
+        at: Place,
     ) -> Result<Option<Vec<u8>>, PersistError> {
         // A stage that wrote nothing yet is not asked.
         let written = if self.written.is_empty() {
             None
         } else {
-            self.written.get(&**at)
+            self.written.get(&*at)
         };
         match (written, self.below) {
             (Some(&change), _) => Ok(self.changes[change].2.clone()),
@@ -235,27 +236,28 @@ impl Batch<'_> {
         kind: &'static str,
         key: &[u8],
     ) -> Result<Option<Vec<u8>>, PersistError> {
-        self.before_at(store, (kind, key), &place(kind, key))
+        self.before_at(store, (kind, key), place(kind, key))
     }
 
-    /// [`Batch::before`] of the place `at`, `kind` `key`'s.
+    /// [`Batch::before`] of the place `at`, `kind` `key`'s, kept as it is
+    /// where the read is.
     fn before_at<R: Engine>(
         &self,
         store: &EncryptedStore<R>,
         (kind, key): (&'static str, &[u8]),
-        at: &Place,
+        at: Place,
     ) -> Result<Option<Vec<u8>>, PersistError> {
         if let Some(below) = self.below {
             return below.before_at(store, (kind, key), at);
         }
-        if let Some(kept) = self.kept.borrow().get(&**at) {
+        if let Some(kept) = self.kept.borrow().get(&*at) {
             return Ok(kept.clone());
         }
-        if let Some(kept) = self.writer.get(at) {
+        if let Some(kept) = self.writer.get(&at) {
             return Ok(kept.clone());
         }
         let kept = store.get(kind, key)?;
-        self.reads().insert(at.clone(), kept.clone());
+        self.reads().insert(at, kept.clone());
         Ok(kept)
     }
 
@@ -322,10 +324,10 @@ pub(crate) fn sequence<R: Engine>(
     let Some(bytes) = store.get(super::SEQUENCE, which)? else {
         return Ok(0);
     };
-    let array: [u8; 8] = bytes
-        .try_into()
-        .map_err(|_| super::malformed("an audit sequence that is not eight bytes"))?;
-    Ok(u64::from_be_bytes(array))
+    let array = bytes
+        .as_array::<8>()
+        .ok_or_else(|| super::malformed("an audit sequence that is not eight bytes"))?;
+    Ok(u64::from_be_bytes(*array))
 }
 
 /// The failure of a batch, said again to each write that was in it.

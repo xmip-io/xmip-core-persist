@@ -86,7 +86,7 @@ mod tests {
     use std::sync::Arc;
 
     use secret::{Held, KekName};
-    use xcore::{Secret, SecretKind, SystemClock};
+    use xcore::{Clock, Secret, SecretKind, SystemClock};
 
     use super::*;
     use crate::EncryptedStore;
@@ -106,8 +106,7 @@ mod tests {
     }
 
     fn drawn() -> String {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-        format!("drawn-{:x}", now.map_or_default(|t| t.as_nanos()))
+        format!("drawn-{:x}", SystemClock.unix_timestamp_nanos())
     }
 
     fn record(id: u128, name: &str, value: &str) -> SecretRecord {
