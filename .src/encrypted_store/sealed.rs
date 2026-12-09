@@ -75,7 +75,7 @@ impl Sealed {
         let value = match seal {
             Some(seal) => {
                 let from = self.values.len();
-                seal(&self.keys[key.clone()], &mut self.values)?;
+                seal(&self.keys[start..], &mut self.values)?;
                 Some(from..self.values.len())
             }
             None => None,

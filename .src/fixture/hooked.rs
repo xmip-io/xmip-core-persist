@@ -8,9 +8,12 @@
 //! through a whole copy, makes the disk refuse, writes while a whole copy
 //! is read, or counts what a step makes durable.
 
+use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
+
+use xcore::lock::{Locked, Waited};
 
 use crate::{BorrowedChange, Change, Engine, Entry, PersistError, Reads};
 
@@ -43,33 +46,37 @@ pub struct Hooks {
     between: Mutex<Option<Between>>,
 }
 
+impl fmt::Debug for Hooks {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Hooks")
+            .field("syncs", &self.syncs)
+            .field("writes", &self.writes)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Hooks {
     /// Every sync from now on waits until [`Hooks::release_syncs`].
     pub fn hold_syncs(&self) {
-        *self.holding.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        *self.holding.locked() = true;
     }
 
     /// Every sync waiting goes on, and none waits from now on.
     pub fn release_syncs(&self) {
-        *self.holding.lock().unwrap_or_else(PoisonError::into_inner) = false;
+        *self.holding.locked() = false;
         self.woken.notify_all();
     }
 
     /// Every durable write from now on — a write, a removal, a batch
     /// applied — waits until [`Hooks::release_writes`]: a disk stalled.
     pub fn hold_writes(&self) {
-        *self
-            .holding_writes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = true;
+        *self.holding_writes.locked() = true;
     }
 
     /// Every durable write waiting goes on, and none waits from now on.
     pub fn release_writes(&self) {
-        *self
-            .holding_writes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = false;
+        *self.holding_writes.locked() = false;
         self.writes_woken.notify_all();
     }
 
@@ -121,13 +128,13 @@ impl Hooks {
     /// Every unsynced write carrying `change` fails from now on, nothing of
     /// it written; or, `None`, none does: a disk refusing one write.
     pub fn refuse_deferred(&self, change: Option<Change>) {
-        *self.refused.lock().unwrap_or_else(PoisonError::into_inner) = change;
+        *self.refused.locked() = change;
     }
 
     /// `then` run once, as the next scan that goes on from a key begins:
     /// between two pages of a scan read page by page.
     pub fn between_pages(&self, then: impl FnOnce() + Send + 'static) {
-        *self.between.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(then));
+        *self.between.locked() = Some(Box::new(then));
     }
 
     /// Whether a sync waits, by `within`.
@@ -145,14 +152,7 @@ impl Hooks {
 
     fn sync(&self) -> Result<(), PersistError> {
         self.syncs.fetch_add(1, Ordering::SeqCst);
-        let holding = self.holding.lock().unwrap_or_else(PoisonError::into_inner);
-        self.held.fetch_add(1, Ordering::SeqCst);
-        let released = self
-            .woken
-            .wait_while(holding, |holding| *holding)
-            .unwrap_or_else(PoisonError::into_inner);
-        self.held.fetch_sub(1, Ordering::SeqCst);
-        drop(released);
+        released(&self.holding, &self.woken, &self.held);
         if self.failing_syncs.load(Ordering::SeqCst) {
             return Err(PersistError::engine("hooked", "the sync failed, as told"));
         }
@@ -161,17 +161,7 @@ impl Hooks {
 
     fn write(&self) -> Result<(), PersistError> {
         self.writes.fetch_add(1, Ordering::SeqCst);
-        let holding = self
-            .holding_writes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        self.writes_held.fetch_add(1, Ordering::SeqCst);
-        let released = self
-            .writes_woken
-            .wait_while(holding, |holding| *holding)
-            .unwrap_or_else(PoisonError::into_inner);
-        self.writes_held.fetch_sub(1, Ordering::SeqCst);
-        drop(released);
+        released(&self.holding_writes, &self.writes_woken, &self.writes_held);
         if self.failing_writes.load(Ordering::SeqCst) {
             return Err(PersistError::engine("hooked", "the write failed, as told"));
         }
@@ -179,11 +169,12 @@ impl Hooks {
     }
 
     fn deferred(&self, batch: &[BorrowedChange<'_>]) -> Result<(), PersistError> {
-        let refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
-        if refused
+        let refused = self
+            .refused
+            .locked()
             .as_ref()
-            .is_some_and(|(key, value)| batch.contains(&(key.as_slice(), value.as_deref())))
-        {
+            .is_some_and(|(key, value)| batch.contains(&(key.as_slice(), value.as_deref())));
+        if refused {
             return Err(PersistError::engine(
                 "hooked",
                 "the write was refused, as told",
@@ -196,11 +187,7 @@ impl Hooks {
         if first.is_empty() {
             return Ok(());
         }
-        let then = self
-            .between
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let then = self.between.locked().take();
         if let Some(then) = then {
             then();
         }
@@ -211,10 +198,32 @@ impl Hooks {
     }
 }
 
+/// Once `holding` lets go, counted in `held` while it waits: a sync or a
+/// durable write held until the test releases it.
+fn released(holding: &Mutex<bool>, woken: &Condvar, held: &AtomicUsize) {
+    let mut holding = holding.locked();
+    held.fetch_add(1, Ordering::SeqCst);
+    while *holding {
+        holding = woken.waited(holding);
+    }
+    held.fetch_sub(1, Ordering::SeqCst);
+    drop(holding);
+}
+
 /// `engine`, steered by its [`Hooks`].
 pub struct Hooked<E> {
     engine: E,
     hooks: Arc<Hooks>,
+}
+
+impl<E: Engine> fmt::Debug for Hooked<E> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Hooked")
+            .field("engine", &self.engine.engine())
+            .field("hooks", &self.hooks)
+            .finish()
+    }
 }
 
 impl<E: Engine> Hooked<E> {
@@ -261,6 +270,10 @@ impl<E: Engine> Engine for Hooked<E> {
         self.engine.apply(batch)
     }
 
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "test support: the panic a test asks for once the write is in the engine"
+    )]
     fn apply_deferred(&self, batch: &[BorrowedChange<'_>]) -> Result<(), PersistError> {
         self.hooks.deferred(batch)?;
         self.engine.apply_deferred(batch)?;

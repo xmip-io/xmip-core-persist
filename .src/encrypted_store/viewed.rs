@@ -4,6 +4,8 @@
 //! 2026-10-27: a page read mid-write came back short, and a sequence's
 //! head was taken for empty).
 
+use std::fmt;
+
 use super::EncryptedStore;
 use crate::{Engine, Entry, PersistError, Reads};
 
@@ -30,6 +32,15 @@ impl<E: Engine> Reads for Now<'_, E> {
 pub struct Viewed<'a, E> {
     pub(super) store: &'a EncryptedStore<E>,
     pub(super) reads: Box<dyn Reads + 'a>,
+}
+
+impl<E: Engine> fmt::Debug for Viewed<'_, E> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Viewed")
+            .field("engine", &self.store.engine().engine())
+            .finish_non_exhaustive()
+    }
 }
 
 impl<E: Engine> Viewed<'_, E> {
