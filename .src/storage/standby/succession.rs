@@ -59,9 +59,10 @@ use net::watched::Watched;
 
 use super::super::wire;
 use super::copies::DATABASES;
+use super::error::StandbyError;
 use super::follow::Taking;
 use super::position::position;
-use super::ship::{StandbyError, send};
+use super::ship::send;
 use super::{Shipped, StorageNode, Succeeding};
 use crate::borrowed;
 

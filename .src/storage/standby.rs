@@ -68,6 +68,7 @@ mod bootstrap;
 mod copied;
 mod copies;
 mod delegated;
+mod error;
 mod finding;
 mod follow;
 mod followers;

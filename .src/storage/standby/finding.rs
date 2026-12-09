@@ -12,7 +12,7 @@ use xcore::lock::{Locked, Waited};
 
 use super::super::embedded::Embedded;
 use super::super::wire::{self, Answer, Request};
-use super::ship::StandbyError;
+use super::error::StandbyError;
 use super::succession::Ended;
 use super::{Bootstrap, Copied, POSITION, Primary, Role, Standing, StorageNode};
 use crate::{EncryptedStore, PersistError};
