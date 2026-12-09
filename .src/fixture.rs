@@ -8,6 +8,7 @@
 
 use crate::{BorrowedChange, EncryptedStore, Engine, Entry, IndexEntry, PersistError, Reads};
 use secret::{DataKey, Held, KekName, KeyStore, SecretError};
+use std::assert_matches;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -15,14 +16,16 @@ use std::sync::{Mutex, MutexGuard};
 
 pub mod crowd;
 mod hooked;
+mod kept;
 mod viewed;
 
 pub use hooked::{Hooked, Hooks};
+pub use kept::kept_as_written;
 use viewed::{CountedView, MemoryView, ranged};
 
 /// An engine in memory: what the layer hands an engine, and what an
 /// engine's files would hold.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Memory {
     records: Mutex<BTreeMap<Vec<u8>, Vec<u8>>>,
 }
@@ -62,6 +65,7 @@ impl Engine for Memory {
             return Ok(false);
         }
         records.insert(key.to_vec(), value.to_vec());
+        drop(records);
         Ok(true)
     }
 
@@ -78,6 +82,7 @@ impl Engine for Memory {
                 None => records.remove(*key),
             };
         }
+        drop(records);
         Ok(())
     }
 
@@ -99,7 +104,7 @@ impl Engine for Memory {
 
 /// An engine in memory that counts what it is asked to read: each key read
 /// on its own, each range, and each entry a range found.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Counted {
     memory: Memory,
     reads: AtomicUsize,
@@ -350,51 +355,9 @@ fn refuses_another_key<E: Engine>(open: &impl Fn() -> E) {
         .wrap(&kek(), &DataKey::generate())
         .expect("another key of the same name");
     let refused = EncryptedStore::open(open(), &other, &kek());
-    assert!(
-        matches!(refused, Err(PersistError::Key(SecretError::Refused { .. }))),
+    assert_matches!(
+        refused,
+        Err(PersistError::Key(SecretError::Refused { .. })),
         "another key must be refused"
     );
-}
-
-/// The kept audit record `id` read back whole, as a test compares it with
-/// what was written: its row's fields and its body, read from its chunks
-/// and held to their length and digest (`ChunkReader::audit_body`), its
-/// place in its writer's chain, its body's length, chunks and digest and
-/// when it was kept — the keeper's to set — left as none, as the writer
-/// wrote it.
-///
-/// # Panics
-///
-/// Where it cannot be read, or its body is not the kept one.
-#[must_use]
-pub fn kept_as_written(
-    storage: &dyn crate::storage::XmipStorage,
-    id: xcore::AuditId,
-) -> Option<crate::storage::AuditEntry> {
-    use crate::storage::{AuditBody, AuditEntry, AuditFacts, ChunkReader};
-    use codec::form::Form;
-    use std::io::Read;
-    let kept = storage.read_kept_audit(id).expect("read")?;
-    let mut body = Vec::new();
-    ChunkReader::audit_body(storage, id)
-        .expect("read")
-        .expect("its body")
-        .read_to_end(&mut body)
-        .expect("its body as kept");
-    let AuditBody { body, audited } = AuditBody::from_bytes(&body).expect("a body");
-    Some(AuditEntry {
-        id,
-        body,
-        audited,
-        facts: AuditFacts {
-            position: 0,
-            previous: [0; crate::storage::DIGEST],
-            digest: [0; crate::storage::DIGEST],
-            body_length: 0,
-            body_chunks: 0,
-            body_digest: [0; crate::storage::DIGEST],
-            kept_unix_nanos: 0,
-            ..kept.facts
-        },
-    })
 }

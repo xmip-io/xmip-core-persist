@@ -14,6 +14,7 @@ use stopped::Stopped;
 
 use crate::{Engine, PersistError, Reads};
 use secret::{DataKey, KekName, KeyStore, SecretError};
+use std::fmt;
 use viewed::Now;
 pub use viewed::{IndexScan, Viewed};
 // Every write the engine is asked for, timed as the I/O of the Message the
@@ -62,6 +63,17 @@ pub struct EncryptedStore<E> {
     record: DataKey,
     lookup: DataKey,
     stopped: Stopped,
+}
+
+/// The engine by its name, and whether the store stopped; never its keys.
+impl<E: Engine> fmt::Debug for EncryptedStore<E> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("EncryptedStore")
+            .field("engine", &self.engine.engine())
+            .field("stopped", &self.alive().is_err())
+            .finish_non_exhaustive()
+    }
 }
 
 impl<E: Engine> EncryptedStore<E> {
@@ -493,9 +505,9 @@ mod tests {
         let engine = store.engine;
         let other = Held::new(secret::fixture::Memory::default());
         let refused = EncryptedStore::open(engine, &other, &kek());
-        assert!(matches!(
+        assert_matches!(
             refused,
             Err(PersistError::Key(SecretError::MissingKek { .. }))
-        ));
+        );
     }
 }

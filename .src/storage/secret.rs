@@ -19,6 +19,7 @@
 //! node that presents it ([`StoredSecrets`]); what a surface lists is
 //! [`SecretEntry`]: the name, the kind, and when and by whom it was set.
 
+use std::fmt;
 use std::sync::Arc;
 
 use codec::CodecError;
@@ -134,6 +135,16 @@ impl Form for SecretEntry {
 /// connects (`transport::Secured`): the one [`Secrets`] a node is handed.
 pub struct StoredSecrets(pub Arc<dyn XmipStorage>);
 
+/// Its name alone: the Xmip Storage it reads from shows nothing of a
+/// secret, and is not shown.
+impl fmt::Debug for StoredSecrets {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_tuple("StoredSecrets")
+            .finish_non_exhaustive()
+    }
+}
+
 impl Secrets for StoredSecrets {
     fn secret(&self, name: &SecretName) -> Result<Option<Secret>, Failure> {
         self.0
@@ -154,11 +165,11 @@ impl Secrets for StoredSecrets {
 mod tests {
     use super::super::wire::{Answer, Request};
     use super::*;
+    use xcore::{Clock, SystemClock};
 
     #[test]
     fn a_secret_comes_back_from_its_bytes_and_its_entry_holds_no_value() {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-        let drawn = format!("drawn-{:x}", now.map_or_default(|t| t.as_nanos()));
+        let drawn = format!("drawn-{:x}", SystemClock.unix_timestamp_nanos());
         let name = SecretName::new("partner-x").expect("a name");
         let secret = Secret::new(name, SecretKind::Password, drawn.clone().into()).expect("one");
         let record = SecretRecord {
