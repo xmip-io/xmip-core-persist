@@ -3,6 +3,8 @@
 
 use super::super::act::ActRecord;
 use super::super::crossing::CrossingRecord;
+use super::super::hop::HopRecord;
+use super::super::instance::InstanceRecord;
 use super::super::membership::MemberRecord;
 use super::super::record::Claim;
 use super::super::secret::SecretEntry;
@@ -48,6 +50,22 @@ pub(super) fn held(answer: Answer) -> Result<Vec<Claim>, Answer> {
 pub(super) fn yes(answer: Answer) -> Result<bool, Answer> {
     match answer {
         Answer::Yes(yes) => Ok(yes),
+        other => Err(other),
+    }
+}
+
+/// A Work Process Instance, where the Storage node keeps it.
+pub(super) fn kept_instance(answer: Answer) -> Result<Option<InstanceRecord>, Answer> {
+    match answer {
+        Answer::Instance(record) => Ok(record.map(|record| *record)),
+        other => Err(other),
+    }
+}
+
+/// A step a Message took, where the Storage node keeps it.
+pub(super) fn kept_hop(answer: Answer) -> Result<Option<HopRecord>, Answer> {
+    match answer {
+        Answer::Hop(record) => Ok(record.map(|record| *record)),
         other => Err(other),
     }
 }

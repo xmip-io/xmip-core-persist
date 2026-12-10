@@ -164,9 +164,9 @@ and 9).
   (`HandOn::leaves`)
   and the places it takes (`HandOn::queued`), the queues it moves to the
   end of keeping what its place kept (`HandOn::requeued`, an Operator's
-  Retry), the queue it waits in Failed and why, entered
+  Resume), the queue it waits in Failed and why, entered
   in that queue's index of failed Messages (`HandOn::failed`), the queues
-  whose index it leaves (`HandOn::cleared`, an Operator's Retry or
+  whose index it leaves (`HandOn::cleared`, an Operator's Resume or
   Dismiss), the queue it waits in for a retry and how long, its due time
   kept at its place there on the Storage node's clock (`HandOn::waits`,
   `Held::due_unix_nanos`; a read answers with that clock beside the
@@ -259,7 +259,7 @@ and 9).
   attempt's times by the node's clock, none of them set by Xmip Storage;
   written by `write_crossings`, each over the record of its key, with no
   read, and read whole by `read_crossings`, by one range of `crossing_node`,
-  in the order of the key (wire operations 48 and 49, answer 34). Every
+  in the order of the key (wire operations 49 and 50, answer 35). Every
   write but a Stream chunk and a crossing returns once it is durable: those
   two are durable with the writer's next durable write, as a node's counts
   ride the commits it makes anyway. Every operation is all or nothing: one
@@ -298,7 +298,15 @@ and 9).
   the clear, its state sealed in the body — found by its Work Process, newest
   written first (`Ask::InstancesOf`, index `process_instance_work_process`;
   ADR-0066, amendment 2026-11-25), its keys in `instance_key` beside
-  it.
+  it. Each step a Message takes is a row of `journey_hop` (`Hop`,
+  `HopRecord`): received at a Receive Location, work-processed by a Work
+  Process or sent through a Send Location, the node that took it, the
+  Definition, for a send its Send Port, the Message, its Journey and when,
+  written in the Publication or the hand-on that takes the step and named
+  from its Message or Journey and its step, so a step taken again is one
+  row at its latest; found by its Message (`Ask::HopsOf`) and by its step
+  and Definition, newest first (`Ask::HopsAt`; ADR-0066, amendment
+  2026-12-09).
   The writer
   says the values, typed, beside the body (`JourneyFacts`, `MessageFacts`,
   `AuditFacts`; the runtime fills them in one place from its objects); the

@@ -147,12 +147,16 @@ impl Request {
             Self::Standbys => {
                 out.byte(47);
             }
-            Self::WriteCrossings(crossings) => {
+            Self::ReadHop(id) => {
                 out.byte(48);
+                out.u128_be(*id);
+            }
+            Self::WriteCrossings(crossings) => {
+                out.byte(49);
                 crossings.write(out);
             }
             Self::ReadCrossings => {
-                out.byte(49);
+                out.byte(50);
             }
             _ => {}
         }

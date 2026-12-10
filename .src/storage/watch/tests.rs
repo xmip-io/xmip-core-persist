@@ -101,6 +101,7 @@ fn claimed(node: &Node, holder: &str, id: u128) {
             fence: 0,
         }],
         lease_nanos: u64::try_from(LEASE.as_nanos()).expect("a lease"),
+        hop: None,
     };
     let (claims, _) = node.publish(publication).expect("published");
     assert_eq!(claims.len(), 1, "claimed in the write");

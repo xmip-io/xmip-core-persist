@@ -414,9 +414,23 @@ mod tests {
             ("audit_stream", kept_stream.row()),
             ("administration", administration.row()),
             ("membership", member().row()),
+            ("journey_hop", hop().row()),
             ("crossing", crossing().row()),
         ]
     }
+
+    /// A Message sent: every column it may hold nothing in holding
+    /// something.
+    fn hop() -> crate::storage::HopRecord {
+        crate::storage::Hop {
+            step: crate::storage::Step::Sent,
+            node: "a node".to_string(),
+            definition: "BillingHttps".to_string(),
+            port: "Billing".to_string(),
+        }
+        .record(2, Some(1))
+    }
+
 
     /// What a node counted where it knew no far end: every column filled,
     /// the peer with no words.
@@ -593,6 +607,7 @@ mod tests {
             },
             claims: Vec::new(),
             lease_nanos: 0,
+            hop: None,
         }
     }
 

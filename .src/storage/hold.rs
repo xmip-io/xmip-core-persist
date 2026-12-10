@@ -139,7 +139,7 @@ impl Held {
     }
 }
 
-/// The URL namespace of RFC 9562 section 6.6, which an `xmip://` URI is
+/// The URL namespace of RFC 9562 section 6.6, which a `xmip://` URI is
 /// named in.
 const URL_NAMESPACE: u128 = 0x6ba7_b811_9dad_11d1_80b4_00c0_4fd4_30c8;
 
@@ -388,6 +388,7 @@ mod tests {
                 },
                 claims: Vec::new(),
                 lease_nanos: 0,
+                hop: None,
             })
             .expect("published");
         }
@@ -411,6 +412,7 @@ mod tests {
             cleared: Vec::new(),
             waits: None,
             kept_for_nanos: None,
+            hop: None,
         };
         assert!(node.hand_on(retried).expect("handed on").0);
         let read = node.read_held(queue, 0, 10).expect("read");

@@ -6,8 +6,10 @@ use codec::cursor::Cursor;
 use codec::form::Form;
 use codec::writer::ByteWriter;
 
+use super::claimed::{read_optional, write_optional};
 use super::failed::Failure;
 use super::hold::Hold;
+use super::hop::Hop;
 use super::record::{Claim, JourneyRecord, MessageRecord};
 
 /// One step handed on: its result, what it made and the Journeys of the
@@ -55,6 +57,10 @@ pub struct HandOn {
     /// dies meanwhile lets it lapse at that time, and another node takes it
     /// up.
     pub kept_for_nanos: Option<u64>,
+    /// The step that handled the claimed Message — a Work Process's turn,
+    /// a send — kept as its hop on its Journey in the same write
+    /// (`super::hop`); none for a hand-on that is no such step.
+    pub hop: Option<Hop>,
 }
 
 /// Where a Message waits for a retry: its queue, and how long from Xmip
@@ -88,6 +94,7 @@ impl Form for HandOn {
         if let Some(nanos) = self.kept_for_nanos {
             out.u64_be(nanos);
         }
+        write_optional(out, self.hop.as_ref());
     }
 
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
@@ -115,6 +122,7 @@ impl Form for HandOn {
                 0 => None,
                 _ => Some(cursor.u64_be()?),
             },
+            hop: read_optional(cursor)?,
         })
     }
 }
@@ -175,6 +183,12 @@ mod tests {
                 after_nanos: 20_000_000,
             }),
             kept_for_nanos: Some(5_000_000_000),
+            hop: Some(Hop {
+                step: super::super::Step::Sent,
+                node: claim.holder.clone(),
+                definition: "BillingHttps".to_string(),
+                port: "Billing".to_string(),
+            }),
         };
         assert_eq!(
             HandOn::from_bytes(&hand_on.bytes()).expect("hand-on"),
@@ -182,6 +196,7 @@ mod tests {
         );
         let waits_not = HandOn {
             kept_for_nanos: None,
+            hop: None,
             failed: None,
             waits: None,
             ..hand_on

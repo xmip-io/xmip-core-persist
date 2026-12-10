@@ -451,6 +451,7 @@ mod tests {
             cleared: Vec::new(),
             waits: None,
             kept_for_nanos: None,
+            hop: None,
         };
         let (taken, durable) = client.hand_on(hand_on).expect("handed on");
         assert!(taken);
@@ -650,6 +651,10 @@ mod tests {
             self.beneath.read_instance_key(correlation)
         }
 
+        fn read_hop(&self, hop: u128) -> Result<Option<crate::storage::HopRecord>, PersistError> {
+            self.beneath.read_hop(hop)
+        }
+
         fn write_crossings(
             &self,
             crossings: &[crate::storage::CrossingRecord],
@@ -788,6 +793,7 @@ mod tests {
                 cleared: Vec::new(),
                 waits: None,
                 kept_for_nanos: None,
+                hop: None,
             };
             assert!(storage.hand_on(hand_on).expect("sent").0);
         });
@@ -823,6 +829,7 @@ mod tests {
             },
             claims: Vec::new(),
             lease_nanos: 0,
+            hop: None,
         };
 
         let (answered, durable) = client.publish(publication).expect("asked again, answered");
@@ -877,6 +884,7 @@ mod tests {
             },
             claims: Vec::new(),
             lease_nanos: 0,
+            hop: None,
         }
     }
 

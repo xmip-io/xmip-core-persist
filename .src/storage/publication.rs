@@ -40,9 +40,11 @@ use codec::writer::ByteWriter;
 
 use super::audit_entry::AuditEntry;
 use super::claim;
+use super::claimed::{read_optional, write_optional};
 use super::commit::{Batch, CLAIM, DEAD_MESSAGE, HELD_JOURNEY, JOURNEY, MESSAGE, PUBLICATION};
 use super::dead::{self, DeadMessage};
 use super::hold::{self, Hold};
+use super::hop::{self, HOP, Hop, hop_id};
 use super::origin::ORIGIN;
 use super::queue::by_key;
 use super::record::{Claim, JourneyRecord, MessageRecord};
@@ -68,6 +70,8 @@ pub struct Publication {
     /// has not let lapse, is not taken.
     pub claims: Vec<Claim>,
     pub lease_nanos: u64,
+    /// Where its Message was received, its hop, written with it (`super::hop`).
+    pub hop: Option<Hop>,
 }
 
 /// What a Publication's write decided: written now, its audit record still
@@ -126,7 +130,9 @@ pub(crate) fn decide<R: Engine>(
         audit,
         claims,
         lease_nanos,
+        hop,
     } = publication;
+    hop::write(batch, hop.as_ref(), message.message.value(), None);
     batch.created(MESSAGE, key.to_vec(), message)?;
     for journey in journeys {
         super::origin::counted(store, batch, &journey, &holds)?;
@@ -212,6 +218,9 @@ fn made_new(batch: &Batch<'_>, publication: &Publication) {
     let journeys = || publication.journeys.iter().map(|j| j.journey.value());
     batch.absent(MESSAGE, &message.to_be_bytes());
     batch.absent(ORIGIN, &message.to_be_bytes());
+    if let Some(hop) = &publication.hop {
+        batch.absent(HOP, &hop_id(message, hop.step).to_be_bytes());
+    }
     for journey in journeys() {
         batch.absent(JOURNEY, &journey.to_be_bytes());
         batch.absent(CLAIM, &journey.to_be_bytes());
@@ -241,6 +250,7 @@ impl Form for Publication {
         self.audit.write(out);
         self.claims.write(out);
         out.u64_be(self.lease_nanos);
+        write_optional(out, self.hop.as_ref());
     }
 
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
@@ -255,6 +265,7 @@ impl Form for Publication {
             audit: AuditEntry::read(cursor)?,
             claims: Vec::read(cursor)?,
             lease_nanos: cursor.u64_be()?,
+            hop: read_optional(cursor)?,
         })
     }
 }
@@ -310,6 +321,12 @@ mod tests {
                 fence: 0,
             }],
             lease_nanos: 30_000_000_000,
+            hop: Some(Hop {
+                step: super::super::Step::Received,
+                node: configure::fixture::test_cluster().node_scope(0),
+                definition: "OrdersIn".to_string(),
+                port: String::new(),
+            }),
         };
         assert_eq!(
             Publication::from_bytes(&publication.bytes()).expect("read"),
@@ -330,6 +347,7 @@ mod tests {
                 fence: 0,
             }],
             lease_nanos: 30_000_000_000,
+            hop: None,
             ..crate::fixture::crowd::publication(1..3)
         }
     }

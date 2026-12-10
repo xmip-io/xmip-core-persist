@@ -60,6 +60,7 @@ mod facts;
 mod failed;
 mod hand_on;
 mod hold;
+mod hop;
 mod instance;
 mod kept_audit;
 mod membership;
@@ -95,6 +96,7 @@ pub use facts::{AuditFacts, JourneyFacts, MessageFacts};
 pub use failed::{Failed, FailedQueue, Failure};
 pub use hand_on::{HandOn, Wait};
 pub use hold::{Head, Held, HeldQueue, Hold, named};
+pub use hop::{Hop, HopRecord, Step, hop_id};
 pub use instance::{InstanceKey, InstanceRecord, InstanceWrite, Turn};
 pub use kept_audit::KeptAudit;
 pub use membership::MemberRecord;
@@ -433,6 +435,14 @@ pub trait XmipStorage: Send + Sync {
     ///
     /// When it cannot be read.
     fn read_instance_key(&self, correlation: u128) -> Result<Option<u128>, PersistError>;
+
+    /// The step a Message took kept as `hop` (`hop`), where the Ledger
+    /// keeps one: what [`Ask::HopsOf`] and [`Ask::HopsAt`] find.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be read.
+    fn read_hop(&self, hop: u128) -> Result<Option<HopRecord>, PersistError>;
 
     /// Write each of `crossings`, each replacing the record of its key: in
     /// order with every other write, and durable with the next durable write,

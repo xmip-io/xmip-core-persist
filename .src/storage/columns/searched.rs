@@ -9,6 +9,7 @@ use super::super::crossing::{CROSSING, CrossingRecord};
 use super::super::dead::Dead;
 use super::super::failed::{FAILED, Failed};
 use super::super::hold::Held;
+use super::super::hop::{HOP, HopRecord};
 use super::super::instance::{INSTANCE, InstanceRecord};
 use super::super::kept_audit::KeptAudit;
 use super::super::membership::{MEMBERSHIP, MemberRecord};
@@ -34,6 +35,7 @@ pub(super) enum Searched {
     Membership,
     Act,
     Instance,
+    Hop,
     Crossing,
 }
 
@@ -42,6 +44,7 @@ impl Searched {
     pub(super) fn of(database: Database, kind: &str) -> Option<Self> {
         Some(match (database, kind) {
             (Database::Runtime, INSTANCE) => Self::Instance,
+            (Database::Runtime, HOP) => Self::Hop,
             (Database::Runtime, JOURNEY) => Self::Journey,
             (Database::Runtime, MESSAGE) => Self::Message,
             (Database::Runtime, HELD) => Self::Held,
@@ -74,6 +77,7 @@ impl Searched {
             Self::Membership => MEMBERSHIP,
             Self::Act => ACT,
             Self::Instance => "process_instance",
+            Self::Hop => "journey_hop",
             Self::Crossing => CROSSING,
         }
     }
@@ -94,6 +98,7 @@ impl Searched {
             Self::Membership => row::<MemberRecord>(bytes),
             Self::Act => row::<ActRecord>(bytes),
             Self::Instance => row::<InstanceRecord>(bytes),
+            Self::Hop => row::<HopRecord>(bytes),
             Self::Crossing => row::<CrossingRecord>(bytes),
         }
     }
@@ -119,6 +124,7 @@ impl Searched {
             Self::Membership => stamp::<MemberRecord>(bytes, before, now),
             Self::Act => stamp::<ActRecord>(bytes, before, now),
             Self::Instance => stamp::<InstanceRecord>(bytes, before, now),
+            Self::Hop => stamp::<HopRecord>(bytes, before, now),
             Self::Crossing => stamp::<CrossingRecord>(bytes, before, now),
         }
     }

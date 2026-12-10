@@ -24,6 +24,25 @@ use crate::{EncryptedStore, Engine, PersistError};
 pub const WRITER_KEPT: usize = 16 * 1024 * 1024;
 
 impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
+    /// The runtime database's store, for a test that reaches past the
+    /// operations to the engine.
+    #[must_use]
+    pub fn runtime(&self) -> &EncryptedStore<R> {
+        &self.runtime
+    }
+
+    /// The administration database's store, likewise.
+    #[must_use]
+    pub fn administration(&self) -> &EncryptedStore<A> {
+        &self.administration
+    }
+
+    /// The audit database's store, likewise.
+    #[must_use]
+    pub fn audit(&self) -> &EncryptedStore<A> {
+        &self.audit
+    }
+
     /// At most `most` bytes of the records it wrote kept by its writer, the
     /// first kept let go of first past it: its `[tuning]
     /// storage_writer_kept`.

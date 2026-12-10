@@ -24,6 +24,7 @@ use std::fmt::Write as _;
 use super::database::Server;
 
 mod dialect;
+mod journey_hop;
 mod process_instance;
 mod searchable;
 mod tables;

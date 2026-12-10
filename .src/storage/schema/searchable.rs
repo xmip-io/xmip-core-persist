@@ -201,6 +201,30 @@ pub(super) const PROCESS_INSTANCE_INDEXES: &[Index] = &[index(
     &["work_process", "updated_at"],
 )];
 
+/// A step a Message took (`super::super::hop`): the Message, the Journey it
+/// took it on where it had one, which step, the node and the Definition
+/// that took it, and when Xmip Storage wrote it.
+pub(super) const JOURNEY_HOP: &[Column] = &[
+    column("hop", Kind::Identifier),
+    column("message", Kind::Identifier),
+    maybe("journey", Kind::Identifier),
+    column("step", Kind::Word),
+    column("node", Kind::Text),
+    column("definition", Kind::Text),
+    maybe("port", Kind::Text),
+    column("body", Kind::Bytes),
+    column("at", Kind::Time),
+];
+
+/// By its Message, oldest first: every step a Message took, an Instance's
+/// path; and by its step and Definition, newest last: the Messages a
+/// Receive Location received or a Send Location sent, its Instances (open
+/// problem 445).
+pub(super) const JOURNEY_HOP_INDEXES: &[Index] = &[
+    index(30, "journey_hop_message", &["message", "at"]),
+    index(31, "journey_hop_definition", &["step", "definition", "at"]),
+];
+
 pub(super) const AUDIT: &[Column] = &[
     column("id", Kind::Identifier),
     column("occurred_at", Kind::Time),
@@ -298,9 +322,11 @@ pub(super) const OPERATOR_ACT: &[Column] = &[
     column("node", Kind::Text),
     column("node_id", Kind::Identifier),
     column("place", Kind::Number),
-    column("noun", Kind::Word),
+    column("object_type", Kind::Word),
+    column("action", Kind::Number),
     column("target", Kind::Text),
     column("act_word", Kind::Word),
+    column("expected", Kind::Text),
     column("who", Kind::Text),
     column("proven", Kind::Word),
     maybe("certificate", Kind::Bytes),

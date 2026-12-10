@@ -1,6 +1,7 @@
 //! Every table of Xmip Storage's three databases, in the order the scripts
 //! make them ([`super::scripts`]).
 
+use super::journey_hop::HOP_TABLE;
 use super::process_instance::{INSTANCE_KEY_TABLE, INSTANCE_TABLE};
 use super::searchable::{
     ADMINISTRATION, ADMINISTRATION_INDEXES, AUDIT, AUDIT_INDEXES, AUDIT_STREAM,
@@ -240,6 +241,7 @@ pub const TABLES: [Table; 30] = [
     },
     INSTANCE_TABLE,
     INSTANCE_KEY_TABLE,
+    HOP_TABLE,
     Table {
         database: Database::Runtime,
         name: "audit",

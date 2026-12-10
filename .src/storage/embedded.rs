@@ -95,25 +95,6 @@ pub struct Embedded<R: Engine + 'static, A: Engine> {
 }
 
 impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
-    /// The runtime database's store, for a test that reaches past the
-    /// operations to the engine.
-    #[must_use]
-    pub fn runtime(&self) -> &EncryptedStore<R> {
-        &self.runtime
-    }
-
-    /// The administration database's store, likewise.
-    #[must_use]
-    pub fn administration(&self) -> &EncryptedStore<A> {
-        &self.administration
-    }
-
-    /// The audit database's store, likewise.
-    #[must_use]
-    pub fn audit(&self) -> &EncryptedStore<A> {
-        &self.audit
-    }
-
     /// Every wait on its queues refused from now on, `why`, the one under
     /// way among them: as a Storage node of several is the primary no more,
     /// so each node waiting asks the next at once (`super::watch`).
@@ -296,6 +277,10 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
 
     fn read_instance_key(&self, correlation: u128) -> Result<Option<u128>, PersistError> {
         super::instance::read_instance_key(&self.runtime, correlation)
+    }
+
+    fn read_hop(&self, hop: u128) -> Result<Option<super::HopRecord>, PersistError> {
+        super::hop::read_hop(&self.runtime, hop)
     }
 
     fn write_crossings(&self, crossings: &[super::CrossingRecord]) -> Result<(), PersistError> {
@@ -585,6 +570,7 @@ mod tests {
             cleared: Vec::new(),
             waits: None,
             kept_for_nanos: None,
+            hop: None,
         };
         assert!(!node.hand_on(late).expect("hand-on").0);
         assert_eq!(node.read_journey(JOURNEY_ID).expect("read"), None);
@@ -647,6 +633,7 @@ mod tests {
             cleared: Vec::new(),
             waits: None,
             kept_for_nanos: Some(300_000_000_000),
+            hop: None,
         };
         assert!(node.hand_on(kept).expect("kept to its due time").0);
         assert!(node.release(&claims[1]).expect("given back"));
@@ -688,6 +675,7 @@ mod tests {
             cleared: Vec::new(),
             waits: None,
             kept_for_nanos: None,
+            hop: None,
         };
         let (taken, durable) = node.hand_on(hand_on.clone()).expect("handed on");
         assert!(taken);
@@ -762,6 +750,7 @@ mod tests {
             },
             claims: Vec::new(),
             lease_nanos: 0,
+            hop: None,
         };
         node.publish(publication.clone()).expect("published");
         assert_eq!(
@@ -800,6 +789,7 @@ mod tests {
             },
             claims: Vec::new(),
             lease_nanos: 0,
+            hop: None,
         }
     }
 
@@ -832,6 +822,7 @@ mod tests {
             },
             claims: Vec::new(),
             lease_nanos: 0,
+            hop: None,
         }
     }
 
@@ -1279,6 +1270,7 @@ mod tests {
             cleared: Vec::new(),
             waits: None,
             kept_for_nanos: None,
+            hop: None,
         }
     }
 
@@ -1321,6 +1313,7 @@ mod tests {
         let publication = Publication {
             claims: vec![claim(1), claim(2)],
             lease_nanos: 1_000,
+            hop: None,
             ..holding(7, 1)
         };
         node.publish(publication).expect("published");
@@ -1367,6 +1360,7 @@ mod tests {
                 fence: 0,
             }],
             lease_nanos: 1_000,
+            hop: None,
             ..holding(queue, id)
         }
     }
@@ -1420,6 +1414,7 @@ mod tests {
         let (node, _) = node();
         let publication = Publication {
             lease_nanos: u64::try_from(LEASE.as_nanos()).expect("a lease"),
+            hop: None,
             ..claiming(7, 1, 11)
         };
         let first = node.publish(publication.clone()).expect("published").0;
@@ -1468,6 +1463,7 @@ mod tests {
             cleared: Vec::new(),
             waits: None,
             kept_for_nanos: None,
+            hop: None,
         };
         assert!(!node.hand_on(hand_on).expect("hand-on").0, "only released");
         assert_eq!(node.read_journey(JOURNEY_ID).expect("read"), None);

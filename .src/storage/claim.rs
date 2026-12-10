@@ -9,7 +9,7 @@ use super::commit::{Batch, CLAIM, JOURNEY, MESSAGE};
 use super::hand_on::HandOn;
 use super::hold::Hold;
 use super::record::{Claim, JourneyRecord, malformed};
-use super::{failed, hold};
+use super::{failed, hold, hop};
 use crate::{EncryptedStore, Engine, PersistError};
 
 /// Where a claim stands: held, or ended one of two ways, each kept as it
@@ -175,6 +175,9 @@ pub(crate) fn hand_on<R: Engine>(
         Standing::Held => {}
     }
     let journey = hand_on.claim.journey;
+    if let Some(message) = hand_on.result.facts.message {
+        hop::write(batch, hand_on.hop.as_ref(), message, Some(journey.value()));
+    }
     written(store, batch, hand_on.result, &hand_on.queued)?;
     for message in &hand_on.messages {
         batch.record(MESSAGE, message.message.value(), message);
