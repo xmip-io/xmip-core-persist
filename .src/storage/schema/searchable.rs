@@ -33,7 +33,7 @@
 
 use super::{Column, Index, Kind};
 
-const fn column(name: &'static str, kind: Kind) -> Column {
+pub(super) const fn column(name: &'static str, kind: Kind) -> Column {
     Column {
         name,
         kind,
@@ -52,7 +52,11 @@ const fn maybe(name: &'static str, kind: Kind) -> Column {
     }
 }
 
-const fn index(number: u8, name: &'static str, columns: &'static [&'static str]) -> Index {
+pub(super) const fn index(
+    number: u8,
+    name: &'static str,
+    columns: &'static [&'static str],
+) -> Index {
     Index {
         number,
         name,
@@ -350,29 +354,6 @@ pub(super) const OPERATOR_ACT_INDEXES: &[Index] = &[
         ..index(26, "operator_act_open", &["node_id", "place"])
     },
 ];
-
-/// One crossing's attempts as one node counted them (`super::super::crossing`):
-/// keyed by the digest of its node, direction, protocol, place and peer,
-/// each in a column of its own, with its counts and the first and the last
-/// attempt on the node's clock; Xmip Storage sets none of it. A count is a
-/// whole number of 64 bits, as the node counts it.
-pub(super) const CROSSING: &[Column] = &[
-    column("crossing", Kind::Identifier),
-    column("node", Kind::Text),
-    column("direction", Kind::Word),
-    column("protocol", Kind::Text),
-    column("place", Kind::Text),
-    column("peer", Kind::Text),
-    column("attempts", Kind::Number),
-    column("refused", Kind::Number),
-    column("first_at", Kind::Time),
-    column("last_at", Kind::Time),
-];
-
-/// By its node: what one node counted, one range, and every record, one
-/// range from the first. On a column of its key alone, so a record written
-/// over another of its key keeps the entry it had.
-pub(super) const CROSSING_INDEXES: &[Index] = &[index(30, "crossing_node", &["node"])];
 
 /// A node's start, kept, never deleted (ADR-0040): everything its node says
 /// of itself as it reaches Xmip Storage, which start of its node it is

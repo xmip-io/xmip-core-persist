@@ -1,14 +1,90 @@
-//! The operations numbered from 22 on, written as `super`'s `Form` writes
-//! the rest: each its number and its fields.
+//! The operations numbered from 22 on, written and read as `super`'s `Form`
+//! writes and reads the rest: each its number and its fields.
 
+use codec::CodecError;
+use codec::cursor::Cursor;
 use codec::field;
 use codec::form::Form;
 use codec::writer::ByteWriter;
-use xcore::StreamId;
+use xcore::{AuditId, JourneyId, SecretName, StreamId};
 
+use super::super::act::{ActOutcome, ActRecord};
+use super::super::due::DuePart;
+use super::super::instance::Turn;
+use super::super::membership::MemberRecord;
+use super::super::query::Query;
+use super::super::record::{Claim, StreamChunk};
+use super::super::secret::SecretRecord;
+use super::super::standby::Follow;
+use super::super::stream::StreamRecord;
 use super::Request;
 
 impl Request {
+    /// The operations numbered from 22 on, read as `read` reads the rest.
+    pub(super) fn read_late(number: u8, cursor: &mut Cursor<'_>) -> codec::Result<Self> {
+        Ok(match number {
+            22 => Self::Query(Query::read(cursor)?),
+            23 => Self::WriteStream(StreamChunk::read(cursor)?, StreamRecord::read(cursor)?),
+            24 => Self::ReadStream(StreamId::new(cursor.u128_be()?)),
+            25 => {
+                let id = AuditId::new(cursor.u128_be()?);
+                let carried = cursor.byte()? != 0;
+                let stream = StreamId::new(cursor.u128_be()?);
+                Self::ReadKeptAuditChunk(id, carried.then_some(stream), cursor.u32_be()?)
+            }
+            26 => {
+                let id = AuditId::new(cursor.u128_be()?);
+                Self::ReadKeptAuditStream(id, StreamId::new(cursor.u128_be()?))
+            }
+            27 => Self::ReadFailed(cursor.u128_be()?, cursor.u64_be()?, cursor.u32_be()?),
+            28 => Self::ReadDue(
+                cursor.u128_be()?,
+                DuePart::read(cursor)?,
+                (cursor.u64_be()?, cursor.u64_be()?),
+                cursor.u32_be()?,
+            ),
+            29 => Self::Standing,
+            30 => Self::Follow(Follow::read(cursor)?),
+            31 => Self::Turn(Box::new(Turn::read(cursor)?)),
+            32 => Self::ReadInstance(cursor.u128_be()?),
+            33 => Self::ReadInstanceKey(cursor.u128_be()?),
+            34 => Self::WriteSecret(Box::new(SecretRecord::read(cursor)?)),
+            35 => Self::ReadSecret(
+                SecretName::new(field::read_text(cursor)?).map_err(CodecError::new)?,
+            ),
+            36 => Self::ListSecrets,
+            37 => {
+                let (token, holder) = (cursor.u128_be()?, field::read_text(cursor)?);
+                let (seen, bound) = (Vec::read(cursor)?, cursor.u64_be()?);
+                Self::Wait(token, holder, seen, bound, cursor.u32_be()?)
+            }
+            38 => Self::EndWait(cursor.u128_be()?),
+            39 => {
+                let (queue, at) = (cursor.u128_be()?, cursor.u64_be()?);
+                Self::ReadClaimed(queue, at, JourneyId::new(cursor.u128_be()?))
+            }
+            40 => Self::ClaimAhead(Claim::read(cursor)?, cursor.u64_be()?),
+            41 => Self::AskAct(Box::new(ActRecord::read(cursor)?)),
+            42 => Self::DecideAct(
+                cursor.u128_be()?,
+                ActOutcome::read(cursor)?,
+                field::read_text(cursor)?,
+            ),
+            43 => {
+                let (node, after) = (field::read_text(cursor)?, cursor.u64_be()?);
+                Self::ReadActs(node, after, cursor.u32_be()?, cursor.byte()? != 0)
+            }
+            44 => Self::WriteMember(Box::new(MemberRecord::read(cursor)?)),
+            45 => Self::ReadMembers,
+            46 => Self::ReadHead(cursor.u128_be()?, cursor.u32_be()?),
+            47 => Self::Standbys,
+            48 => Self::ReadHop(cursor.u128_be()?),
+            49 => Self::WriteCrossings(Vec::read(cursor)?),
+            50 => Self::ReadCrossings,
+            other => return Err(CodecError::new(format!("no operation is numbered {other}"))),
+        })
+    }
+
     /// The operations numbered from 22 on, written as `write` writes the rest.
     pub(super) fn write_late(&self, out: &mut Vec<u8>) {
         match self {

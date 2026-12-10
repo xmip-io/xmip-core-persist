@@ -32,7 +32,8 @@ use super::super::watch::{Moved, Position, Waiter};
 use super::super::wire::{Answer, Request};
 use super::StorageClient;
 use super::expected::{
-    acts, claimed, crossings, done, expected, held, kept_act, kept_hop, kept_instance, members, records, secrets, yes,
+    acts, claimed, crossings, done, expected, held, kept_act, kept_hop, kept_instance, members,
+    records, secrets, yes,
 };
 use crate::PersistError;
 use xcore::SecretName;

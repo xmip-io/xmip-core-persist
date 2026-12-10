@@ -248,7 +248,7 @@ and 9).
   with its value by `read_secret` for the node that presents it
   (`StoredSecrets`, the `xcore::Secrets` a node is handed), and listed
   without values by `list_secrets` (ADR-0019, amendment 2026-10-29). And
-  what each node attempted across the firewall, for the Firewall Report (the
+  what each node attempted across the firewall, for the Firewall & Proxy Report (the
   owner, 2026-12-08: *Open and closed, what are Xmip banging*), in a table of
   its own, `crossing` (`storage::crossing`, `CrossingRecord`): a record to
   a node, a direction, a protocol, a place — a TCP port, or the path a

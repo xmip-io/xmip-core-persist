@@ -1,7 +1,7 @@
 //! What Xmip's nodes attempted across the firewall, as each node counted
 //! it: the runtime database's `crossing` table, a table of its own (the
 //! owner, 2026-10-10: *every type of data goes into dedicated tables,
-//! dedicated columns*), what the Firewall Report reads (the owner,
+//! dedicated columns*), what the Firewall & Proxy Report reads (the owner,
 //! 2026-12-08: *The firewall report has to be done. Open and closed, what
 //! are Xmip banging*).
 //!

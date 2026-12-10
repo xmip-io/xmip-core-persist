@@ -431,7 +431,6 @@ mod tests {
         .record(2, Some(1))
     }
 
-
     /// What a node counted where it knew no far end: every column filled,
     /// the peer with no words.
     fn crossing() -> CrossingRecord {

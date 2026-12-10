@@ -23,6 +23,7 @@ use std::fmt::Write as _;
 
 use super::database::Server;
 
+mod crossing;
 mod dialect;
 mod journey_hop;
 mod process_instance;

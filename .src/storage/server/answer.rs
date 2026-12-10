@@ -97,31 +97,13 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
         Request::Publish(publication) => storage
             .publish(*publication)
             .and_then(|(held, durable)| durable.wait().map(|()| Answer::Claims(held))),
-        Request::ReadHeld(queue, from, most) => {
-            storage.read_held(queue, from, most).map(Answer::Held)
-        }
-        // Answered once the write that last moved the head is durable here:
-        // the client's caller lets its far end see the next on it.
-        Request::ReadHead(queue, most) => storage.read_head(queue, most).and_then(|head| {
-            head.moving
-                .map_or(Ok(()), |moving| moving.wait())
-                .map(|()| Answer::Held(head.held))
-        }),
-        Request::ReadClaimed(queue, at, journey) => storage
-            .read_claimed(queue, at, journey)
-            .map(|claimed| Answer::Claimed(Box::new(claimed))),
-        Request::ReadDue(queue, part, from, most) => storage
-            .read_due(queue, part, from, most)
-            .map(Answer::DueQueue),
-        Request::ReadFailed(queue, from, most) => storage
-            .read_failed(queue, from, most)
-            .map(Answer::FailedQueue),
-        Request::ReadDead(queue, from, most) => {
-            storage.read_dead(queue, from, most).map(Answer::DeadQueue)
-        }
-        Request::ReadDeadMessage(queue, message) => {
-            storage.read_dead_message(queue, message).map(Answer::Dead)
-        }
+        request @ (Request::ReadHeld(..)
+        | Request::ReadHead(..)
+        | Request::ReadClaimed(..)
+        | Request::ReadDue(..)
+        | Request::ReadFailed(..)
+        | Request::ReadDead(..)
+        | Request::ReadDeadMessage(..)) => queued(storage, request),
         Request::Replay(replay) => storage.replay(&replay).map(Answer::Replayed),
         Request::Query(query) => storage.query(&query).map(Answer::Records),
         Request::WriteStream(last, stream) => {
@@ -184,6 +166,41 @@ fn administered(storage: &dyn XmipStorage, request: Request) -> Result<Answer, P
                 "{} is no operation on the administration database",
                 other.operation().1
             ),
+        }),
+    }
+}
+
+/// What `storage` answers `request`, a read of a queue: what it holds, its
+/// head, what is claimed, due, failed or dead in it.
+fn queued(storage: &dyn XmipStorage, request: Request) -> Result<Answer, PersistError> {
+    match request {
+        Request::ReadHeld(queue, from, most) => {
+            storage.read_held(queue, from, most).map(Answer::Held)
+        }
+        // Answered once the write that last moved the head is durable here:
+        // the client's caller lets its far end see the next on it.
+        Request::ReadHead(queue, most) => storage.read_head(queue, most).and_then(|head| {
+            head.moving
+                .map_or(Ok(()), |moving| moving.wait())
+                .map(|()| Answer::Held(head.held))
+        }),
+        Request::ReadClaimed(queue, at, journey) => storage
+            .read_claimed(queue, at, journey)
+            .map(|claimed| Answer::Claimed(Box::new(claimed))),
+        Request::ReadDue(queue, part, from, most) => storage
+            .read_due(queue, part, from, most)
+            .map(Answer::DueQueue),
+        Request::ReadFailed(queue, from, most) => storage
+            .read_failed(queue, from, most)
+            .map(Answer::FailedQueue),
+        Request::ReadDead(queue, from, most) => {
+            storage.read_dead(queue, from, most).map(Answer::DeadQueue)
+        }
+        Request::ReadDeadMessage(queue, message) => {
+            storage.read_dead_message(queue, message).map(Answer::Dead)
+        }
+        other => Err(PersistError::Failed {
+            reason: format!("{} is no read of a queue", other.operation().1),
         }),
     }
 }
