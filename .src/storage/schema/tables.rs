@@ -45,7 +45,7 @@ const fn versions(database: Database) -> Table {
 }
 
 /// Every table, in the order the scripts make them.
-pub const TABLES: [Table; 30] = [
+pub const TABLES: [Table; 31] = [
     versions(Database::Runtime),
     Table {
         database: Database::Runtime,
