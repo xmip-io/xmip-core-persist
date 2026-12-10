@@ -185,7 +185,7 @@ mod tests {
             kept_for_nanos: Some(5_000_000_000),
             hop: Some(Hop {
                 step: super::super::Step::Sent,
-                node: claim.holder.clone(),
+                node: claim.holder,
                 definition: "BillingHttps".to_string(),
                 port: "Billing".to_string(),
             }),
