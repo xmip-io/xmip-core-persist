@@ -125,7 +125,10 @@ fn an_index_its_server_holds_already_is_not_made_again() {
             let creates = format!("CREATE INDEX {} ", dialect::quoted(server, name));
             scripts.iter().any(|(_, text)| text.contains(&creates))
         };
-        assert!(!made("secret_name"), "{server:?}: its unique name indexes it");
+        assert!(
+            !made("secret_name"),
+            "{server:?}: its unique name indexes it"
+        );
         assert!(made("operator_act_node"), "{server:?}");
         assert_eq!(
             made("operator_act_open"),
@@ -134,7 +137,10 @@ fn an_index_its_server_holds_already_is_not_made_again() {
         );
         for (file, text) in &scripts {
             let mut indexed: Vec<&str> = Vec::new();
-            for line in text.lines().filter(|line| line.starts_with("CREATE INDEX ")) {
+            for line in text
+                .lines()
+                .filter(|line| line.starts_with("CREATE INDEX "))
+            {
                 let what = line.split_once(" ON ").map_or(line, |(_, on)| on);
                 assert!(!indexed.contains(&what), "{server:?} {file}: {line}");
                 indexed.push(what);
