@@ -15,16 +15,16 @@ use xmip_core_persist::storage::{StorageNode, StorageServer, UNWAITED, WRITER_KE
 use super::authority::{Authority, nodes};
 
 /// A Storage node and its server.
-pub type Served = (Arc<StorageNode>, StorageServer);
+pub(super) type Served = (Arc<StorageNode>, StorageServer);
 
 /// One Storage node's own: its engines and its key store.
-pub struct Own {
-    pub engines: [Arc<dyn Engine>; 3],
-    pub keys: Arc<dyn secret::KeyStore>,
+pub(super) struct Own {
+    pub(super) engines: [Arc<dyn Engine>; 3],
+    pub(super) keys: Arc<dyn secret::KeyStore>,
 }
 
 impl Own {
-    pub fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             engines: [0, 1, 2].map(|_| Arc::new(Memory::default()) as Arc<dyn Engine>),
             keys: Arc::new(secret::Held::new(secret::fixture::Memory::default())),
@@ -35,7 +35,7 @@ impl Own {
 /// What bounds a Storage node here, its beat and silence given: a connect
 /// and a read of another within two seconds, one that did not answer passed
 /// over for 200 ms.
-pub fn timings(beat: Duration, silence: Duration) -> Timings {
+pub(super) fn timings(beat: Duration, silence: Duration) -> Timings {
     Timings {
         beat,
         silence,
@@ -49,7 +49,7 @@ pub fn timings(beat: Duration, silence: Duration) -> Timings {
 
 /// The Storage node of `listed` at `listener` over `own`, served, bounded
 /// by `timings`; it settles nothing until started.
-pub fn served(
+pub(super) fn served(
     own: &Own,
     (listener, listed): (TcpListener, &[String]),
     authority: &Authority,
@@ -67,7 +67,7 @@ pub fn served(
 }
 
 /// `count` loopback listeners, and their addresses as a cluster lists them.
-pub fn listeners(count: usize) -> (Vec<TcpListener>, Vec<String>) {
+pub(super) fn listeners(count: usize) -> (Vec<TcpListener>, Vec<String>) {
     let listeners: Vec<TcpListener> = (0..count)
         .map(|_| TcpListener::bind("127.0.0.1:0").expect("bound"))
         .collect();

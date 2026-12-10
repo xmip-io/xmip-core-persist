@@ -48,10 +48,18 @@
 //! a waiting thread of its own: on a machine the owner's own programs kept
 //! a quarter to half busy they failed alone, before the round of changes
 //! they were run for as much as after it.
+#![expect(
+    clippy::expect_used,
+    reason = "a test's helper: a failed expect is the test failing"
+)]
 
 // The cluster's authority the crate's own tests issue identities from,
 // written once (`storage::authority`).
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "the timing program issues a node's own identity alone, never a person's or a named \
+              node's"
+)]
 #[path = "../../.src/storage/authority.rs"]
 mod authority;
 mod membership;

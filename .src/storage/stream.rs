@@ -33,13 +33,15 @@ use std::sync::Arc;
 use codec::CodecError;
 use codec::cursor::Cursor;
 use codec::form::Form;
-use codec::hex;
 use codec::writer::ByteWriter;
 use xcore::{AuditId, StreamId};
 
 use super::XmipStorage;
 use super::record::StreamChunk;
 use crate::PersistError;
+use ended::unread;
+
+mod ended;
 
 /// How long a SHA-256 digest is, in bytes.
 pub const DIGEST: usize = 32;
@@ -94,15 +96,15 @@ pub(crate) fn write_digest(out: &mut Vec<u8>, digest: &[u8; DIGEST]) {
 }
 
 pub(crate) fn read_digest(cursor: &mut Cursor<'_>) -> codec::Result<[u8; DIGEST]> {
-    let bytes = cursor.take(DIGEST)?;
-    <[u8; DIGEST]>::try_from(bytes).map_err(|_| CodecError::new("a digest cut short"))
+    let digest = cursor.take(DIGEST)?.as_array::<DIGEST>().copied();
+    digest.ok_or_else(|| CodecError::new("a digest cut short"))
 }
 
 /// The SHA-256 of a Stream's bytes, taken a chunk at a time as they pass:
 /// what its writer keeps in its record, and what a read of an audit
 /// record's copy is held to: the estate's one SHA-256 (`codec::digest`),
 /// named for what it digests here.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct StreamDigest(codec::digest::Sha256);
 
 impl StreamDigest {
@@ -160,6 +162,21 @@ pub struct ChunkReader<'a> {
     read: u64,
     ended: bool,
     digest: Option<StreamDigest>,
+}
+
+/// What it reads and how far it is — never the chunk it holds, which is the
+/// Stream's own bytes.
+impl std::fmt::Debug for ChunkReader<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ChunkReader")
+            .field("from", &self.from)
+            .field("length", &self.length)
+            .field("next", &self.next)
+            .field("read", &self.read)
+            .field("ended", &self.ended)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Where a [`ChunkReader`] asks Xmip Storage: lent for the reader's life,
@@ -307,71 +324,6 @@ impl<'a> ChunkReader<'a> {
             Chunked::AuditBody(audit, _) => storage.read_kept_audit_chunk(audit, None, self.next),
         }
     }
-
-    /// The Stream ended at its first missing chunk: what was read before it
-    /// is the whole Stream — of its length, and an audit's of its digest —
-    /// or it is refused.
-    fn end(&mut self) -> io::Result<()> {
-        let (read, chunks, length) = (self.read, self.next, self.length);
-        let (what, said) = match self.from {
-            Chunked::Ledger(stream) if read != length => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "the Stream {stream} holds {read} bytes in {chunks} chunk(s) in the Ledger, \
-                     and its record says {length}: a chunk was lost or damaged after it was \
-                     published"
-                    ),
-                ));
-            }
-            Chunked::Ledger(_) => {
-                self.ended = true;
-                return Ok(());
-            }
-            Chunked::Audit(audit, stream, said) => (
-                format!("the Stream {stream} the audit record {audit} carries"),
-                said,
-            ),
-            Chunked::AuditBody(audit, said) => {
-                (format!("the body of the audit record {audit}"), said)
-            }
-        };
-        // A kept copy, held to its length and to its digest.
-        if read != length {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "REFUSED: {what} is {read} bytes in {chunks} chunk(s), and its record says \
-                 {length}: it is not the audited one"
-                ),
-            ));
-        }
-        let digest = self.digest.take().unwrap_or_default().finish();
-        if digest != said {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "REFUSED: {what} is not the audited one: its bytes' SHA-256 is {}, and the \
-                 record says {}",
-                    hex::encode(&digest),
-                    hex::encode(&said)
-                ),
-            ));
-        }
-        self.ended = true;
-        Ok(())
-    }
-}
-
-/// A chunk's read that failed, as [`ChunkReader`] says it: a chunk that
-/// failed its tag or would not decode is not the one kept; anything else is
-/// Xmip Storage not answering.
-fn unread(error: PersistError) -> io::Error {
-    let kind = match error {
-        PersistError::Refused { .. } | PersistError::Record { .. } => io::ErrorKind::InvalidData,
-        _ => io::ErrorKind::Other,
-    };
-    io::Error::new(kind, error)
 }
 
 impl Read for ChunkReader<'_> {
@@ -392,6 +344,7 @@ impl Read for ChunkReader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use codec::hex;
     use std::assert_matches;
 
     #[test]

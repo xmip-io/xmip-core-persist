@@ -289,6 +289,7 @@ impl Form for AdministrationRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     fn claim() -> Claim {
         Claim {
@@ -401,10 +402,10 @@ mod tests {
     #[test]
     fn bytes_that_are_short_or_long_are_refused() {
         let bytes = claim().bytes();
-        assert!(Claim::from_bytes(&bytes[..bytes.len() - 1]).is_err());
+        assert_matches!(Claim::from_bytes(&bytes[..bytes.len() - 1]), Err(_));
         let longer = [bytes.as_slice(), &[0]].concat();
-        assert!(Claim::from_bytes(&longer).is_err());
-        assert!(AdministrationKind::from_bytes(&[9]).is_err());
-        assert!(AdministrationKind::from_bytes(&[5]).is_err(), "five kinds");
+        assert_matches!(Claim::from_bytes(&longer), Err(_));
+        assert_matches!(AdministrationKind::from_bytes(&[9]), Err(_));
+        assert_matches!(AdministrationKind::from_bytes(&[5]), Err(_), "five kinds");
     }
 }

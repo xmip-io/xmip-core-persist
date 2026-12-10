@@ -6,12 +6,13 @@
 //! waited for; one that stopped in order handed over to its successor
 //! (`super::succession`).
 
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
-use xcore::lock::Locked;
+use xcore::lock::{Locked, Waited};
 
 use super::super::embedded::Embedded;
 use super::super::wire::{self, Answer, Request};
+use super::error::StandbyError;
 use super::succession::Ended;
 use super::{Bootstrap, Copied, POSITION, Primary, Role, Standing, StorageNode};
 use crate::{EncryptedStore, PersistError};
@@ -279,6 +280,10 @@ impl StorageNode {
             })
             .collect();
         if let Some(me) = answered.iter().find(|a| a.standing.process == self.process) {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "its place is kept once; found again, it is the same place"
+            )]
             let _ = self.place.set(me.place);
         }
         answered
@@ -292,30 +297,34 @@ impl StorageNode {
     /// port nobody listens on, so a shorter bound is what keeps each round
     /// of asking, and the settling once every one listed answers again,
     /// within the silence.
-    fn ask_standing(&self, place: usize, address: &str) -> Result<Standing, String> {
+    fn ask_standing(&self, place: usize, address: &str) -> Result<Standing, StandbyError> {
         let mut connection = self.connect(address, self.timings.silence)?;
-        wire::send(&mut connection, &Request::Standing).map_err(|e| e.to_string())?;
-        let answered = wire::receive::<Answer>(&mut connection).map_err(|e| e.to_string())?;
+        wire::send(&mut connection, &Request::Standing).map_err(StandbyError::Io)?;
+        let answered = wire::receive::<Answer>(&mut connection).map_err(StandbyError::Io)?;
         self.presented_on(place, &connection);
         match answered {
             Some(Answer::Standing(standing)) => Ok(standing),
-            other => Err(format!("answered {other:?}")),
+            other => Err(StandbyError::Answered(Box::new(other))),
         }
     }
 
     /// A mutual TLS connection to the Storage node at `address`, each read
     /// bounded by `within`.
-    pub(super) fn connect(&self, address: &str, within: Duration) -> Result<tls::Guarded, String> {
+    pub(super) fn connect(
+        &self,
+        address: &str,
+        within: Duration,
+    ) -> Result<tls::Guarded, StandbyError> {
         let host = address
             .rsplit_once(':')
             .map_or(address, |(host, _)| host)
-            .trim_start_matches('[')
-            .trim_end_matches(']');
+            .trim_prefix('[')
+            .trim_suffix(']');
         let tcp = net::connect(address, Some(self.timings.timeout.min(within)))
-            .map_err(|failure| failure.to_string())?;
+            .map_err(StandbyError::Net)?;
         tcp.set_read_timeout(Some(within))
-            .map_err(|failure| failure.to_string())?;
-        tls::client_with(host, tcp, Arc::clone(&self.config)).map_err(|failure| failure.message)
+            .map_err(StandbyError::Io)?;
+        tls::client_with(host, tcp, Arc::clone(&self.config)).map_err(StandbyError::Tls)
     }
 
     /// Wait `most`, or until stopped: a stop wakes it at once.
@@ -326,12 +335,9 @@ impl StorageNode {
             let Some(left) = until.checked_duration_since(Instant::now()) else {
                 return;
             };
-            settling = self
-                .settled
-                .wait_timeout(settling, left)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
+            settling = self.settled.waited_for(settling, left).0;
         }
+        drop(settling);
     }
 
     /// `what` kept as the last thing it has to say of its standing, which

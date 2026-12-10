@@ -101,13 +101,16 @@ impl<E: Engine> EncryptedStore<E> {
         let entries = reads.scan(&first, &last, most, reverse)?;
         entries
             .into_iter()
-            .map(|(key, stored)| {
+            .map(|(mut key, stored)| {
                 let record = self.opened(&key, &stored, &|| "index entry".to_string())?;
-                let record: [u8; 16] = record.try_into().map_err(|_| PersistError::Refused {
-                    scope: format!("{} index entry", self.engine.engine()),
-                    reason: "not a record's identifier".to_string(),
-                })?;
-                let key = key.get(INDEX.len()..).unwrap_or_default().to_vec();
+                let record = *record
+                    .as_array::<16>()
+                    .ok_or_else(|| PersistError::Refused {
+                        scope: format!("{} index entry", self.engine.engine()),
+                        reason: "not a record's identifier".to_string(),
+                    })?;
+                // The key after the index mark, moved down in its own room.
+                key.drain(..INDEX.len().min(key.len()));
                 Ok((key, u128::from_be_bytes(record)))
             })
             .collect()

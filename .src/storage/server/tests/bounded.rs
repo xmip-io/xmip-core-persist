@@ -116,6 +116,11 @@ fn a_node_is_served_while_silent_peers_fill_the_handshakes_and_are_cut() {
         std::thread::spawn(move || {
             while !done.load(Ordering::SeqCst) {
                 let mut peer = silent(at, BOUND);
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "each peer is held until the server cuts it or its read gives up; \
+                              which, the loop does not ask"
+                )]
                 let _ = closed(&mut peer);
             }
         })
@@ -185,7 +190,9 @@ fn a_stop_joins_every_connection_it_took_those_in_their_handshake_too() {
     let (stopped, stop) = mpsc::channel();
     let stopping = std::thread::spawn(move || {
         server.stop();
-        let _ = stopped.send(());
+        stopped
+            .send(())
+            .expect("the test should hold its end until the stop is joined");
     });
     let ended = stop.recv_timeout(BOUND);
     stopping.join().expect("the stop");

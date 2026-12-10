@@ -25,12 +25,9 @@ pub(crate) fn positioned(engine: &dyn Engine) -> Result<Option<(u128, u64)>, Per
     let Some(value) = engine.read(POSITION)? else {
         return Ok(None);
     };
-    let (history, next) = value.split_at_checked(16).unwrap_or((&[], &[]));
-    let (Ok(history), Ok(next)) = (<[u8; 16]>::try_from(history), <[u8; 8]>::try_from(next)) else {
-        return Ok(None);
-    };
-    Ok(Some((
-        u128::from_be_bytes(history),
-        u64::from_be_bytes(next),
-    )))
+    // Sixteen bytes of history, then eight of the next number: no more.
+    let parts = value
+        .split_first_chunk::<16>()
+        .and_then(|(history, next)| Some((*history, *next.as_array::<8>()?)));
+    Ok(parts.map(|(history, next)| (u128::from_be_bytes(history), u64::from_be_bytes(next))))
 }

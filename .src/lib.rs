@@ -24,6 +24,13 @@ mod encrypted_store;
 mod engine;
 mod error;
 #[cfg(any(test, feature = "test-support"))]
+#[expect(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_in_result,
+    reason = "test support: a check that fails is the test that asked for it failing, \
+              and its expect or panic says which"
+)]
 pub mod fixture;
 pub mod storage;
 

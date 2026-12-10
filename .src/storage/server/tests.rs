@@ -82,7 +82,8 @@ fn a_stop_ends_the_connection_a_node_keeps_asking_on() {
             while asking.load(Ordering::SeqCst) && node.read_journey(JourneyId::new(1)).is_ok() {
                 count += 1;
                 if count == ANSWERED {
-                    let _ = told.send(());
+                    told.send(())
+                        .expect("the test should be listening for the answers");
                 }
             }
         })
@@ -94,7 +95,9 @@ fn a_stop_ends_the_connection_a_node_keeps_asking_on() {
     let (stopped, stop) = mpsc::channel();
     let stopping = std::thread::spawn(move || {
         server.stop();
-        let _ = stopped.send(());
+        stopped
+            .send(())
+            .expect("the test should hold its end until the stop is joined");
     });
     let ended = stop.recv_timeout(BOUND);
     asking.store(false, Ordering::SeqCst);

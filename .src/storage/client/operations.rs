@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use xcore::{AuditId, JourneyId, MessageId, StreamId};
+use xcore::{AuditId, JourneyId, MessageId, SecretName, StreamId};
 
 use super::super::XmipStorage;
 use super::super::act::{ActOutcome, ActRecord};
@@ -36,7 +36,6 @@ use super::expected::{
     records, secrets, yes,
 };
 use crate::PersistError;
-use xcore::SecretName;
 
 impl XmipStorage for StorageClient {
     fn pinned(&self) -> Option<Arc<dyn XmipStorage>> {

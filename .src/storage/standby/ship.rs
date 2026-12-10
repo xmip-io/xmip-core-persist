@@ -13,12 +13,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::super::wire;
 use super::copies::DATABASES;
+use super::error::StandbyError;
 use super::follow::LAST;
 use super::followers::Handed;
-use super::succession::Shipping;
+use super::succession::shipping;
 use super::{Follow, Shipped, StorageNode};
+use crate::Engine;
 use crate::encrypted_store::{DATA_KEY, OWN};
-use crate::{Engine, PersistError};
 
 /// The most bytes of copies one turn hands on of a database.
 const TURN: usize = 4 * 1024 * 1024;
@@ -39,7 +40,7 @@ impl StorageNode {
         (asked, place): (&Follow, usize),
         (standby, server): ((Option<&str>, &str), &AtomicBool),
     ) {
-        let _shipping = Shipping::of(self);
+        let _shipping = shipping(self);
         let at = u32::try_from(place).ok();
         let handed = self.followers.began(standby, (asked.next, at));
         self.standbys_moved();
@@ -47,7 +48,11 @@ impl StorageNode {
         self.followers.ended(&handed);
         self.standbys_moved();
         if let Err(reason) = shipped {
-            let _ = wire::send(connection, &Shipped::Declined(reason));
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a standby that went hears nothing more; one still there is told why"
+            )]
+            let _ = wire::send(connection, &Shipped::Declined(reason.to_string()));
         }
     }
 
@@ -65,16 +70,16 @@ impl StorageNode {
         connection: &mut (impl Read + Write),
         (asked, place): (&Follow, usize),
         (handed, server): (&Handed, &AtomicBool),
-    ) -> Result<(), String> {
+    ) -> Result<(), StandbyError> {
         let epoch = self.held().epoch;
         if !self.is_primary() {
-            return Err(self.said());
+            return Err(StandbyError::NotPrimary(self.said()));
         }
         if asked.epoch > epoch {
-            return Err(format!(
-                "a primary of epoch {epoch}, before the epoch {} its standby met",
-                asked.epoch
-            ));
+            return Err(StandbyError::Earlier {
+                epoch,
+                met: asked.epoch,
+            });
         }
         let mut next = if self.copies.follows(asked.history, asked.next).is_ok() {
             asked.next
@@ -99,7 +104,7 @@ impl StorageNode {
             let drained = self.drained.load(Ordering::SeqCst);
             let stopping = drained || server.load(Ordering::SeqCst);
             if !self.is_primary() {
-                return Err(format!("{} stepped down", self.said()));
+                return Err(StandbyError::SteppedDown(self.said()));
             }
             let moved = self.turn(connection, &mut next, handed)?;
             if stopping && !moved {
@@ -134,16 +139,17 @@ impl StorageNode {
         connection: &mut impl Write,
         next: &mut [u64; DATABASES],
         handed: &Handed,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, StandbyError> {
         let (mut frames, mut sizes) = (Vec::new(), Vec::new());
         for (database, next) in next.iter_mut().enumerate() {
-            let copies = self.copies.since(database, *next, TURN).map_err(|_| {
-                "the standby fell further behind than this Storage node keeps".to_string()
-            })?;
+            let copies = self
+                .copies
+                .since(database, *next, TURN)
+                .map_err(StandbyError::Behind)?;
             let at = u8::try_from(database).unwrap_or_default();
             for (number, changes) in copies {
                 let copy = Shipped::Copy(at, number, changes.to_vec());
-                sizes.push(wire::appended(&mut frames, &copy).map_err(|e| e.to_string())?);
+                sizes.push(wire::appended(&mut frames, &copy).map_err(StandbyError::Io)?);
                 *next = number + 1;
             }
         }
@@ -151,7 +157,7 @@ impl StorageNode {
             connection
                 .write_all(&frames)
                 .and_then(|()| connection.flush())
-                .map_err(|e| format!("the standby went: {e}"))?;
+                .map_err(StandbyError::Went)?;
         }
         for bytes in &sizes {
             handed.wrote(*bytes);
@@ -173,22 +179,15 @@ impl StorageNode {
         &self,
         connection: &mut impl Write,
         (epoch, handed, server): (u64, &Handed, &AtomicBool),
-    ) -> Result<[u64; DATABASES], String> {
-        let failed = |e: PersistError| e.to_string();
-        let stopped = || {
-            (self.stopping() || server.load(Ordering::SeqCst))
-                .then(|| "this Storage node is stopping: its whole copy is cut short".to_string())
-        };
+    ) -> Result<[u64; DATABASES], StandbyError> {
+        let stopped = || self.stopping() || server.load(Ordering::SeqCst);
         let mut keys = Vec::with_capacity(DATABASES);
         for engine in &self.engines {
-            let wrapped = engine
-                .read(DATA_KEY)
-                .map_err(failed)?
-                .ok_or("a database with no data key")?;
+            let wrapped = engine.read(DATA_KEY)?.ok_or(StandbyError::NoDataKey)?;
             let key = self
                 .keys
                 .unwrap(&self.kek, &wrapped)
-                .map_err(|e| e.to_string())?;
+                .map_err(StandbyError::Key)?;
             keys.push(key.handed().to_vec());
         }
         let history = self.copies.history();
@@ -199,10 +198,10 @@ impl StorageNode {
             from[database] = self.copies.next()[database];
             let mut first = Vec::new();
             loop {
-                if let Some(cut) = stopped() {
-                    return Err(cut);
+                if stopped() {
+                    return Err(StandbyError::CutShort);
                 }
-                let page = engine.scan(&first, &LAST, PAGE, false).map_err(failed)?;
+                let page = engine.scan(&first, &LAST, PAGE, false)?;
                 let Some((last, _)) = page.last() else {
                     break;
                 };
@@ -223,9 +222,7 @@ impl StorageNode {
             let through = self.copies.next()[database];
             // Every entry handed on was written before this sync began, so
             // the copy is whole only of what is on disk here.
-            self.copies
-                .sync(database, engine.as_ref())
-                .map_err(failed)?;
+            self.copies.sync(database, engine.as_ref())?;
             send(
                 connection,
                 &Shipped::Copied(number, from[database], through),
@@ -237,6 +234,6 @@ impl StorageNode {
 
 /// `frame` handed to the standby on `connection`, and how many bytes it
 /// took.
-pub(super) fn send(connection: &mut impl Write, frame: &Shipped) -> Result<usize, String> {
-    wire::sent(connection, frame).map_err(|e| format!("the standby went: {e}"))
+pub(super) fn send(connection: &mut impl Write, frame: &Shipped) -> Result<usize, StandbyError> {
+    wire::sent(connection, frame).map_err(StandbyError::Went)
 }

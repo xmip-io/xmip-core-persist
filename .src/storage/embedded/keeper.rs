@@ -7,6 +7,8 @@
 //! (ADR-0070, `super::super::audited`) — and its body, its record and the
 //! Message it carries, in chunks of its own beside its row, as a Stream is
 //! kept (ADR-0070, amendment 2026-10-10; `super::super::kept_audit`).
+use std::fmt;
+
 use xcore::lock::Locked;
 
 use codec::form::Form;
@@ -40,7 +42,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
         let next = sequence(&self.runtime, NEXT)?;
         let mut moved = 0;
         for number in kept..next.min(kept.saturating_add(u64::from(most))) {
-            let entry: AuditEntry = self
+            let mut entry: AuditEntry = self
                 .read(AUDIT, &number.to_be_bytes())?
                 .ok_or_else(|| malformed(format!("audit record {number} is gone")))?;
             // Kept by its identifier, once, with its index entries: a
@@ -51,10 +53,12 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
             let id = entry.id.value().to_be_bytes();
             if self.audit.get(KEPT_AUDIT, &id)?.is_none() {
                 let (mut changes, streams) = self.streams_kept(&entry)?;
+                // Its facts moved over, not copied: what is kept of the
+                // body after reads its identifier, body and Streams alone.
                 let mut kept = KeptAudit {
                     id: entry.id,
                     streams: carried_streams(&entry),
-                    facts: entry.facts.clone(),
+                    facts: std::mem::take(&mut entry.facts),
                 };
                 self.body_kept(&entry, chunk, &mut kept.facts)?;
                 changes.push(chain::link(&self.audit, &mut kept, &streams)?);
@@ -75,8 +79,12 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
     /// and its `audit_stream` row, to go in that write: Xmip Storage's to
     /// set, from the Stream's own record — with those records, in order.
     fn streams_kept(&self, entry: &AuditEntry) -> Result<Kept, PersistError> {
-        let (mut rows, mut records) = (Vec::new(), Vec::new());
-        for stream in carried_streams(entry) {
+        let carried = carried_streams(entry);
+        let (mut rows, mut records) = (
+            Vec::with_capacity(carried.len()),
+            Vec::with_capacity(carried.len()),
+        );
+        for stream in carried {
             let row = KeptStream {
                 audit: entry.id,
                 stream: self.stream_kept(entry.id, stream)?,
@@ -91,18 +99,18 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
     /// The Stream `stream` the audit record `id` carries, its chunks kept
     /// beside the record, and its own record.
     fn stream_kept(&self, id: AuditId, stream: StreamId) -> Result<StreamRecord, PersistError> {
-        let missing = |what: String| {
+        let missing = |what: &dyn fmt::Display| {
             malformed(format!(
                 "the audit record {id} carries the Stream {stream}, and the Ledger holds {what}"
             ))
         };
         let record: StreamRecord = self
             .read(STREAM, &stream.value().to_be_bytes())?
-            .ok_or_else(|| missing("no record of it".to_string()))?;
+            .ok_or_else(|| missing(&"no record of it"))?;
         for index in 0..record.chunks {
             let chunk: StreamChunk = self
                 .read(CHUNK, &chunk_key(stream, index))?
-                .ok_or_else(|| missing(format!("no chunk {index} of it")))?;
+                .ok_or_else(|| missing(&format_args!("no chunk {index} of it")))?;
             let key = kept_chunk_key(id, stream, index);
             self.audit
                 .apply_deferred(&[(KEPT_AUDIT_STREAM, key, Some(chunk.bytes()))])?;

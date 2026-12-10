@@ -47,16 +47,19 @@
 //! 2026-11-08): with no witness, a standby cannot tell one gone from one cut
 //! off and serving on.
 
+use core::mem::DropGuard;
 use std::io::{Read, Write};
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use xcore::lock::Locked;
+use xcore::told::{joined, told};
 
 use net::watched::Watched;
 
 use super::super::wire;
 use super::copies::DATABASES;
+use super::error::StandbyError;
 use super::follow::Taking;
 use super::position::position;
 use super::ship::send;
@@ -78,22 +81,17 @@ pub(super) enum Ended {
 
 /// A connection a Storage node hands writes on, or refuses to, counted
 /// while it lasts: a stop waits for each to end ([`StorageNode::stop`]).
-pub(super) struct Shipping<'a>(&'a StorageNode);
+pub(super) type Shipping<'a> = DropGuard<&'a StorageNode, fn(&StorageNode)>;
 
-impl<'a> Shipping<'a> {
-    /// One more connection of `node`'s, counted.
-    pub(super) fn of(node: &'a StorageNode) -> Self {
-        node.shipping.fetch_add(1, Ordering::SeqCst);
-        Self(node)
-    }
-}
-
-impl Drop for Shipping<'_> {
-    fn drop(&mut self) {
-        if self.0.shipping.fetch_sub(1, Ordering::SeqCst) == 1 && self.0.stopping() {
-            self.0.notify_settled();
+/// One more connection of `node`'s, counted until the guard drops.
+pub(super) fn shipping(node: &StorageNode) -> Shipping<'_> {
+    node.shipping.fetch_add(1, Ordering::SeqCst);
+    let ended: fn(&StorageNode) = |node| {
+        if node.shipping.fetch_sub(1, Ordering::SeqCst) == 1 && node.stopping() {
+            node.notify_settled();
         }
-    }
+    };
+    DropGuard::new(node, ended)
 }
 
 impl StorageNode {
@@ -140,8 +138,16 @@ impl StorageNode {
         if synced {
             self.keep_positions();
         }
-        if let Some(thread) = self.finding.locked().take() {
-            let _ = thread.join();
+        let finding = self.finding.locked().take();
+        if let Some(thread) = finding {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "joined tells a thread's panic itself; the thread answers nothing"
+            )]
+            let _ = joined(
+                thread,
+                "a Storage node's thread settling which is the primary",
+            );
         }
     }
 
@@ -183,7 +189,7 @@ impl StorageNode {
         connection: &mut (impl Read + Write),
         (place, handed): (usize, [u64; DATABASES]),
         epoch: u64,
-    ) -> Result<(), String> {
+    ) -> Result<(), StandbyError> {
         let next = self.copies.next();
         let place = u32::try_from(place).ok();
         let successor = {
@@ -214,6 +220,11 @@ impl StorageNode {
                     // It kept the epoch: this node, started again, finds it
                     // kept and is never promoted in it, so its successor need
                     // not ask.
+                    #[expect(
+                        clippy::let_underscore_must_use,
+                        reason = "a successor that does not hear it asks this node as it asks \
+                                  every other"
+                    )]
                     let _ = send(&mut answering, &Shipped::Acknowledged(kept));
                     break format!(
                         "stopped in order, handing over to {address}, which kept epoch {kept}"
@@ -252,13 +263,10 @@ impl StorageNode {
             return Ended::Deferring;
         }
         let kept = self.kept_saying_so(connection, epoch + 1, || {
-            self.synced(&mut taking.dirty)
-                .map_err(|problem| problem.to_string())
-                .and_then(|()| self.may_succeed(epoch, next))
-                .and_then(|()| {
-                    self.keep_epoch(epoch + 1)
-                        .map_err(|problem| problem.to_string())
-                })
+            self.synced(&mut taking.dirty)?;
+            self.may_succeed(epoch, next)?;
+            self.keep_epoch(epoch + 1)?;
+            Ok(())
         });
         match kept {
             Ok(()) => {
@@ -289,8 +297,8 @@ impl StorageNode {
         &self,
         connection: &mut (impl Write + Send),
         epoch: u64,
-        keep: impl FnOnce() -> Result<(), String>,
-    ) -> Result<(), String> {
+        keep: impl FnOnce() -> Result<(), StandbyError>,
+    ) -> Result<(), StandbyError> {
         let shared = Mutex::new(Some(connection));
         let (done, keeping) = mpsc::channel::<()>();
         std::thread::scope(|scope| {
@@ -302,14 +310,20 @@ impl StorageNode {
                     let Some(to) = held.as_mut() else {
                         return;
                     };
-                    if wire::send(to, &Succeeding::Keeping).is_err() {
+                    let sent = wire::send(to, &Succeeding::Keeping);
+                    drop(held);
+                    if sent.is_err() {
                         return;
                     }
                 }
             };
-            let _ = std::thread::Builder::new()
+            let saying = std::thread::Builder::new()
                 .name("xmip-storage-keeping".to_string())
                 .spawn_scoped(scope, saying);
+            told(
+                saying,
+                "a successor's thread saying it is keeping its epoch still",
+            );
             let kept = keep();
             let answer = match &kept {
                 Ok(()) => {
@@ -318,9 +332,15 @@ impl StorageNode {
                     self.succeeding.store(true, Ordering::SeqCst);
                     Succeeding::Kept(epoch)
                 }
-                Err(why) => Succeeding::Declined(why.clone()),
+                Err(why) => Succeeding::Declined(why.to_string()),
             };
-            if let Some(connection) = shared.locked().take() {
+            let connection = shared.locked().take();
+            if let Some(connection) = connection {
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "a primary gone hears nothing; the acknowledgment read after tells \
+                              whether it heard"
+                )]
                 let _ = wire::send(connection, &answer);
             }
             drop(done);
@@ -330,19 +350,17 @@ impl StorageNode {
 
     /// Whether it may succeed a primary of `epoch` whose next writes are
     /// `next`: ready, holding every one, and of that epoch.
-    fn may_succeed(&self, epoch: u64, next: [u64; DATABASES]) -> Result<(), String> {
+    fn may_succeed(&self, epoch: u64, next: [u64; DATABASES]) -> Result<(), StandbyError> {
         let (bootstrap, held) = (self.bootstrap(), self.copies.next());
         if !bootstrap.is_ready() {
-            return Err(format!("a standby {}", bootstrap.said(held)));
+            return Err(StandbyError::NotReady(bootstrap.said(held)));
         }
         if held != next {
-            return Err(format!(
-                "it holds the writes before {held:?}, its primary those before {next:?}"
-            ));
+            return Err(StandbyError::Holds { held, next });
         }
         let met = self.held().epoch;
         if met != epoch {
-            return Err(format!("it met epoch {met}, its primary is of {epoch}"));
+            return Err(StandbyError::Met { met, epoch });
         }
         Ok(())
     }

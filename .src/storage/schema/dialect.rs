@@ -43,13 +43,15 @@ pub(super) const fn name(server: Server) -> &'static str {
     }
 }
 
-/// `identifier` as `server`'s scripts write it: quoted on MariaDB, where a
-/// name the schema gives may be a keyword; bare on PostgreSQL and SQL
-/// Server, which take every name the schema gives as it is.
+/// `identifier` as `server`'s scripts write it: quoted on MariaDB and SQL
+/// Server, each of which reserves words the schema names a column by —
+/// `open`, `read` and `save` are T-SQL's — and adds to them as it grows;
+/// bare on PostgreSQL, which reserves none of the names the schema gives
+/// (the schema's tests hold each server's list).
 pub(super) fn quoted(server: Server, identifier: &str) -> String {
     match server {
-        Server::MariaDb => language(server).quote_identifier(identifier),
-        Server::PostgreSql | Server::SqlServer => identifier.to_string(),
+        Server::MariaDb | Server::SqlServer => language(server).quote_identifier(identifier),
+        Server::PostgreSql => identifier.to_string(),
     }
 }
 
@@ -58,7 +60,7 @@ pub(super) fn quoted(server: Server, identifier: &str) -> String {
 pub(super) fn table(server: Server, name: &str) -> String {
     match server {
         Server::MariaDb => quoted(server, name),
-        Server::PostgreSql | Server::SqlServer => format!("{SCHEMA}.{name}"),
+        Server::PostgreSql | Server::SqlServer => format!("{SCHEMA}.{}", quoted(server, name)),
     }
 }
 
@@ -99,6 +101,10 @@ pub(super) const fn run(server: Server) -> &'static str {
 }
 
 /// `01-roles.sql`.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "writing into a String cannot fail"
+)]
 pub(super) fn roles(server: Server) -> String {
     let owner = "-- Owns the schema; no one logs in as it. An operator who changes the\n\
                  -- schema is granted it.\n";
@@ -150,6 +156,10 @@ pub(super) fn roles(server: Server) -> String {
 
 /// `02-<domain>-database.sql`: the statements that make `database`, on the
 /// server that holds it.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "writing into a String cannot fail"
+)]
 pub(super) fn created(server: Server, database: Database) -> String {
     let what = format!("the {} database", database.word());
     let mut text = head(server, &what, run(server));
@@ -209,6 +219,10 @@ pub(super) fn opened(server: Server, database: Database) -> String {
 /// Each of `versions` recorded in the database's `schema_version` table,
 /// at the server's own time in UTC: the version a schema script made, or
 /// each an upgrade reached.
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "writing into a String cannot fail"
+)]
 pub(super) fn recorded(server: Server, versions: std::ops::RangeInclusive<u32>) -> String {
     let now = match server {
         Server::PostgreSql => "now()",
@@ -325,7 +339,10 @@ mod tests {
     fn a_name_is_quoted_by_the_sql_library_with_its_delimiter_doubled() {
         assert_eq!(quoted(Server::MariaDb, "in`box"), "`in``box`");
         assert_eq!(quoted(Server::MariaDb, "audit"), "`audit`");
+        assert_eq!(quoted(Server::SqlServer, "open"), "[open]");
+        assert_eq!(quoted(Server::SqlServer, "in]box"), "[in]]box]");
         assert_eq!(quoted(Server::PostgreSql, "audit"), "audit");
+        assert_eq!(table(Server::SqlServer, "secret"), "xmip.[secret]");
         assert_eq!(login(Server::MariaDb), "'xmip_storage'@'%'");
     }
 }

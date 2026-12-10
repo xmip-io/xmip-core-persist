@@ -53,6 +53,7 @@ mod membership;
 mod opened;
 mod searched;
 mod secrets;
+mod shown;
 mod submitted;
 mod versioned;
 mod watched;
@@ -470,17 +471,14 @@ mod tests {
             Some(chunk.clone())
         );
         assert_eq!(node.read_chunk(StreamId::new(4), 0).expect("read"), None);
-        let ended = super::super::StreamRecord {
+        let ended = StreamRecord {
             stream: StreamId::new(4),
             length: 9,
             chunks: 2,
             digest: [1; super::super::DIGEST],
             written_unix_nanos: 0,
         };
-        let last = StreamChunk {
-            index: 2,
-            ..chunk.clone()
-        };
+        let last = StreamChunk { index: 2, ..chunk };
         node.write_stream(&last, &ended).expect("ended");
         assert_eq!(
             node.read_chunk(StreamId::new(4), 2).expect("read"),
@@ -579,7 +577,7 @@ mod tests {
         let freed = node
             .claim(JOURNEY_ID, &holder(2), 3, LEASE)
             .expect("claimed");
-        assert!(freed.is_some(), "a release frees it at once");
+        assert_matches!(freed, Some(_), "a release frees it at once");
     }
 
     #[test]
@@ -604,7 +602,7 @@ mod tests {
             .expect("claimed")
             .expect("lapsed");
         assert!(later.fence > fences[4], "an epoch never goes back");
-        let mut stale = later.clone();
+        let mut stale = later;
         stale.fence -= 1;
         assert_eq!(node.renew(&[stale], LEASE).expect("renew"), []);
     }
@@ -692,11 +690,7 @@ mod tests {
             node.read_journey(next).expect("read"),
             Some(journey(next, b"to send"))
         );
-        assert!(
-            node.read_message(MessageId::new(9))
-                .expect("read")
-                .is_some()
-        );
+        assert_matches!(node.read_message(MessageId::new(9)), Ok(Some(_)));
         assert!(
             node.hand_on(hand_on).expect("asked again").0,
             "a lost answer"
@@ -704,7 +698,7 @@ mod tests {
         let taken = node
             .claim(JOURNEY_ID, &holder(1), 2, LEASE)
             .expect("claimed");
-        assert!(taken.is_some(), "the claim went with the hand-on");
+        assert_matches!(taken, Some(_), "the claim went with the hand-on");
     }
 
     #[test]
@@ -942,7 +936,7 @@ mod tests {
         node.runtime()
             .put(DEAD_PLACES, &places_key(7), b"torn")
             .expect("torn");
-        assert!(node.publish(unmatched(7, 1)).is_err());
+        assert_matches!(node.publish(unmatched(7, 1)), Err(_));
         assert_eq!(node.read_message(MessageId::new(1)).expect("read"), None);
         assert_eq!(
             node.keep_audit(10, 4096).expect("kept"),
@@ -956,7 +950,7 @@ mod tests {
         node.runtime()
             .put(DEAD_PLACES, &places_key(7), b"torn")
             .expect("torn again");
-        assert!(node.replay(&replaying(7, 1, 5)).is_err());
+        assert_matches!(node.replay(&replaying(7, 1, 5)), Err(_));
         assert_eq!(node.read_journey(JourneyId::new(1001)).expect("read"), None);
         assert_eq!(node.read_held(5, 0, 10).expect("read").count, 0);
     }
@@ -1010,7 +1004,7 @@ mod tests {
         // A Publication whose queue cannot be read, after its Message and
         // Journey were decided.
         torn(7);
-        assert!(node.publish(holding(7, 1)).is_err());
+        assert_matches!(node.publish(holding(7, 1)), Err(_));
         assert_eq!(node.read_message(MessageId::new(1)).expect("read"), None);
         assert_eq!(node.read_journey(JourneyId::new(1)).expect("read"), None);
         let none_held = node.runtime().get(HELD, &held_key(7, 0)).expect("read");
@@ -1026,11 +1020,11 @@ mod tests {
         node.publish(holding(8, 2)).expect("published");
         let delivered = leaving(&node, 8, 2, b"delivered");
         torn(8);
-        assert!(node.hand_on(delivered).is_err());
+        assert_matches!(node.hand_on(delivered), Err(_));
         let left = node.read_journey(JourneyId::new(2)).expect("read");
         assert_eq!(left, Some(journey(JourneyId::new(2), b"held")));
         let still = node.runtime().get(HELD, &held_key(8, 0)).expect("read");
-        assert!(still.is_some(), "its place kept");
+        assert_matches!(still, Some(_), "its place kept");
         let taken = node.claim(JourneyId::new(2), &holder(1), 9, LEASE);
         assert_eq!(taken.expect("claimed"), None, "and its claim");
     }
@@ -1175,7 +1169,7 @@ mod tests {
         assert_eq!(node.read_instance(40).expect("read"), Some(instance(1)));
         assert_eq!(node.read_instance_key(50).expect("read"), Some(40));
         let of = |work_process: &str| {
-            let query = super::super::Query {
+            let query = Query {
                 ask: super::super::Ask::InstancesOf {
                     work_process: work_process.to_string(),
                 },
@@ -1198,9 +1192,8 @@ mod tests {
             Some(journey(JourneyId::new(2), b"held")),
             "and nothing of it"
         );
-        let mut ended = turn(stale.hand_on.clone(), 2);
-        ended.unkeyed = ended.keys.clone();
-        ended.keys.clear();
+        let mut ended = turn(stale.hand_on, 2);
+        ended.unkeyed = std::mem::take(&mut ended.keys);
         assert!(node.turn(&ended).expect("turned"));
         assert_eq!(node.read_instance_key(50).expect("read"), None);
     }
@@ -1241,7 +1234,7 @@ mod tests {
         assert_eq!(node.read_instance(42).expect("read"), None, "never started");
 
         // An Instance letting go of a key another holds leaves it.
-        let mut stray = first(two.hand_on.clone(), 42);
+        let mut stray = first(two.hand_on, 42);
         stray.keys.clear();
         stray.unkeyed = vec![InstanceKey {
             key: 50,
@@ -1293,7 +1286,7 @@ mod tests {
         assert_eq!(other.expect("claimed"), None, "kept until it is due");
         clock.pass(Duration::from_nanos(5_000_000_001));
         let lapsed = node.claim(JourneyId::new(1), &holder(1), 2, LEASE);
-        assert!(lapsed.expect("claimed").is_some(), "due: another takes it");
+        assert_matches!(lapsed, Ok(Some(_)), "due: another takes it");
     }
 
     #[test]
@@ -1332,7 +1325,7 @@ mod tests {
         );
         clock.pass(Duration::from_nanos(1_001));
         let lapsed = node.claim(JourneyId::new(1), &holder(1), 8, LEASE);
-        assert!(lapsed.expect("claimed").is_some(), "its lease ran out");
+        assert_matches!(lapsed, Ok(Some(_)), "its lease ran out");
     }
 
     #[test]
@@ -1400,11 +1393,7 @@ mod tests {
         let (held, durable) = node.publish(claiming(7, 1, 11)).expect("published");
         assert_eq!(held.len(), 1, "its claim decided");
         // Readable as answered, whether or not the sync is over.
-        assert!(
-            node.read_journey(JourneyId::new(1))
-                .expect("read")
-                .is_some()
-        );
+        assert_matches!(node.read_journey(JourneyId::new(1)), Ok(Some(_)));
         durable.wait().expect("durable");
         assert_eq!(durable.told(), Some(true));
     }
@@ -1487,7 +1476,7 @@ mod tests {
         // lost answer writes it.
         node.write_audit(&entries[0]).expect("written again");
         // A move cut short: kept there already, not yet forgotten here.
-        let second = crate::storage::KeptAudit {
+        let second = KeptAudit {
             id: entries[1].id,
             streams: Vec::new(),
             facts: AuditFacts::default(),
@@ -1518,7 +1507,7 @@ mod tests {
         }
         for entry in &entries {
             let id = entry.id.value().to_be_bytes();
-            assert!(node.audit().get(KEPT_AUDIT, &id).expect("read").is_some());
+            assert_matches!(node.audit().get(KEPT_AUDIT, &id), Ok(Some(_)));
             let elsewhere = node.administration().get(KEPT_AUDIT, &id).expect("read");
             assert_eq!(elsewhere, None, "nothing audit in administration");
         }

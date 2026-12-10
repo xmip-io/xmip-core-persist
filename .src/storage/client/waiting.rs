@@ -24,6 +24,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use xcore::clock::between;
 use xcore::lock::Locked;
+use xcore::told::told;
 
 use super::super::standby::Follower;
 use super::super::watch::{Ending, Moved, Position, Waiter};
@@ -93,9 +94,11 @@ impl StorageClient {
             return;
         }
         let client = self.pinned_to(place);
-        let _ = std::thread::Builder::new()
+        let reaching = std::thread::Builder::new()
             .name("xmip-storage-reach".to_string())
             .spawn(move || client.kept_to(place, most.max(1)));
+        // Left to run alone; one not started leaves the connections as kept.
+        told(reaching, "a thread keeping connections to a standby");
     }
 
     /// [`StorageClient::reach`]'s work, on its own thread: what it keeps to
@@ -197,11 +200,17 @@ impl StorageClient {
     fn ending(&self, index: usize, token: u128) -> Ending {
         let client = self.pinned_to(index);
         Box::new(move || {
-            let _ = std::thread::Builder::new()
+            let ending = std::thread::Builder::new()
                 .name("xmip-storage-end-wait".to_string())
                 .spawn(move || {
+                    #[expect(
+                        clippy::let_underscore_must_use,
+                        reason = "a wait whose end is not heard ends at its bound; its waiter is \
+                                  answered at once either way"
+                    )]
                     let _ = client.ask(&Request::EndWait(token));
                 });
+            told(ending, "a thread ending a wait at its Storage node");
         })
     }
 }

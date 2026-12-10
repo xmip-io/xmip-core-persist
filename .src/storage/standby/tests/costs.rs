@@ -123,6 +123,10 @@ fn a_node_keeps_as_many_connections_to_a_standby_as_it_holds_to_the_primary() {
             let waiter = Arc::new(Waiter::new());
             while going.load(Ordering::SeqCst) {
                 let bound = (Duration::from_millis(200), 0);
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "the wait is the load, refused or answered through the stop alike"
+                )]
                 let _ = client.wait_queues(&[Position::queue(9, 0)], bound, &waiter);
             }
         })
@@ -135,6 +139,11 @@ fn a_node_keeps_as_many_connections_to_a_standby_as_it_holds_to_the_primary() {
                     if !going.load(Ordering::SeqCst) {
                         break;
                     }
+                    #[expect(
+                        clippy::let_underscore_must_use,
+                        reason = "the writes are the load, refused or answered through the stop \
+                                  alike"
+                    )]
                     let _ = client.write_journey(&journey(number, b"along"));
                 }
             })

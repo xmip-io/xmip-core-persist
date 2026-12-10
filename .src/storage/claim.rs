@@ -89,16 +89,18 @@ pub(crate) fn take<R: Engine>(
     mut claim: Claim,
     (now, until, epoch): (i128, i128, u64),
 ) -> Result<Option<Claim>, PersistError> {
-    let before = stored(store, batch, &claim)?;
-    if let Some(stored) = &before
-        && stored.standing == Standing::Held
-        && stored.claim.until_unix_nanos >= now
-    {
-        let ours = stored.claim.token == claim.token;
-        return Ok(ours.then(|| stored.claim.clone()));
+    match stored(store, batch, &claim)? {
+        Some(stored)
+            if stored.standing == Standing::Held && stored.claim.until_unix_nanos >= now =>
+        {
+            let ours = stored.claim.token == claim.token;
+            Ok(ours.then_some(stored.claim))
+        }
+        before => {
+            claim.fence = fence(epoch, before.as_ref().map(|stored| &stored.claim));
+            Ok(Some(hold(batch, claim, until)))
+        }
     }
-    claim.fence = fence(epoch, before.as_ref().map(|stored| &stored.claim));
-    Ok(Some(hold(batch, claim, until)))
 }
 
 /// `claim` held until `until`, written in `batch`: written from it, never
@@ -133,7 +135,12 @@ pub(crate) fn end(batch: &mut Batch<'_>, claim: Claim, standing: Standing) {
 
 /// Where a Message's claim is kept: under its Journey's identifier.
 pub(crate) fn key(claim: &Claim) -> Vec<u8> {
-    claim.journey.value().to_be_bytes().to_vec()
+    place(claim).to_vec()
+}
+
+/// [`key`], read where it lies: no copy to read by.
+fn place(claim: &Claim) -> [u8; 16] {
+    claim.journey.value().to_be_bytes()
 }
 
 /// The claim on `claim`'s Message in `store`, as `batch` has left it.
@@ -143,7 +150,7 @@ pub(crate) fn stored<R: Engine>(
     claim: &Claim,
 ) -> Result<Option<Stored>, PersistError> {
     batch
-        .read(store, CLAIM, &key(claim))?
+        .read(store, CLAIM, &place(claim))?
         .map(|bytes| Stored::from_bytes(&bytes))
         .transpose()
 }

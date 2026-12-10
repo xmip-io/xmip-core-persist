@@ -780,6 +780,7 @@ data key per store until the key home designs it.
 
 ## Verification
 
-`cargo clippy --all-targets -- -D warnings` and `cargo test`, here and in each
-engine. The workflow is manual-only and calls the versioned shared workflow
-at `xmip-io/.github@v1`.
+`cargo clippy --all-targets` and `cargo test`, here and in each engine: the
+estate root's `.cargo/config.toml` makes every warning an error
+(`[build] warnings = "deny"`). The workflow is manual-only and calls the
+versioned shared workflow at `xmip-io/.github@v1`.

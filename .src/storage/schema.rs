@@ -19,14 +19,14 @@
 //! not `uniqueidentifier`, whose sort order would scatter `UUIDv7` keys
 //! (`doc/record-identifier.md`, *Boundary two*).
 
-use std::fmt::Write as _;
-
 use super::database::Server;
 
 mod crossing;
 mod dialect;
 mod journey_hop;
 mod process_instance;
+#[cfg(test)]
+mod reserved;
 mod searchable;
 mod tables;
 mod upgrade;
@@ -243,14 +243,14 @@ fn made(server: Server, table: &Table, at: u32) -> String {
         .filter(|kept| kept.since <= at)
         .map(|kept| format!("    {}", column(server, kept)))
         .chain(std::iter::once(format!(
-            "    CONSTRAINT {}_key PRIMARY KEY ({})",
-            table.name,
+            "    CONSTRAINT {} PRIMARY KEY ({})",
+            dialect::quoted(server, &format!("{}_key", table.name)),
             named(server, table.key)
         )))
         .chain((!table.unique.is_empty()).then(|| {
             format!(
-                "    CONSTRAINT {}_unique UNIQUE ({})",
-                table.name,
+                "    CONSTRAINT {} UNIQUE ({})",
+                dialect::quoted(server, &format!("{}_unique", table.name)),
                 named(server, table.unique)
             )
         }))
@@ -268,28 +268,56 @@ fn made(server: Server, table: &Table, at: u32) -> String {
     text
 }
 
-/// `index` of `table` made — nothing where it is the table's key: a server
-/// keeps its primary key ordered already, so a second would be written with
-/// every row and read by nothing (open problem 40).
+/// The flag a row must have for `index` to hold it, as `server` keeps it:
+/// none on MariaDB, which keeps no partial index.
+const fn filtered(server: Server, index: &Index) -> Option<&'static str> {
+    match server {
+        Server::MariaDb => None,
+        Server::PostgreSql | Server::SqlServer => index.only,
+    }
+}
+
+/// Whether `server` holds `index` of `table` already, so a second would be
+/// written with every row and read by nothing (open problem 40): its
+/// columns are the table's key, which every server keeps ordered, or its
+/// unique columns, which its constraint indexes; or an index before it in
+/// the table is written the same — on MariaDB a partial index is written in
+/// full, and its full twin holds it.
+fn held(server: Server, table: &Table, index: &Index) -> bool {
+    let same = |other: &Index| {
+        other.columns == index.columns && filtered(server, other) == filtered(server, index)
+    };
+    index.columns == table.key
+        || index.columns == table.unique
+        || table
+            .indexes
+            .iter()
+            .take_while(|other| other.number != index.number)
+            .any(same)
+}
+
+/// `index` of `table` made — nothing where the server holds it already
+/// ([`held`]).
 fn indexed(server: Server, table: &Table, index: &Index) -> String {
-    if index.columns == table.key {
+    if held(server, table, index) {
         return String::new();
     }
-    let only = match (server, index.only) {
-        (Server::MariaDb, _) | (_, None) => String::new(),
-        (Server::PostgreSql, Some(flag)) => format!(" WHERE {flag}"),
-        (Server::SqlServer, Some(flag)) => format!(" WHERE {flag} = 1"),
-    };
-    let mut text = String::new();
-    let _ = writeln!(
-        text,
-        "CREATE INDEX {} ON {} ({}){only}{}",
+    let only = filtered(server, index).map_or_else(String::new, |flag| {
+        let flag = dialect::quoted(server, flag);
+        // A flag is `bit` on SQL Server, which tests a column, never one alone.
+        if server == Server::SqlServer {
+            format!(" WHERE {flag} = 1")
+        } else {
+            format!(" WHERE {flag}")
+        }
+    });
+    format!(
+        "CREATE INDEX {} ON {} ({}){only}{}\n",
         dialect::quoted(server, index.name),
         dialect::table(server, table.name),
         named(server, index.columns),
         dialect::ended(server, false)
-    );
-    text
+    )
 }
 
 #[cfg(test)]

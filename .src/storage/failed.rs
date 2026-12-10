@@ -52,6 +52,11 @@ pub struct Failed {
     pub reason: String,
     /// When Xmip Storage wrote it Failed, in nanoseconds since the Unix
     /// epoch: Xmip Storage's to set.
+    #[expect(
+        clippy::struct_field_names,
+        reason = "a record's times are named for the moment each keeps, as every record's \
+                  are: this one's moment is the record's own word"
+    )]
     pub failed_unix_nanos: i128,
 }
 
@@ -212,6 +217,7 @@ mod tests {
         AuditEntry, AuditFacts, Claim, Embedded, HandOn, Hold, JourneyFacts, JourneyRecord,
         MessageFacts, MessageRecord, Publication, XmipStorage,
     };
+    use std::assert_matches;
     use std::time::Duration;
     use xcore::{AuditId, MessageId};
 
@@ -437,7 +443,7 @@ mod tests {
         let other = configure::fixture::test_cluster().node_scope(1);
         let lease = Duration::from_secs(30);
         let free = again.claim(JourneyId::new(1), &other, 3, lease);
-        assert!(free.expect("asked").is_some(), "its claim released");
+        assert_matches!(free, Ok(Some(_)), "its claim released");
     }
 
     #[test]

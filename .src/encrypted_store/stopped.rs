@@ -38,6 +38,10 @@ impl Stopped {
     }
 
     /// The store stopped for `why`; the first reason stands.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the first reason stands; a later one is let go"
+    )]
     pub(super) fn stop(&self, why: String) {
         let _ = self.0.set(why);
     }

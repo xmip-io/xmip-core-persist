@@ -77,11 +77,10 @@ impl StorageClient {
     ///
     /// Where it could not be reached.
     pub(super) fn opened(&self, node: &Node) -> Result<(Connection, Result<(), Asked>), Asked> {
-        let failed = |failure: String| Asked::Failed(failure);
         let tcp = net::connect(node.address.as_str(), Some(self.timeout))
-            .map_err(|failure| failed(failure.to_string()))?;
+            .map_err(|failure| Asked::Failed(failure.to_string()))?;
         let mut connection = tls::client_with(&node.host, tcp, Arc::clone(&self.config))
-            .map_err(|failure| failed(failure.message))?;
+            .map_err(|failure| Asked::Failed(failure.message))?;
         let stands = self.standing(&mut connection);
         Ok((connection, stands))
     }

@@ -50,9 +50,12 @@ impl Moving {
     /// not yet: none where no batch under way moved it. The latest is waited
     /// on alone, since a sync makes durable everything written before it.
     pub(super) fn head(&self, queue: u128) -> Option<Durable> {
-        let moving = self.0.locked();
-        let latest = moving.get(&queue)?.last()?;
-        (latest.told() != Some(true)).then(|| latest.clone())
+        self.0
+            .locked()
+            .get(&queue)?
+            .last()
+            .filter(|latest| latest.told() != Some(true))
+            .cloned()
     }
 }
 

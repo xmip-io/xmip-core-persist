@@ -68,12 +68,10 @@ impl Columns {
         }
         // Past every key whose first value after `equal` is `to`: its other
         // values, eight bytes each, and the record's identifier, sixteen.
-        let last = [
-            prefix.as_slice(),
-            &to.to_be_bytes(),
-            &vec![0xFF; 8 * (trailing - 1) + 17],
-        ]
-        .concat();
+        let mut last = Vec::with_capacity(prefix.len() + 8 * trailing + 17);
+        last.extend_from_slice(&prefix);
+        last.extend(to.to_be_bytes());
+        last.resize(last.len() + 8 * (trailing - 1) + 17, 0xFF);
         let entries = store.scan_index_keyed(&first, &last, most, false)?;
         entries
             .into_iter()

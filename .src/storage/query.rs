@@ -155,7 +155,7 @@ impl Ask {
     /// The values its index's first columns equal, and the span of the
     /// next where it asks one.
     fn values(&self) -> (Vec<Value>, Option<Span>) {
-        let name = |text: &String| Value::Text(text.clone());
+        let name = |text: &str| Value::Text(text.to_owned());
         match self {
             Self::MessagesInState { state, updated } => (vec![name(state)], Some(*updated)),
             Self::MessagesAtSendPort { send_port, state } => {

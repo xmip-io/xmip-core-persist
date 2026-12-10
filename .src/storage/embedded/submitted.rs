@@ -125,7 +125,7 @@ mod tests {
         let (again, repeated) = node
             .claim_ahead(JOURNEY, &holder(), 7, LEASE)
             .expect("answered");
-        assert_eq!(again, Some(taken.clone()), "the claim it holds");
+        assert_eq!(again, Some(taken), "the claim it holds");
         assert_eq!(repeated.told(), None, "not durable before it");
         // Another holder finds it held, readable or not.
         let other = configure::fixture::test_cluster().node_scope(1);

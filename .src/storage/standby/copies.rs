@@ -19,6 +19,7 @@
 //! lose, as it would, promoted, over one its primary's process took with it.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -35,7 +36,7 @@ use crate::{Change, Engine, PersistError, borrowed};
 pub const DATABASES: usize = 3;
 
 /// One write as kept: its number, and its changes.
-pub type Copy = (u64, Arc<[Change]>);
+pub(super) type Copy = (u64, Arc<[Change]>);
 
 /// One database's writes as kept, oldest first.
 #[derive(Default)]
@@ -93,6 +94,16 @@ pub struct Copies {
     told: Revision,
     /// Set once its Storage node's stop takes no write more ([`Copies::close`]).
     closed: AtomicBool,
+}
+
+impl fmt::Debug for Copies {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Copies")
+            .field("most", &self.most)
+            .field("told", &self.told)
+            .field("closed", &self.closed)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Copies {
@@ -289,6 +300,7 @@ impl Copies {
             bytes += size(changes);
             taken.push((*number, Arc::clone(changes)));
         }
+        drop(kept);
         Ok(taken)
     }
 
@@ -303,9 +315,13 @@ impl Copies {
             return Err(Behind::Another);
         }
         for (database, from) in next.into_iter().enumerate() {
-            let kept = self.kept(database);
-            let first = kept.writes.front().map_or(kept.next, |(number, _)| *number);
-            if from > kept.next {
+            // The first write kept, and the number the next takes.
+            let (first, last) = {
+                let kept = self.kept(database);
+                let first = kept.writes.front().map_or(kept.next, |(number, _)| *number);
+                (first, kept.next)
+            };
+            if from > last {
                 return Err(Behind::Another);
             }
             if from < first {

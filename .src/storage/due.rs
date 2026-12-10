@@ -186,11 +186,13 @@ pub(crate) fn settle<R: Engine>(
     // standing of each, never its body (2026-11-17).
     let mut queues: Vec<(u128, Vec<Written>)> = Vec::new();
     for (key, value) in batch.written_of(HELD) {
-        let (Some(queue), Some(place)) = (key.get(..16), key.get(16..24)) else {
+        let Some((queue, rest)) = key.split_first_chunk::<16>() else {
             continue;
         };
-        let queue = u128::from_be_bytes(queue.try_into().unwrap_or_default());
-        let place = u64::from_be_bytes(place.try_into().unwrap_or_default());
+        let Some(place) = rest.first_chunk::<8>() else {
+            continue;
+        };
+        let (queue, place) = (u128::from_be_bytes(*queue), u64::from_be_bytes(*place));
         let standing = value.map(Held::standing).transpose()?;
         match queues.iter_mut().find(|(each, _)| *each == queue) {
             Some((_, written)) => written.push((place, standing)),
@@ -329,9 +331,10 @@ fn region<R: Engine>(
 /// A queue's [`DuePlaces`] as `kept`, what its place holds, says them: as
 /// a queue that never held any has them where none is.
 fn said(kept: Option<Vec<u8>>) -> Result<DuePlaces, PersistError> {
-    kept.map_or(Ok(DuePlaces::default()), |bytes| {
-        DuePlaces::from_bytes(&bytes).map_err(PersistError::from)
-    })
+    let Some(bytes) = kept else {
+        return Ok(DuePlaces::default());
+    };
+    Ok(DuePlaces::from_bytes(&bytes)?)
 }
 
 impl Form for DuePlaces {

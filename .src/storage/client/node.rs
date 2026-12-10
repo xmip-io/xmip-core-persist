@@ -2,6 +2,7 @@
 //! no request is using, how many it held at once, until when it is passed
 //! over, whether it said it is a standby, and what it last came to.
 
+use core::mem::DropGuard;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -32,13 +33,7 @@ pub(super) struct Node {
 
 /// One request's use of a connection to a Storage node, counted while it
 /// lasts.
-pub(super) struct Asking<'a>(&'a Node);
-
-impl Drop for Asking<'_> {
-    fn drop(&mut self) {
-        self.0.asking.fetch_sub(1, Ordering::Relaxed);
-    }
-}
+pub(super) type Asking<'a> = DropGuard<&'a Node, fn(&Node)>;
 
 impl Node {
     /// The Storage node at `address`, `host:port` as listed, not asked yet.
@@ -52,10 +47,7 @@ impl Node {
             .ok_or_else(|| unreachable(format!("'{address}' names no port")))?;
         Ok(Self {
             address: address.to_string(),
-            host: host
-                .trim_start_matches('[')
-                .trim_end_matches(']')
-                .to_string(),
+            host: host.trim_prefix('[').trim_suffix(']').to_string(),
             idle: Mutex::new(Vec::new()),
             asking: AtomicUsize::new(0),
             most: AtomicUsize::new(0),
@@ -71,7 +63,10 @@ impl Node {
         let asking = self.asking.fetch_add(1, Ordering::Relaxed) + 1;
         let held = asking + self.idle.locked().len();
         self.most.fetch_max(held, Ordering::Relaxed);
-        Asking(self)
+        let ended: fn(&Self) = |node| {
+            node.asking.fetch_sub(1, Ordering::Relaxed);
+        };
+        DropGuard::new(self, ended)
     }
 
     /// The most connections to it held at once.

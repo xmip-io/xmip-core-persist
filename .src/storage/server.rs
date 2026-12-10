@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use xcore::lock::Locked;
+use xcore::told::{said, told};
 
 use authorize::plane;
 use net::accepting::{Counts, Limits, Taken};
@@ -52,6 +53,9 @@ pub const ALPN: &[u8] = b"xmip-storage/1";
 
 /// How long a stop waits on its own wake-up connection.
 const WAKE: Duration = Duration::from_secs(1);
+
+/// What a server that could not start names as the engine that failed.
+const ENGINE: &str = "xmip-storage";
 
 /// How often a connection waiting for its next request looks whether the
 /// server is stopping; it looks before each read too, so a node asking
@@ -88,6 +92,16 @@ pub struct StorageServer {
     stopping: Arc<AtomicBool>,
     accepting: Option<JoinHandle<()>>,
     served: Served,
+}
+
+impl std::fmt::Debug for StorageServer {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("StorageServer")
+            .field("address", &self.address)
+            .field("stopping", &self.stopping)
+            .finish_non_exhaustive()
+    }
 }
 
 impl StorageServer {
@@ -147,10 +161,13 @@ impl StorageServer {
     ) -> Result<Self, PersistError> {
         let peers = Arc::clone(&serving.peers);
         let waiters = Arc::clone(&serving.waiters);
-        let failed = |reason: String| PersistError::engine("xmip-storage", reason);
-        let config =
-            tls::alpn::selecting(identity.server().map_err(|e| failed(e.message))?, &[ALPN]);
-        let address = listener.local_addr().map_err(|e| failed(e.to_string()))?;
+        let presenting = identity
+            .server()
+            .map_err(|e| PersistError::engine(ENGINE, e.message))?;
+        let config = tls::alpn::selecting(presenting, &[ALPN]);
+        let address = listener
+            .local_addr()
+            .map_err(|e| PersistError::engine(ENGINE, e))?;
         let accepting = Accepting {
             serving: Arc::new(serving),
             config: Arc::new(config),
@@ -167,7 +184,7 @@ impl StorageServer {
             .name("xmip-storage-accept".to_string())
             // bounded: a listening Storage node waits as long as it runs; a stop wakes it
             .spawn(move || accept(|| listener.accept(), &accepting))
-            .map_err(|e| failed(e.to_string()))?;
+            .map_err(|e| PersistError::engine(ENGINE, e))?;
         Ok(Self {
             address,
             peers,
@@ -217,33 +234,53 @@ impl StorageServer {
     }
 
     /// Stop: no connection accepted after, every one served ended, every
-    /// thread it started finished.
+    /// thread it started finished, and one that panicked told.
     pub fn stop(mut self) {
-        self.halt();
-    }
-
-    fn halt(&mut self) {
-        if self.stopping.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        // Every wait held ends now, refused, so its node asks the next.
-        self.waiters.stop();
+        self.ask_to_stop();
         // The accept is woken by a connection of its own, knocked until it
         // has heard (`net::accepting`).
         if let Some(accepting) = self.accepting.take() {
             let address = self.address;
-            let _ = net::accepting::woken(accepting, WAKE, || net::accepting::knock(address, WAKE));
+            let woken =
+                net::accepting::woken(accepting, WAKE, || net::accepting::knock(address, WAKE));
+            told(
+                woken.map_err(|thrown| said(thrown.as_ref())),
+                "a Storage node's accepting thread",
+            );
         }
         let served = std::mem::take(&mut *self.served.locked());
         for thread in served {
-            let _ = thread.join();
+            told(
+                thread.join().map_err(|thrown| said(thrown.as_ref())),
+                "a connection a Storage node served",
+            );
         }
+    }
+
+    /// Ask every thread it started to end, once: no connection accepted
+    /// after, and every wait held ended now, refused, so its node asks the
+    /// next. Whether this was the first asking.
+    fn ask_to_stop(&self) -> bool {
+        let first = !self.stopping.swap(true, Ordering::SeqCst);
+        if first {
+            self.waiters.stop();
+        }
+        first
     }
 }
 
+/// A server dropped unstopped asks its threads to end and knocks its accept
+/// awake once, waiting for none of them: [`StorageServer::stop`] waits.
 impl Drop for StorageServer {
     fn drop(&mut self) {
-        self.halt();
+        if self.ask_to_stop() && self.accepting.is_some() {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a drop asks once and waits on nothing; an accept that did not hear \
+                          ends with the process, and a stop knocks until it has"
+            )]
+            let _ = net::accepting::knock(self.address, WAKE);
+        }
     }
 }
 
@@ -283,9 +320,7 @@ impl Serving {
     /// Who follows it now: a primary of several's list; none for one alone
     /// or a standby.
     fn standbys(&self) -> Vec<Follower> {
-        self.node
-            .as_ref()
-            .map_or_else(Vec::new, |node| node.followers())
+        self.node.as_ref().map_or_default(|node| node.followers())
     }
 }
 
@@ -345,6 +380,11 @@ fn serve(
                 Request::Follow(_) => admitted::refused_to_follow(&refused, *standing),
                 _ => refused,
             };
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "the connection closes after its refusal, whether or not the refusal \
+                          reached the caller"
+            )]
             let _ = wire::send(&mut watched.guarded, &Answer::Failed(refused));
             return;
         }

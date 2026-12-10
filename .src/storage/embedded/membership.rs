@@ -54,7 +54,8 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
             }
         }
         let mut written = self.members_written()?;
-        let mut changes = Vec::new();
+        // Each earlier row rewritten, and its own.
+        let mut changes = Vec::with_capacity(before.len() + 1);
         // Its own row alone: whether it is its node's latest kept.
         let latest = own.is_none_or(|own| own.latest);
         // Registered: the node's latest before it no longer so.

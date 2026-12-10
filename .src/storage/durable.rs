@@ -35,12 +35,14 @@
 //! it worked itself ([`Durable::beside`]), never the latest batch's.
 
 use std::fmt;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
-use xcore::lock::Locked;
+use xcore::lock::{Locked, Waited};
+use xcore::told::caught;
 
+use super::row::span_nanos;
 use crate::PersistError;
 
 /// What reads a write's durability where it was decided: the Storage
@@ -131,13 +133,16 @@ impl Durable {
         Arc::ptr_eq(&self.told, &other.told)
     }
 
-    /// Told what the sync came to; told once, the first word stands.
+    /// Told what the sync came to; told once, the first word stands. Every
+    /// waiter is woken once the word is set and the lock let go.
     pub(crate) fn tell(&self, synced: Result<(), String>) {
         let mut told = self.told.told.locked();
-        if told.is_none() {
-            *told = Some(synced);
-            self.told.woken.notify_all();
+        if told.is_some() {
+            return;
         }
+        *told = Some(synced);
+        drop(told);
+        self.told.woken.notify_all();
     }
 
     /// `worked`, what the writer worked for its batch of `writes` writes,
@@ -147,7 +152,7 @@ impl Durable {
         self.figures.writes.store(writes, Ordering::Relaxed);
         self.figures
             .worked
-            .store(nanos(worked / writes), Ordering::Relaxed);
+            .store(span_nanos(worked / writes), Ordering::Relaxed);
     }
 
     /// How many writes its batch holds: what a sync's wait is shared by.
@@ -158,7 +163,9 @@ impl Durable {
     /// `synced`, what the sync waited for the disk for each write it made
     /// durable. Set before it is told.
     pub(crate) fn synced_each(&self, synced: Duration) {
-        self.figures.synced.store(nanos(synced), Ordering::Relaxed);
+        self.figures
+            .synced
+            .store(span_nanos(synced), Ordering::Relaxed);
     }
 
     /// The processor time the Storage node's writer worked for each write
@@ -189,18 +196,20 @@ impl Durable {
     pub fn wait(&self) -> Result<(), PersistError> {
         let fetch = self.told.fetch.locked().0.take();
         if let Some(fetch) = fetch {
-            // Told whatever the read comes to, so no other waiter waits on.
-            let read = catch_unwind(AssertUnwindSafe(fetch));
-            self.tell(read.unwrap_or_else(|_| Err("its read panicked".to_string())));
+            // Told whatever the read comes to, so no other waiter waits on;
+            // a panic in it told as the estate tells one, what it said read.
+            let read = caught(
+                AssertUnwindSafe(fetch),
+                "a write's durability read from afar",
+            );
+            self.tell(read.unwrap_or_else(|| Err("its read panicked".to_string())));
         }
-        let told = self.told.told.locked();
-        let told = self
-            .told
-            .woken
-            .wait_while(told, |told| told.is_none())
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut told = self.told.told.locked();
+        while told.is_none() {
+            told = self.told.woken.waited(told);
+        }
         match told.as_ref() {
-            Some(Err(why)) => Err(PersistError::engine("xmip-storage", why.clone())),
+            Some(Err(why)) => Err(PersistError::engine("xmip-storage", why)),
             _ => Ok(()),
         }
     }
@@ -214,18 +223,14 @@ impl Durable {
     }
 }
 
-/// A duration in nanoseconds, the most a `u64` holds at most.
-fn nanos(duration: Duration) -> u64 {
-    u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     #[test]
     fn a_wait_ends_once_told_and_says_what_the_sync_came_to() {
-        assert!(Durable::kept().wait().is_ok());
+        assert_matches!(Durable::kept().wait(), Ok(()));
         let durable = Durable::pending();
         assert_eq!(durable.told(), None);
         let waiting = durable.clone();
@@ -248,7 +253,7 @@ mod tests {
         assert_eq!(beside.told(), None);
         latest.synced_each(Duration::from_micros(50));
         latest.tell(Ok(()));
-        assert!(beside.wait().is_ok(), "told with the latest");
+        assert_matches!(beside.wait(), Ok(()), "told with the latest");
         assert_eq!(beside.synced(), Duration::ZERO, "its batch synced nothing");
     }
 
@@ -283,7 +288,7 @@ mod tests {
         for waiter in waiters {
             waiter.join().expect("the waiter ends").expect("durable");
         }
-        assert!(durable.wait().is_ok(), "and again, read no more");
+        assert_matches!(durable.wait(), Ok(()), "and again, read no more");
         assert_eq!(runs.load(Ordering::SeqCst), 1, "read once");
         assert_eq!(durable.told(), Some(true));
 

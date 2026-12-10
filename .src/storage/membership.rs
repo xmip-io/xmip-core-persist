@@ -10,9 +10,10 @@
 //! roles it declares and its capability's evidence, where its operate and
 //! sync listeners answer, its place in `[storage] nodes` where it is a
 //! Storage node, the signed save it runs, its process, drawn new at each
-//! start, which keys the row, and which start of its node it is. When it started and stopped, how many
-//! writes the table had taken at its last write, and whether it is its
-//! node's latest row are Xmip Storage's to set, on its clock.
+//! start, which keys the row, and which start of its node it is. When it
+//! started and stopped, how many writes the table had taken at its last
+//! write, and whether it is its node's latest row are Xmip Storage's to
+//! set, on its clock.
 //!
 //! **Registered once, then its own** (ADR-0056, amendment 2026-11-19): a
 //! process's first write registers it, its row its node's latest; every

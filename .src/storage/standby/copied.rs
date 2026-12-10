@@ -2,6 +2,7 @@
 //! an engine whose every write is numbered and kept as it is written, under
 //! the database's own lock, so the numbers are the engine's own order.
 
+use std::fmt;
 use std::sync::Arc;
 
 use super::copies::Copies;
@@ -13,6 +14,15 @@ pub struct Copied<E> {
     engine: E,
     database: usize,
     copies: Arc<Copies>,
+}
+
+impl<E: Engine> fmt::Debug for Copied<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Copied")
+            .field("engine", &self.engine.engine())
+            .field("database", &self.database)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<E: Engine> Copied<E> {

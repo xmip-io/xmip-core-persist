@@ -65,6 +65,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use xcore::lock::Locked;
+use xcore::told::told;
 
 use super::commit::Batch;
 use super::due::{self, DuePart, DueQueue};
@@ -275,12 +276,15 @@ impl Watch {
             // saw untold yet is told to this waiter, listed before it read.
             waiting.known.read(watched, at);
         }
-        seen.iter()
+        let standing = seen
+            .iter()
             .map(|seen| Position {
                 watched: seen.watched,
                 at: waiting.known.at(seen.watched).unwrap_or(seen.at),
             })
-            .collect()
+            .collect();
+        drop(waiting);
+        standing
     }
 }
 
@@ -343,9 +347,10 @@ pub(crate) fn answered<R: Engine>(
         .into_iter()
         .map(|position| {
             let due = match position.watched {
-                Watched::Queue(queue) if most > 0 => {
-                    due::read(store, (queue, DuePart::Due), ((0, 0), most), now).ok()
-                }
+                Watched::Queue(queue) if most > 0 => told(
+                    due::read(store, (queue, DuePart::Due), ((0, 0), most), now),
+                    "what is due in a queue a wait is answered with",
+                ),
                 _ => None,
             };
             Moved { position, due }

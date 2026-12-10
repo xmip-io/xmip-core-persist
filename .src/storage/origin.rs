@@ -133,7 +133,7 @@ fn count<R: Engine>(
         }
     }
     match moved {
-        Some(true) => counted.open += 1,
+        Some(true) => counted.open = counted.open.saturating_add(1),
         Some(false) => counted.open = counted.open.saturating_sub(1),
         None => {}
     }
