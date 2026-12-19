@@ -27,6 +27,16 @@ fn timings() -> Timings {
     }
 }
 
+/// Tests of a successful handover need the ordinary connection budget
+/// for peer replies. Only a deliberate outage uses the short silence.
+fn peer_timings() -> Timings {
+    let limits = timings();
+    Timings {
+        silence: limits.timeout,
+        ..limits
+    }
+}
+
 /// One Storage node's own: its engines and its key store, each node's key
 /// store its own, so a standby holds its primary's records under keys it
 /// wrapped itself.
@@ -173,6 +183,18 @@ fn following(node: &StorageNode) -> bool {
     node.bootstrap() == Bootstrap::Ready && node.is_following()
 }
 
+/// A rolling restart uses the same peer deadlines before and after the stop.
+fn rejoined(
+    own: &Own,
+    (listed, at): (&[String], usize),
+    authority: &Authority,
+) -> (Arc<StorageNode>, StorageServer) {
+    let listener = TcpListener::bind(&listed[at]).expect("bound again");
+    let pair = served_by(own, (listener, listed), authority, peer_timings());
+    pair.0.start(Duration::from_secs(5)).expect("restarted");
+    pair
+}
+
 /// Two Storage nodes of `listed` over `owns`, bounded by `timings`, both
 /// served before either starts; the first the primary, the second following
 /// it ready, every one of `writes` Journeys copied to it, and counted so by
@@ -213,7 +235,7 @@ fn settled_each(
     let caught_up = || {
         following(&two.0)
             && two.0.standing().next == one.0.standing().next
-            && one.0.followers().iter().all(|each| each.behind == 0)
+            && matches!(one.0.followers().as_slice(), [only] if only.behind == 0)
     };
     assert!(until(Duration::from_secs(5), caught_up), "{}", two.0.said());
     [one, two]

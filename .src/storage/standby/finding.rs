@@ -243,7 +243,9 @@ impl StorageNode {
                 && answer.standing.process != self.process
                 && answer.standing.epoch > epoch
         });
-        if later {
+        // A probe started before stop can see the successor just promoted.
+        // Leave the stop in charge of the handover and its final report.
+        if later && !self.stopping() {
             self.told("stepped down: another Storage node is the primary of a later epoch");
             self.stand(Role::Finding);
         }

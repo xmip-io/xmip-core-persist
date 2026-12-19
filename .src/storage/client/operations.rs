@@ -38,6 +38,17 @@ use super::expected::{
 use crate::PersistError;
 
 impl XmipStorage for StorageClient {
+    fn claim_read(
+        &self,
+        queue: u128,
+        at: u64,
+        claim: (JourneyId, &str, u128),
+        lease: Duration,
+        instance: Option<u128>,
+    ) -> Result<Option<Box<super::super::Taken>>, PersistError> {
+        self.take_read(queue, at, claim, lease, instance)
+    }
+
     fn pinned(&self) -> Option<Arc<dyn XmipStorage>> {
         self.pinned_client()
             .map(|pinned| Arc::new(pinned) as Arc<dyn XmipStorage>)
@@ -52,13 +63,7 @@ impl XmipStorage for StorageClient {
         stream: StreamId,
         index: u32,
     ) -> Result<Option<StreamChunk>, PersistError> {
-        expected(
-            self.ask(&Request::ReadChunk(stream, index))?,
-            |answer| match answer {
-                Answer::Chunk(chunk) => Ok(chunk),
-                other => Err(other),
-            },
-        )
+        self.chunk(stream, index)
     }
 
     fn write_stream(&self, last: &StreamChunk, stream: &StreamRecord) -> Result<(), PersistError> {
@@ -69,13 +74,7 @@ impl XmipStorage for StorageClient {
     }
 
     fn read_stream(&self, stream: StreamId) -> Result<Option<StreamRecord>, PersistError> {
-        expected(
-            self.ask(&Request::ReadStream(stream))?,
-            |answer| match answer {
-                Answer::Stream(stream) => Ok(stream),
-                other => Err(other),
-            },
-        )
+        self.stream(stream)
     }
 
     fn write_message(&self, message: &MessageRecord) -> Result<(), PersistError> {
@@ -83,13 +82,7 @@ impl XmipStorage for StorageClient {
     }
 
     fn read_message(&self, message: MessageId) -> Result<Option<MessageRecord>, PersistError> {
-        expected(
-            self.ask(&Request::ReadMessage(message))?,
-            |answer| match answer {
-                Answer::Message(record) => Ok(record.map(|record| *record)),
-                other => Err(other),
-            },
-        )
+        self.message(message)
     }
 
     fn write_journey(&self, journey: &JourneyRecord) -> Result<(), PersistError> {
@@ -110,6 +103,10 @@ impl XmipStorage for StorageClient {
         self.head(queue, most)
     }
 
+    fn read_heads(&self, queues: &[u128], most: u32) -> Result<Vec<Head>, PersistError> {
+        self.heads(queues, most)
+    }
+
     fn read_claimed(&self, q: u128, at: u64, j: JourneyId) -> Result<Claimed, PersistError> {
         self.claimed(q, at, j)
     }
@@ -117,10 +114,7 @@ impl XmipStorage for StorageClient {
     fn read_failed(&self, queue: u128, from: u64, most: u32) -> Result<FailedQueue, PersistError> {
         expected(
             self.ask(&Request::ReadFailed(queue, from, most))?,
-            |answer| match answer {
-                Answer::FailedQueue(queue) => Ok(queue),
-                other => Err(other),
-            },
+            super::expected::failed_queue,
         )
     }
 
@@ -133,10 +127,7 @@ impl XmipStorage for StorageClient {
     ) -> Result<DueQueue, PersistError> {
         expected(
             self.ask(&Request::ReadDue(q, p, f, m))?,
-            |answer| match answer {
-                Answer::DueQueue(queue) => Ok(queue),
-                other => Err(other),
-            },
+            super::expected::due_queue,
         )
     }
 
@@ -152,10 +143,7 @@ impl XmipStorage for StorageClient {
     fn read_dead(&self, queue: u128, from: u64, most: u32) -> Result<DeadQueue, PersistError> {
         expected(
             self.ask(&Request::ReadDead(queue, from, most))?,
-            |answer| match answer {
-                Answer::DeadQueue(queue) => Ok(queue),
-                other => Err(other),
-            },
+            super::expected::dead_queue,
         )
     }
 
@@ -176,10 +164,7 @@ impl XmipStorage for StorageClient {
     fn replay(&self, replay: &Replay) -> Result<Replayed, PersistError> {
         expected(
             self.ask(&Request::Replay(Box::new(replay.clone())))?,
-            |answer| match answer {
-                Answer::Replayed(replayed) => Ok(replayed),
-                other => Err(other),
-            },
+            super::expected::replayed,
         )
     }
 
@@ -239,18 +224,42 @@ impl XmipStorage for StorageClient {
         expected(self.ask(&Request::ReadInstance(instance))?, kept_instance)
     }
 
+    fn index_process_life(
+        &self,
+        records: &[super::super::LifeIndex],
+        finish: Option<u128>,
+    ) -> Result<bool, PersistError> {
+        expected(
+            self.ask(&Request::IndexProcessLife(records.to_vec(), finish))?,
+            yes,
+        )
+    }
+
+    fn read_process_population(
+        &self,
+        definition: u128,
+        day: Option<u64>,
+    ) -> Result<Option<super::super::ProcessPopulation>, PersistError> {
+        expected(
+            self.ask(&Request::ReadProcessPopulation(definition, day))?,
+            super::expected::population,
+        )
+    }
+
     fn read_hop(&self, hop: u128) -> Result<Option<HopRecord>, PersistError> {
         expected(self.ask(&Request::ReadHop(hop))?, kept_hop)
     }
 
+    fn read_instance_for(
+        &self,
+        correlations: &[u128],
+        fallback: u128,
+    ) -> Result<(u128, Option<InstanceRecord>), PersistError> {
+        self.instance_for(correlations, fallback)
+    }
+
     fn read_instance_key(&self, correlation: u128) -> Result<Option<u128>, PersistError> {
-        expected(
-            self.ask(&Request::ReadInstanceKey(correlation))?,
-            |answer| match answer {
-                Answer::Records(found) => Ok(found.first().copied()),
-                other => Err(other),
-            },
-        )
+        self.instance_key(correlation)
     }
 
     /// Answered by the Storage node once written there, not once durable.
@@ -294,10 +303,7 @@ impl XmipStorage for StorageClient {
     ) -> Result<Option<StreamRecord>, PersistError> {
         expected(
             self.ask(&Request::ReadKeptAuditStream(id, stream))?,
-            |answer| match answer {
-                Answer::Stream(stream) => Ok(stream),
-                other => Err(other),
-            },
+            super::expected::stream,
         )
     }
 
@@ -309,10 +315,7 @@ impl XmipStorage for StorageClient {
     ) -> Result<Option<Vec<u8>>, PersistError> {
         expected(
             self.ask(&Request::ReadKeptAuditChunk(id, stream, index))?,
-            |answer| match answer {
-                Answer::Bytes(bytes) => Ok(bytes),
-                other => Err(other),
-            },
+            super::expected::bytes,
         )
     }
 
@@ -330,10 +333,7 @@ impl XmipStorage for StorageClient {
     ) -> Result<Option<AdministrationRecord>, PersistError> {
         expected(
             self.ask(&Request::ReadAdministration(kind, id))?,
-            |answer| match answer {
-                Answer::Administration(record) => Ok(record),
-                other => Err(other),
-            },
+            super::expected::administration,
         )
     }
 

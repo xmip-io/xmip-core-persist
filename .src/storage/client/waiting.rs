@@ -18,7 +18,6 @@
 //! receive timed out (`SO_RCVTIMEO`), asked for claims and Publications
 //! again.
 
-use std::collections::VecDeque;
 use std::io;
 use std::sync::Arc;
 use std::time::Duration;
@@ -31,7 +30,7 @@ use super::super::watch::{Ending, Moved, Position, Waiter};
 use super::super::wire::{Answer, Request};
 use super::expected::expected;
 use super::standbys::Standbys;
-use super::{Asked, Connection, StorageClient, again, exchange, unreachable};
+use super::{Asked, Connection, StorageClient, exchange, unreachable};
 use crate::PersistError;
 
 impl StorageClient {
@@ -106,15 +105,19 @@ impl StorageClient {
     /// until it keeps `most`.
     fn kept_to(&self, place: usize, most: usize) {
         let node = &self.nodes[place];
+        let Some(_refresh) = node.refreshing() else {
+            return;
+        };
         let kept: Vec<Connection> = std::mem::take(&mut *node.idle.locked());
-        let mut live: Vec<Connection> = kept
-            .into_iter()
-            .filter_map(|mut connection| match self.standing(&mut connection) {
-                Ok(()) | Err(Asked::Standby(_)) => Some(connection),
-                Err(Asked::Failed(_)) => None,
-            })
-            .collect();
+        let mut live = Vec::new();
         let mut asked = Ok(());
+        for mut connection in kept.into_iter().take(most) {
+            let standing = self.standing(&mut connection);
+            if !matches!(standing, Err(Asked::Failed(_))) {
+                asked = standing;
+                live.push(connection);
+            }
+        }
         while live.len() < most {
             match self.opened(node) {
                 Ok((connection, Ok(()))) => {
@@ -131,7 +134,13 @@ impl StorageClient {
                 }
             }
         }
-        node.idle.locked().extend(live);
+        // Requests can return connections while the refresh is in flight.
+        // Never displace them or grow the pool by another full batch.
+        {
+            let mut idle = node.idle.locked();
+            let room = most.saturating_sub(idle.len());
+            idle.extend(live.drain(..room.min(live.len())));
+        }
         node.answered(&asked, self.pass_over, self.clock.monotonic_nanos());
     }
 
@@ -158,12 +167,9 @@ impl StorageClient {
         let read = |connection: &mut Connection, request: &Request| {
             awaited(connection, request, (within, self.timeout))
         };
-        let mut order = match self.pinned {
-            Some(index) => VecDeque::from([(index, false)]),
-            None => self.order(),
-        };
+        let mut order = self.order();
         let mut failures = Vec::new();
-        while let Some((index, first)) = order.pop_front() {
+        while let Some((index, first)) = order.next() {
             if !waiter.ending(self.ending(index, token)) {
                 return Ok((None, Vec::new()));
             }
@@ -183,7 +189,7 @@ impl StorageClient {
                     return Ok((Some(index), moved));
                 }
                 Err(failure) => {
-                    again(&mut order, (index, first), &failure);
+                    order.again(index, first, &failure);
                     failures.push(format!("{}: {failure}", node.address));
                 }
             }

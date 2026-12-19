@@ -396,6 +396,9 @@ impl<R: Engine> Writer<R> {
             },
             Op::HandOn(hand_on) => claim::hand_on(&self.store, batch, *hand_on, now).map(Done::Yes),
             Op::Turn(turn) => super::instance::turn(&self.store, batch, *turn, now).map(Done::Yes),
+            Op::IndexProcessLife(records, finish) => {
+                super::lifecycle::kept::index(&self.store, batch, &records, finish).map(Done::Yes)
+            }
             Op::Publish(asked) => match publication::decide(
                 &self.store,
                 batch,

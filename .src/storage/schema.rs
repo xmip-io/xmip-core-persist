@@ -24,6 +24,7 @@ use super::database::Server;
 mod crossing;
 mod dialect;
 mod journey_hop;
+mod lifecycle;
 mod process_instance;
 #[cfg(test)]
 mod reserved;

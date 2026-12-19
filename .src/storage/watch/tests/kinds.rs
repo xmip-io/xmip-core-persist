@@ -29,13 +29,10 @@ fn a_queue_s_head_is_moved_by_an_entry_taken_out_and_never_by_one_put_in() {
     published(&node, 3..4);
     handed_by(&node, &holder(), 1, |sent| sent.leaves = vec![QUEUE]);
     assert_eq!(answered(woken), [head(QUEUE, 1)], "its head moved on");
-    let put = waiting(
-        &node,
-        vec![head(QUEUE, 1)],
-        Duration::from_millis(100),
-        &waiter,
-    );
+    let put = waiting(&node, vec![head(QUEUE, 1)], LONG, &waiter);
     published(&node, 4..5);
+    // End the wait after the write. A wrong movement is still returned.
+    waiter.renew();
     assert_eq!(answered(put), [], "an entry put in moves no head");
 }
 
@@ -70,6 +67,7 @@ pub(super) fn turned(
             hop: None,
         },
         instances: vec![InstanceWrite {
+            life: None,
             record: InstanceRecord {
                 instance,
                 work_process: "Approval".to_string(),
@@ -114,13 +112,15 @@ fn an_instance_is_moved_by_a_turn_over_it_and_a_key_by_its_giving_and_letting_go
     let moved = waiting(&node, vec![at_instance(1)], LONG, &waiter);
     turned(&node, 2, (instance, 1), (key, false));
     assert_eq!(answered(moved), [at_instance(2)], "a turn over it");
-    let again = waiting(&node, vec![at_key(1)], Duration::from_millis(100), &waiter);
+    let again = waiting(&node, vec![at_key(1)], LONG, &waiter);
     turned(&node, 3, (instance, 2), (key, false));
+    waiter.renew();
     assert_eq!(
         answered(again),
         [],
         "a key kept by its Instance moves nothing"
     );
+    waiter.asking();
     let gone = waiting(&node, vec![at_key(1)], LONG, &waiter);
     turned(&node, 4, (instance, 3), (key, true));
     assert_eq!(answered(gone), [at_key(0)], "let go as it ended");

@@ -21,7 +21,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use xcore::spent::Spent;
 use xcore::told::joined;
 
@@ -79,13 +79,34 @@ impl Drop for Syncer {
     }
 }
 
+/// After a busy, slow sync, let the next burst share a single flush.
+/// The window starts when we finish answering, so idle time consumes it.
+/// Single writes and fast syncs leave the window closed.
+fn gather_for(writes: u32, elapsed: Duration) -> Duration {
+    if writes >= 4 && elapsed >= Duration::from_millis(5) {
+        (elapsed / 4).min(Duration::from_millis(2))
+    } else {
+        Duration::ZERO
+    }
+}
+
 /// One sync for every batch written while the last ran, until the writer
 /// is gone. What it waited for the disk is counted on an account of its
 /// own (`xcore::spent::on_sync`) and shared equally by every write it made
 /// durable, as the writer's work on a batch is ([`Durable::synced`]).
 fn sync<R: Engine>(store: &EncryptedStore<R>, inbox: &Receiver<Durable>) {
+    let mut written = Vec::new();
+    let mut until: Option<Instant> = None;
     while let Ok(first) = inbox.recv() {
-        let mut written = vec![first];
+        written.push(first);
+        if let Some(deadline) = until {
+            while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+                let Ok(next) = inbox.recv_timeout(left) else {
+                    break;
+                };
+                written.push(next);
+            }
+        }
         written.extend(inbox.try_iter());
         let account = Spent::begin();
         let entered = account.entered();
@@ -94,10 +115,27 @@ fn sync<R: Engine>(store: &EncryptedStore<R>, inbox: &Receiver<Durable>) {
         let writes = written.iter().fold(0_u32, |writes, durable| {
             writes.saturating_add(durable.writes())
         });
-        let each = account.disk_sync(Duration::ZERO) / writes.max(1);
-        for durable in written {
+        let elapsed = account.disk_sync(Duration::ZERO);
+        let each = elapsed / writes.max(1);
+        for durable in written.drain(..) {
             durable.synced_each(each);
             durable.tell(synced.clone());
         }
+        let window = gather_for(writes, elapsed);
+        until = (synced.is_ok() && !window.is_zero()).then(|| Instant::now() + window);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_busy_slow_sync_opens_a_bounded_window() {
+        let ms = Duration::from_millis;
+        assert_eq!(gather_for(1, ms(20)), Duration::ZERO);
+        assert_eq!(gather_for(8, ms(1)), Duration::ZERO);
+        assert_eq!(gather_for(8, ms(6)), Duration::from_micros(1500));
+        assert_eq!(gather_for(8, ms(100)), ms(2));
     }
 }

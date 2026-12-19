@@ -25,6 +25,7 @@ pub(crate) enum Op {
     /// A Work Process's turn: its hand-on with its Instances
     /// (`super::super::instance`).
     Turn(Box<Turn>),
+    IndexProcessLife(Vec<super::super::LifeIndex>, Option<u128>),
     /// A Message, its Journeys, the ones held, its Dead Message Queue entry
     /// and its audit record, in one batch, once by its Message.
     Publish(Box<Publication>),

@@ -56,6 +56,7 @@ pub(crate) enum Request {
     WriteJourney(JourneyRecord),
     ReadJourney(JourneyId),
     Claim(Claim, u64),
+    ClaimRead(u128, u64, Claim, u64, Option<u128>),
     Renew(Vec<Claim>, u64),
     Release(Claim),
     HandOn(HandOn),
@@ -67,6 +68,7 @@ pub(crate) enum Request {
     RemoveAdministration(AdministrationKind, u128),
     Publish(Box<Publication>),
     ReadHeld(u128, u64, u32),
+    ReadHeads(Vec<u128>, u32),
     ReadDead(u128, u64, u32),
     ReadDeadMessage(u128, MessageId),
     Replay(Box<Replay>),
@@ -87,6 +89,9 @@ pub(crate) enum Request {
     Turn(Box<Turn>),
     ReadInstance(u128),
     ReadInstanceKey(u128),
+    ReadInstanceFor(Vec<u128>, u128),
+    ReadProcessPopulation(u128, Option<u64>),
+    IndexProcessLife(Vec<super::LifeIndex>, Option<u128>),
     /// A secret set (`super::secret`).
     WriteSecret(Box<SecretRecord>),
     ReadSecret(SecretName),
@@ -604,6 +609,69 @@ mod tests {
         }
         for answer in [Answer::Stream(Some(record)), Answer::Stream(None)] {
             assert_eq!(Answer::from_bytes(&answer.bytes()).expect("read"), answer);
+        }
+    }
+
+    #[test]
+    fn an_instance_lookup_and_its_selected_record_cross_the_wire() {
+        for request in [
+            Request::ReadInstanceFor(vec![1, 2], 3),
+            Request::ReadInstanceFor(vec![], 3),
+            Request::ReadProcessPopulation(4, None),
+            Request::ReadProcessPopulation(4, Some(9)),
+            Request::IndexProcessLife(Vec::new(), Some(4)),
+            Request::IndexProcessLife(
+                vec![super::super::LifeIndex {
+                    instance: 9,
+                    over: 7,
+                    life: super::super::InstanceLife::default(),
+                }],
+                None,
+            ),
+        ] {
+            assert_eq!(
+                Request::from_bytes(&request.bytes()).expect("request"),
+                request
+            );
+        }
+        let record = super::super::InstanceRecord {
+            instance: 2,
+            work_process: "Orders".to_string(),
+            turns: 4,
+            ended: false,
+            body: vec![1, 2],
+            updated_unix_nanos: 7,
+        };
+        for answer in [
+            Answer::InstanceFor(3, None),
+            Answer::InstanceFor(2, Some(Box::new(record))),
+            Answer::ProcessPopulation(None),
+            Answer::ProcessPopulation(Some(Box::default())),
+        ] {
+            assert_eq!(Answer::from_bytes(&answer.bytes()).expect("answer"), answer);
+        }
+    }
+
+    #[test]
+    fn batched_head_requests_and_answers_cross_the_wire() {
+        for request in [
+            Request::ReadHeads(vec![], 0),
+            Request::ReadHeads(vec![1, 2, 1], 1),
+        ] {
+            assert_eq!(
+                Request::from_bytes(&request.bytes()).expect("request"),
+                request
+            );
+            let bytes = request.bytes();
+            for cut in 0..bytes.len() {
+                assert!(Request::from_bytes(&bytes[..cut]).is_err());
+            }
+        }
+        for answer in [
+            Answer::Heads(vec![]),
+            Answer::Heads(vec![HeldQueue::default()]),
+        ] {
+            assert_eq!(Answer::from_bytes(&answer.bytes()).expect("answer"), answer);
         }
     }
 

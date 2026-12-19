@@ -81,6 +81,28 @@ impl Request {
             48 => Self::ReadHop(cursor.u128_be()?),
             49 => Self::WriteCrossings(Vec::read(cursor)?),
             50 => Self::ReadCrossings,
+            51 => {
+                let keys = (0..cursor.u32_be()?)
+                    .map(|_| cursor.u128_be())
+                    .collect::<codec::Result<Vec<_>>>()?;
+                Self::ReadInstanceFor(keys, cursor.u128_be()?)
+            }
+            52 => Self::ReadHeads(field::read_many(cursor, Cursor::u128_be)?, cursor.u32_be()?),
+            53 => Self::ClaimRead(
+                cursor.u128_be()?,
+                cursor.u64_be()?,
+                Claim::read(cursor)?,
+                cursor.u64_be()?,
+                field::read_optional(cursor, Cursor::u128_be)?,
+            ),
+            54 => Self::ReadProcessPopulation(
+                cursor.u128_be()?,
+                field::read_optional(cursor, Cursor::u64_be)?,
+            ),
+            55 => Self::IndexProcessLife(
+                Vec::read(cursor)?,
+                field::read_optional(cursor, Cursor::u128_be)?,
+            ),
             other => return Err(CodecError::new(format!("no operation is numbered {other}"))),
         })
     }
@@ -233,6 +255,45 @@ impl Request {
             }
             Self::ReadCrossings => {
                 out.byte(50);
+            }
+            Self::ReadInstanceFor(keys, fallback) => {
+                out.byte(51);
+                out.u32_be(u32::try_from(keys.len()).unwrap_or(u32::MAX));
+                for key in keys {
+                    out.u128_be(*key);
+                }
+                out.u128_be(*fallback);
+            }
+            Self::ReadHeads(queues, most) => {
+                out.byte(52);
+                field::many(out, queues, |out, queue| {
+                    out.u128_be(*queue);
+                });
+                out.u32_be(*most);
+            }
+            Self::ClaimRead(queue, at, claim, lease, instance) => {
+                out.byte(53);
+                out.u128_be(*queue);
+                out.u64_be(*at);
+                claim.write(out);
+                out.u64_be(*lease);
+                field::optional(out, instance.as_ref(), |out, id| {
+                    out.u128_be(*id);
+                });
+            }
+            Self::ReadProcessPopulation(definition, day) => {
+                out.byte(54);
+                out.u128_be(*definition);
+                field::optional(out, day.as_ref(), |out, day| {
+                    out.u64_be(*day);
+                });
+            }
+            Self::IndexProcessLife(records, finish) => {
+                out.byte(55);
+                records.write(out);
+                field::optional(out, finish.as_ref(), |out, id| {
+                    out.u128_be(*id);
+                });
             }
             _ => {}
         }

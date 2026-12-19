@@ -44,6 +44,7 @@ pub struct Hooks {
     refused: Mutex<Option<Change>>,
     /// What the next scan that goes on from a key runs first, once.
     between: Mutex<Option<Between>>,
+    before_reopen: Mutex<Option<Between>>,
 }
 
 impl fmt::Debug for Hooks {
@@ -57,6 +58,11 @@ impl fmt::Debug for Hooks {
 }
 
 impl Hooks {
+    /// Run once when a planned stop prepares this engine for restart.
+    pub fn before_reopen(&self, action: impl FnOnce() + Send + 'static) {
+        *self.before_reopen.locked() = Some(Box::new(action));
+    }
+
     /// Every sync from now on waits until [`Hooks::release_syncs`].
     pub fn hold_syncs(&self) {
         *self.holding.locked() = true;
@@ -282,6 +288,14 @@ impl<E: Engine> Engine for Hooked<E> {
             "a panic once the write is in the engine, as told"
         );
         Ok(())
+    }
+
+    fn prepare_reopen(&self) -> Result<(), PersistError> {
+        let action = self.hooks.before_reopen.locked().take();
+        if let Some(action) = action {
+            action();
+        }
+        self.engine.prepare_reopen()
     }
 
     fn sync(&self) -> Result<(), PersistError> {

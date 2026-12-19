@@ -64,6 +64,8 @@ pub struct InstanceRecord {
 pub struct InstanceWrite {
     pub record: InstanceRecord,
     pub over: u64,
+    /// Compact lifecycle facts, committed with this conditional turn.
+    pub life: Option<super::InstanceLife>,
 }
 
 /// A key an Instance is correlated by, and the Instance it belongs to.
@@ -129,12 +131,14 @@ impl Form for InstanceWrite {
     fn write(&self, out: &mut Vec<u8>) {
         self.record.write(out);
         out.u64_be(self.over);
+        field::optional(out, self.life.as_ref(), |out, life| life.write(out));
     }
 
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         Ok(Self {
             record: InstanceRecord::read(cursor)?,
             over: cursor.u64_be()?,
+            life: field::read_optional(cursor, super::InstanceLife::read)?,
         })
     }
 }
@@ -205,6 +209,7 @@ pub(crate) fn write<R: Engine>(
     unkeyed: &[InstanceKey],
 ) -> Result<(), PersistError> {
     for write in writes {
+        super::lifecycle::record(store, batch, write)?;
         batch.record(INSTANCE, write.record.instance, &write.record);
     }
     for key in keys {
@@ -307,6 +312,7 @@ mod tests {
                 updated_unix_nanos: 11,
             },
             over: 2,
+            life: None,
         };
         assert_eq!(
             InstanceWrite::from_bytes(&write.bytes()).expect("reads"),

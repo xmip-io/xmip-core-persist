@@ -63,6 +63,7 @@ mod hold;
 mod hop;
 mod instance;
 mod kept_audit;
+mod lifecycle;
 mod membership;
 mod monotonic_clock;
 mod origin;
@@ -76,6 +77,7 @@ mod secret;
 mod server;
 pub mod standby;
 mod stream;
+mod taken;
 mod watch;
 mod wire;
 
@@ -99,6 +101,7 @@ pub use hold::{Head, Held, HeldQueue, Hold, named};
 pub use hop::{Hop, HopRecord, Step, hop_id};
 pub use instance::{InstanceKey, InstanceRecord, InstanceWrite, Turn};
 pub use kept_audit::KeptAudit;
+pub use lifecycle::{Completions, DAY, InstanceLife, LifeIndex, LifeState, ProcessPopulation};
 pub use membership::MemberRecord;
 pub use publication::Publication;
 pub use query::{Ask, Query, Span};
@@ -111,6 +114,7 @@ pub use secret::{SecretEntry, SecretRecord, StoredSecrets};
 pub use server::{ALPN, HOLD, LISTENER, Peer, StorageServer};
 pub use standby::{Standing, StorageNode};
 pub use stream::{ChunkReader, Chunked, DIGEST, StreamDigest, StreamRecord};
+pub use taken::{ReadWork, ReadWorkError, Taken};
 pub use watch::{Moved, Position, UNWAITED, Waiter, Watched};
 
 use std::sync::Arc;
@@ -237,6 +241,18 @@ pub trait XmipStorage: Send + Sync {
     /// As [`XmipStorage::read_held`].
     fn read_head(&self, queue: u128, most: u32) -> Result<Head, PersistError>;
 
+    /// Read independent sequence heads in the requested order, in one remote call.
+    /// Each head retains the durability barrier of `read_head`.
+    ///
+    /// # Errors
+    /// Any requested head could not be read.
+    fn read_heads(&self, queues: &[u128], most: u32) -> Result<Vec<Head>, PersistError> {
+        queues
+            .iter()
+            .map(|queue| self.read_head(*queue, most))
+            .collect()
+    }
+
     /// `queue`'s index of failed Messages ([`Failed`]), read as `read_held` reads a queue.
     ///
     /// # Errors
@@ -349,6 +365,23 @@ pub trait XmipStorage: Send + Sync {
         lease: Duration,
     ) -> Result<Option<Claim>, PersistError>;
 
+    /// Batch a durable claim and dependent reads, retaining each operation's
+    /// boundary. A subsequent read error stays beside the claim in `Taken`;
+    /// the caller must still settle or release that claim.
+    ///
+    /// # Errors
+    /// The claim could not be answered. No read is attempted without a claim.
+    fn claim_read(
+        &self,
+        queue: u128,
+        at: u64,
+        claim: (JourneyId, &str, u128),
+        lease: Duration,
+        instance: Option<u128>,
+    ) -> Result<Option<Box<Taken>>, PersistError> {
+        taken::take(self, queue, at, claim, lease, instance)
+    }
+
     /// [`XmipStorage::claim`] answered once decided and readable, before
     /// its sync, with when it is durable ([`Durable`]): a send under it lets
     /// its far end see nothing before that, and abandons what it prepared
@@ -428,6 +461,36 @@ pub trait XmipStorage: Send + Sync {
     /// When it cannot be read.
     fn read_instance(&self, instance: u128) -> Result<Option<InstanceRecord>, PersistError>;
 
+    /// The durable lifecycle population of one configured Work Process.
+    /// `day` attaches the thirty UTC days ending there; None reads totals alone.
+    /// None means no lifecycle projection has been established.
+    ///
+    /// # Errors
+    /// When Storage cannot answer or authenticate the record.
+    fn read_process_population(
+        &self,
+        _definition: u128,
+        _day: Option<u64>,
+    ) -> Result<Option<ProcessPopulation>, PersistError> {
+        Ok(None)
+    }
+
+    /// Recover compact facts from retained Instances at the versions read. A
+    /// completed migration may seal current-population coverage. This changes
+    /// no Instance body, turn, correlation or business outcome.
+    ///
+    /// # Errors
+    /// When Storage cannot write or the supplied facts are inconsistent.
+    fn index_process_life(
+        &self,
+        _records: &[LifeIndex],
+        _finish: Option<u128>,
+    ) -> Result<bool, PersistError> {
+        Err(record::malformed(
+            "lifecycle backfill is not supported by this Storage",
+        ))
+    }
+
     /// The Instance the correlation key `correlation` belongs to, where one
     /// does.
     ///
@@ -435,6 +498,28 @@ pub trait XmipStorage: Send + Sync {
     ///
     /// When it cannot be read.
     fn read_instance_key(&self, correlation: u128) -> Result<Option<u128>, PersistError>;
+
+    /// Find the first correlated Instance, or `fallback`, with its record.
+    /// A remote Storage node answers the dependent lookups in one request.
+    /// The turn still compares the Instance version and keys when written.
+    ///
+    /// # Errors
+    /// When a key or the selected record cannot be read.
+    fn read_instance_for(
+        &self,
+        correlations: &[u128],
+        fallback: u128,
+    ) -> Result<(u128, Option<InstanceRecord>), PersistError> {
+        for correlation in correlations {
+            if let Some(instance) = self.read_instance_key(*correlation)? {
+                return self
+                    .read_instance(instance)
+                    .map(|record| (instance, record));
+            }
+        }
+        self.read_instance(fallback)
+            .map(|record| (fallback, record))
+    }
 
     /// The step a Message took kept as `hop` (`hop`), where the Ledger
     /// keeps one: what [`Ask::HopsOf`] and [`Ask::HopsAt`] find.

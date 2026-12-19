@@ -21,9 +21,10 @@ pub(super) struct Node {
     pub(super) idle: Mutex<Vec<Connection>>,
     /// How many of its connections requests use now.
     asking: AtomicUsize,
-    /// The most connections to it held at once, used and idle: as many as
-    /// a client keeps to a standby, so none of its threads opens one as the
-    /// standby succeeds (open problem 142).
+    /// At most one standby preparation can borrow this idle pool.
+    reaching: AtomicBool,
+    /// Only simultaneous requests create demand. Counting idle connections
+    /// feeds standby preparation back into the next primary's high-water mark.
     most: AtomicUsize,
     /// Until when, on the client's monotonic reading.
     passed_over: Mutex<Option<i128>>,
@@ -50,6 +51,7 @@ impl Node {
             host: host.trim_prefix('[').trim_suffix(']').to_string(),
             idle: Mutex::new(Vec::new()),
             asking: AtomicUsize::new(0),
+            reaching: AtomicBool::new(false),
             most: AtomicUsize::new(0),
             passed_over: Mutex::new(None),
             standby: AtomicBool::new(false),
@@ -57,19 +59,26 @@ impl Node {
         })
     }
 
-    /// A request's use of a connection to it begun, counted beside those
-    /// in use and idle until it ends.
+    /// Count the request until its exchange ends.
     pub(super) fn asking(&self) -> Asking<'_> {
         let asking = self.asking.fetch_add(1, Ordering::Relaxed) + 1;
-        let held = asking + self.idle.locked().len();
-        self.most.fetch_max(held, Ordering::Relaxed);
+        self.most.fetch_max(asking, Ordering::Relaxed);
         let ended: fn(&Self) = |node| {
             node.asking.fetch_sub(1, Ordering::Relaxed);
         };
         DropGuard::new(self, ended)
     }
 
-    /// The most connections to it held at once.
+    /// Borrow the idle pool for a single background refresh.
+    pub(super) fn refreshing(&self) -> Option<Asking<'_>> {
+        if self.reaching.swap(true, Ordering::Acquire) {
+            return None;
+        }
+        let done: fn(&Self) = |node| node.reaching.store(false, Ordering::Release);
+        Some(DropGuard::new(self, done))
+    }
+
+    /// The most simultaneous requests, excluding idle connections.
     pub(super) fn most(&self) -> usize {
         self.most.load(Ordering::Relaxed)
     }
@@ -102,18 +111,49 @@ impl Node {
     /// it did not answer.
     pub(super) fn answered<T>(&self, asked: &Result<T, Asked>, pass_over: Duration, now: i128) {
         let (answered, standby, said) = match asked {
-            Ok(_) => (true, false, "answered".to_string()),
-            Err(Asked::Standby(said)) => (false, true, said.clone()),
-            Err(Asked::Failed(said)) => (false, self.standby.load(Ordering::Relaxed), said.clone()),
+            Ok(_) => (true, false, "answered"),
+            Err(Asked::Standby(said)) => (false, true, said.as_str()),
+            Err(Asked::Failed(said)) => {
+                (false, self.standby.load(Ordering::Relaxed), said.as_str())
+            }
         };
         self.standby.store(standby, Ordering::Relaxed);
         *self.passed_over.locked() = (!answered).then(|| now.saturating_add(nanos(pass_over)));
-        *self.last.locked() = Some(Reached {
+        let mut last = self.last.locked();
+        let reached = last.get_or_insert_with(|| Reached {
             address: self.address.clone(),
             answered,
             standby,
-            said,
+            said: String::new(),
             at: now,
         });
+        reached.answered = answered;
+        reached.standby = standby;
+        reached.at = now;
+        if reached.said != said {
+            reached.said.clear();
+            reached.said.push_str(said);
+        }
+        drop(last);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Node;
+
+    #[test]
+    fn one_refresh_at_a_time_and_only_requests_set_the_target() {
+        let node = Node::listed("127.0.0.1:1234").expect("address");
+        let refresh = node.refreshing().expect("first refresh");
+        assert!(node.refreshing().is_none());
+        assert_eq!(node.most(), 0);
+        let first = node.asking();
+        let second = node.asking();
+        assert_eq!(node.most(), 2);
+        drop((first, second, refresh));
+        assert!(node.refreshing().is_some());
+        let _one = node.asking();
+        assert_eq!(node.most(), 2);
     }
 }

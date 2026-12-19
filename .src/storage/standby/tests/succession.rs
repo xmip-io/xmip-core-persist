@@ -10,7 +10,8 @@
 //! whole: the outcome is held here, its time by the timing program
 //! (`tests/measured/succession.rs`).
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
 
 use super::*;
 
@@ -18,16 +19,16 @@ use super::*;
 type Answered = Vec<(u128, Instant)>;
 
 /// A node writing all along on a client of its own, from Journey 20 000 on,
-/// while `going`, counting each write answered in `count`: each, and when.
+/// until stopped, counting each write answered in `count`: each, and when.
 fn writing(
     (listed, authority): (&[String], &Authority),
-    (going, count): (Arc<AtomicBool>, Arc<AtomicUsize>),
+    (stop, count): (mpsc::Receiver<()>, Arc<AtomicUsize>),
 ) -> std::thread::JoinHandle<Answered> {
     let client = client(listed, authority);
     std::thread::spawn(move || {
         let mut answered = Vec::new();
         for number in 20_000.. {
-            if !going.load(Ordering::SeqCst) {
+            if !matches!(stop.try_recv(), Err(mpsc::TryRecvError::Empty)) {
                 break;
             }
             if client.write_journey(&journey(number, b"along")).is_ok() {
@@ -77,22 +78,18 @@ fn a_rolling_restart_stopping_each_primary_in_order_writes_on_and_copies_neither
     let authority = Authority::new();
     let (bound, listed) = listeners(2);
     let owns = [Own::new(), Own::new()];
-    let started = both_started([&owns[0], &owns[1]], (bound, &listed), &authority);
+    let started = settled(
+        [&owns[0], &owns[1]],
+        (bound, &listed),
+        (&authority, peer_timings()),
+        100,
+    );
     let mut nodes = started.map(Some);
     let client = client(&listed, &authority);
-    for number in 0..100 {
-        client
-            .write_journey(&journey(number, b"before"))
-            .expect("written");
-    }
-    let (going, count) = (
-        Arc::new(AtomicBool::new(true)),
-        Arc::new(AtomicUsize::new(0)),
-    );
-    let along = writing(
-        (&listed, &authority),
-        (Arc::clone(&going), Arc::clone(&count)),
-    );
+    // Closing the channel on a failed assertion stops the writer too.
+    let (stop, writing_until) = mpsc::channel();
+    let count = Arc::new(AtomicUsize::new(0));
+    let along = writing((&listed, &authority), (writing_until, Arc::clone(&count)));
     let mut stops = Vec::new();
     for (round, primary) in [0, 1].into_iter().enumerate() {
         let (node, server) = nodes[primary].take().expect("running");
@@ -125,7 +122,7 @@ fn a_rolling_restart_stopping_each_primary_in_order_writes_on_and_copies_neither
 
         // Back, it follows its successor on from where it stopped, handed
         // no whole copy.
-        nodes[primary] = Some(again(&owns[primary], (&listed, primary), &authority));
+        nodes[primary] = Some(rejoined(&owns[primary], (&listed, primary), &authority));
         let back = Arc::clone(&nodes[primary].as_ref().expect("running").0);
         let follows = || following(&back) && successor.followers().len() == 1;
         assert!(
@@ -138,7 +135,7 @@ fn a_rolling_restart_stopping_each_primary_in_order_writes_on_and_copies_neither
         assert_eq!(handed[0].entries, 0, "copied whole: {handed:?}");
     }
     assert!(written_more(&count, 20), "writes go on after the last stop");
-    going.store(false, Ordering::SeqCst);
+    drop(stop);
     let answered = along.join().expect("written along");
     let gaps: Vec<Duration> = stops
         .iter()
@@ -169,7 +166,7 @@ fn of_three_storage_nodes_the_standby_not_named_follows_the_one_succeeding() {
     let nodes: Vec<(Arc<StorageNode>, StorageServer)> = bound
         .into_iter()
         .zip(&owns)
-        .map(|(listener, own)| served(own, (listener, &listed), &authority))
+        .map(|(listener, own)| served_by(own, (listener, &listed), &authority, peer_timings()))
         .collect();
     for (node, _) in &nodes {
         node.start(Duration::from_secs(5)).expect("started");

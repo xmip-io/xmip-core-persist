@@ -57,6 +57,8 @@ struct Told {
     /// What ends the wait under way at its Storage node, where it was asked
     /// over the wire.
     ending: Option<Ending>,
+    #[cfg(test)]
+    listed: Option<std::sync::mpsc::Sender<()>>,
 }
 
 impl Told {
@@ -182,6 +184,14 @@ impl Waiter {
         self.told.locked()
     }
 
+    /// Notify the test once the next wait has read its starting positions.
+    #[cfg(test)]
+    pub(super) fn when_listed(&self) -> std::sync::mpsc::Receiver<()> {
+        let (listed, notice) = std::sync::mpsc::channel();
+        self.lock().listed = Some(listed);
+        notice
+    }
+
     /// A wait begins: nothing told of it yet. A renewal since its caller
     /// asked stays, and ends it.
     pub(super) fn begin(&self) {
@@ -231,6 +241,12 @@ impl Waiter {
         until: Option<Instant>,
     ) -> Result<Vec<Position>, PersistError> {
         let mut told = self.lock();
+        #[cfg(test)]
+        if let Some(listed) = told.listed.take() {
+            listed
+                .send(())
+                .map_err(|error| PersistError::engine("wait registration", error))?;
+        }
         loop {
             if let Some(reason) = told.refused.take() {
                 return Err(PersistError::Standby { reason });

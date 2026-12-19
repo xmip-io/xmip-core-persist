@@ -56,7 +56,6 @@
 //! primary's one list, told through the waits it asks (`standbys`; open
 //! problem 95), never from what a standby said when last asked.
 
-use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -69,19 +68,25 @@ use super::wire::{self, Answer, Request};
 use crate::PersistError;
 
 mod ahead;
+mod chunk;
 mod claimed;
 mod connected;
 mod expected;
 mod held;
+mod instance;
 mod node;
 mod operations;
+mod order;
+mod records;
 mod standbys;
 mod statement;
+mod taken;
 mod waiting;
 
 pub use statement::statement;
 
 use node::Node;
+use order::Order;
 
 type Connection = tls::Guarded;
 
@@ -256,19 +261,22 @@ impl StorageClient {
     /// round robin, one that said it is a standby after those that did
     /// not, and one that did not answer lately last.
     fn turn(&self) -> impl Iterator<Item = usize> {
+        self.order().map(|(index, _)| index)
+    }
+
+    fn order(&self) -> Order {
+        if let Some(index) = self.pinned {
+            return Order::pinned(index);
+        }
         let now = self.clock.monotonic_nanos();
-        let order: Vec<usize> = self.rotation.turn(self.nodes.len()).collect();
-        let rank = |index: &usize| {
-            let node = &self.nodes[*index];
+        Order::ranked(self.rotation.turn(self.nodes.len()), |index| {
+            let node = &self.nodes[index];
             match (node.passed_over(now), node.standby.load(Ordering::Relaxed)) {
                 (false, false) => 0,
                 (false, true) => 1,
                 (true, _) => 2,
             }
-        };
-        let mut ranked = order;
-        ranked.sort_by_key(rank);
-        ranked.into_iter()
+        })
     }
 
     /// `request` asked of the next Storage node, and of each after it in
@@ -295,14 +303,14 @@ impl StorageClient {
         }
         let mut failures = Vec::new();
         let mut order = self.order();
-        while let Some((index, first)) = order.pop_front() {
+        while let Some((index, first)) = order.next() {
             let node = &self.nodes[index];
             let asked = asking(index);
             node.answered(&asked, self.pass_over, self.clock.monotonic_nanos());
             match asked {
                 Ok(answer) => return Ok(answer),
                 Err(failure) => {
-                    again(&mut order, (index, first), &failure);
+                    order.again(index, first, &failure);
                     failures.push(format!("{}: {failure}", node.address));
                 }
             }
@@ -311,25 +319,6 @@ impl StorageClient {
             "no Storage node answered: {}",
             failures.join("; ")
         )))
-    }
-
-    /// The Storage nodes in the order a request asks them (`turn`), each
-    /// marked as asked the first time.
-    fn order(&self) -> VecDeque<(usize, bool)> {
-        self.turn().map(|index| (index, true)).collect()
-    }
-}
-
-/// A Storage node asked the first time, `first`, at `index` of `order`,
-/// that said it is a standby asked once more after every other: a primary
-/// stopping in order refuses what it is asked once it has handed over, and
-/// its successor holds what it is asked from then until it serves
-/// (`standby::succession`), so a request asked across the hand-over is
-/// answered, never failed, whichever of them it asked first (open problem
-/// 139; ADR-0056, amendment 2026-11-24).
-fn again(order: &mut VecDeque<(usize, bool)>, (index, first): (usize, bool), failure: &Asked) {
-    if first && matches!(failure, Asked::Standby(_)) {
-        order.push_back((index, false));
     }
 }
 
@@ -672,6 +661,22 @@ mod tests {
 
         fn read_instance_key(&self, correlation: u128) -> Result<Option<u128>, PersistError> {
             self.beneath.read_instance_key(correlation)
+        }
+
+        fn index_process_life(
+            &self,
+            records: &[crate::storage::LifeIndex],
+            finish: Option<u128>,
+        ) -> Result<bool, PersistError> {
+            self.beneath.index_process_life(records, finish)
+        }
+
+        fn read_process_population(
+            &self,
+            definition: u128,
+            day: Option<u64>,
+        ) -> Result<Option<crate::storage::ProcessPopulation>, PersistError> {
+            self.beneath.read_process_population(definition, day)
         }
 
         fn read_hop(&self, hop: u128) -> Result<Option<crate::storage::HopRecord>, PersistError> {

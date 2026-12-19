@@ -79,7 +79,7 @@ fn writing(
     std::thread::spawn(move || {
         let mut answered = Vec::new();
         for number in 10_000.. {
-            if stop.try_recv().is_ok() {
+            if !matches!(stop.try_recv(), Err(mpsc::TryRecvError::Empty)) {
                 break;
             }
             let _open = gate.locked();
@@ -100,11 +100,16 @@ fn rolled(first: usize, meets: Meets) {
     let mut owns = [Own::new(), Own::new()];
     // The one the first restarted is copied from: the other.
     owns[1 - first].engines[0] = Arc::new(Hooked::new(Memory::default(), &hooks));
-    let [one, two] = both_started([&owns[0], &owns[1]], (bound, &listed), &authority);
-    assert!(one.0.is_primary(), "{} / {}", one.0.said(), two.0.said());
+    // Begin with both peers connected and all initial writes replicated.
+    // The restart, not an incomplete first bootstrap, is the fault here.
+    let [one, two] = settled(
+        [&owns[0], &owns[1]],
+        (bound, &listed),
+        (&authority, peer_timings()),
+        300,
+    );
     let mut nodes: [Running; 2] = [Some(one), Some(two)];
     let client = client(&listed, &authority);
-    written(&client, 0..300, b"before");
     let (stop_writing, gate) = (mpsc::channel(), Arc::new(Mutex::new(())));
     let along = writing((&listed, &authority), (stop_writing.1, Arc::clone(&gate)));
 
@@ -133,7 +138,7 @@ fn rolled(first: usize, meets: Meets) {
     if closed.is_some() {
         held_between_pages(&hooks, entered.0, go.1);
     }
-    nodes[first] = Some(again(&owns[first], (&listed, first), &authority));
+    nodes[first] = Some(rejoined(&owns[first], (&listed, first), &authority));
     let (restarted, other) = (running(&nodes, first), running(&nodes, 1 - first));
     if meets == Meets::Following {
         let held = other.standing().held();
@@ -176,7 +181,7 @@ fn rolled(first: usize, meets: Meets) {
         .expect("the page held should be waiting to go on");
     server.stop();
     hooks.fail_scans(false);
-    nodes[1 - first] = Some(again(&owns[1 - first], (&listed, 1 - first), &authority));
+    nodes[1 - first] = Some(rejoined(&owns[1 - first], (&listed, 1 - first), &authority));
     let (one, two) = (running(&nodes, 0), running(&nodes, 1));
 
     // One primary, the other a standby of it, and writes accepted.
@@ -258,8 +263,8 @@ fn one_turning_ready_as_its_peer_is_promoted_leaves_one_primary_of_the_epoch() {
     let first = bound.pop().expect("one");
     // Neither settles on its own: the test takes their turns, in the race's
     // order.
-    let (back, back_server) = served(&owns[0], (first, &listed), &authority);
-    let (other, other_server) = served(&owns[1], (second, &listed), &authority);
+    let (back, back_server) = served_by(&owns[0], (first, &listed), &authority, peer_timings());
+    let (other, other_server) = served_by(&owns[1], (second, &listed), &authority, peer_timings());
     // Back as a former primary is, holding no history's writes; the other
     // catching up on a whole copy that holds more.
     other.copies.restart(7, [40, 1, 1]);
@@ -269,8 +274,10 @@ fn one_turning_ready_as_its_peer_is_promoted_leaves_one_primary_of_the_epoch() {
     };
     other.bootstrapped(catching_up, &[]).expect("kept");
     let back_saw = back.standings();
+    assert_eq!(back_saw.len(), 2, "the returning node must see both peers");
     other.bootstrapped(Bootstrap::Ready, &[]).expect("kept");
     let other_saw = other.standings();
+    assert_eq!(other_saw.len(), 2, "the ready node must see both peers");
     assert!(back.promoting(&back_saw, 0), "{}", back.said());
     assert!(other.promoting(&other_saw, 0), "{}", other.said());
     let primaries = [&back, &other]

@@ -43,16 +43,13 @@ fn waiting(
     bound: Duration,
     waiter: &Arc<Waiter>,
 ) -> JoinHandle<Result<Vec<Moved>, PersistError>> {
-    let before = Arc::strong_count(waiter);
+    let listed = waiter.when_listed();
     let (node, held) = (Arc::clone(node), Arc::clone(waiter));
     let waiting = thread::spawn(move || node.wait_queues(&seen, (bound, 0), &held));
-    // Listed: held by the thread, and by the node in its list and its
-    // listing.
-    let deadline = Instant::now() + LONG;
-    while Arc::strong_count(waiter) < before + 3 {
-        assert!(Instant::now() < deadline, "never listed");
-        thread::yield_now();
-    }
+    // A reference count can change twice before this thread runs again.
+    listed
+        .recv_timeout(Duration::from_secs(5))
+        .expect("waiter did not finish registering");
     waiting
 }
 

@@ -1,5 +1,13 @@
 # xmip-core-persist
 
+Work Process turns also commit compact lifecycle facts and materialized population
+counts atomically. Completed counts and UTC-day elapsed-duration statistics survive
+cleanup of detailed Instance bodies. Reads use bounded point lookups, not a scan of
+Instance bodies. Background backfill can recover retained facts at their exact
+turns, without changing business state. Older populations without proven
+configuration ownership remain incomplete; already-deleted history cannot be
+reconstructed (problem 674; ADR-0066, amendment 2026-12-17).
+
 Durable state: everything Xmip keeps of its own, encrypted in one layer
 above every engine (ADR-0063 clause 2), and Xmip Storage, the doorway every
 node reaches it through. Every record the runtime keeps — a Stream's
@@ -53,6 +61,29 @@ never text. Every error is a `PersistError`.
 declaring the Storage role and called by every other node, never a database
 directly (`runtime-model.md` section 3, `deployment-model.md` sections 3, 7
 and 9).
+
+`read_instance_for` selects the first mapped correlation key, or the supplied
+fallback Instance identifier, and returns that identifier and its record in one
+request. Conditional turn writes still validate versions and key ownership; this
+read does not reserve an Instance. The Storage client uses request opcode 51 and
+answer opcode 36. Rebuild Storage servers and clients together; update Storage
+servers before clients that issue this request. There is no on-disk schema change.
+Operation-specific Storage policies must allow `read_instance_for` for Work
+Process nodes; policies admitting all Storage reads already cover it.
+
+`read_heads` reads independent sequence heads in request order, retaining every
+head's disk barrier. The client batches them into request 52 / answer 37; the
+server waits for each pending barrier before replying. This is a batch of reads,
+not an atomic multi-queue snapshot. Policies naming individual read operations
+must also allow `read_heads`; update servers before these clients too.
+
+`claim_read` batches a durable claim, its claimed records and an optional fallback
+Instance read into request 53 / answer 38. Each operation retains its own boundary;
+this is not a transaction spanning the reads. The server admits every primitive
+(`claim`, `read_claimed`, and, if requested, `read_instance_for`) before claiming.
+A read error or panic returns the successful claim beside that outcome, so its
+caller can release it or fail its Journey through the existing handling. A refused
+claim performs no reads. Update Storage servers before clients using this packet.
 
 - **`XmipStorage`** — the operations, once: write and read a Stream chunk, a
   Message, a Journey; `publish` a receive's Publication — its Message, the

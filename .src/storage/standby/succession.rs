@@ -137,6 +137,16 @@ impl StorageNode {
         self.notify_settled();
         if synced {
             self.keep_positions();
+            // The successor can serve now. Finish the old primary's tables
+            // during its planned stop so reopening need not replay a full log.
+            if drained {
+                for engine in &self.engines {
+                    if let Err(error) = engine.prepare_reopen() {
+                        let previous = self.said();
+                        self.told(&format!("{previous}; restart preparation failed: {error}"));
+                    }
+                }
+            }
         }
         let finding = self.finding.locked().take();
         if let Some(thread) = finding {

@@ -70,6 +70,10 @@ type ByPlace = PlaceMap<Option<Vec<u8>>>;
 const ROOM: usize = 32;
 
 impl Batch<'_> {
+    /// Storage's timestamp for this atomic write, including lifecycle capture.
+    pub(crate) const fn timestamp(&self) -> u64 {
+        self.now
+    }
     /// A batch with nothing in it yet, over what is written, decided at
     /// `now`, Xmip Storage's clock as a column keeps it: every record it
     /// reads read from the store.

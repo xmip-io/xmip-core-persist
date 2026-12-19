@@ -30,6 +30,33 @@ fn on_a_stalled_disk(
 }
 
 #[test]
+fn the_successor_serves_before_the_old_primary_finishes_preparing_for_restart() {
+    let authority = Authority::new();
+    let (bound, listed) = listeners(2);
+    let mut first = Own::new();
+    let disk = Arc::new(Hooks::default());
+    first.engines[0] = Arc::new(Hooked::new(Memory::default(), &disk));
+    let (_, [(one, one_server), (two, two_server)]) =
+        on_a_stalled_disk(&first, (bound, &listed), (&authority, [peer_timings(); 2]));
+    let successor = Arc::clone(&two);
+    let (observed, result) = std::sync::mpsc::channel();
+    disk.before_reopen(move || {
+        let serving = until(Duration::from_secs(5), || successor.is_primary());
+        observed.send(serving).expect("report promotion");
+    });
+    one.stop();
+    assert!(
+        result.try_recv().expect("prepared for restart"),
+        "{} / {}",
+        one.said(),
+        two.said()
+    );
+    one_server.stop();
+    two.stop();
+    two_server.stop();
+}
+
+#[test]
 fn a_successor_heard_keeping_its_epoch_past_the_silence_is_acknowledged_and_promoted() {
     let authority = Authority::new();
     let (bound, listed) = listeners(2);
@@ -92,9 +119,12 @@ fn a_successor_silent_past_the_silence_as_it_keeps_its_epoch_leaves_one_primary_
     // The successor says it is keeping its epoch less often than its
     // primary's silence: to its primary it is silent, as one paused or cut
     // off is.
+    // Only the original primary should time out. Give ordinary peer
+    // queries the fixture's connection budget on a busy test host.
+    let peer = peer_timings();
     let silent = Timings {
         beat: timings().silence * 2,
-        ..timings()
+        ..peer
     };
     let (disk, [(one, one_server), (two, two_server)]) =
         on_a_stalled_disk(&first, (bound, &listed), (&authority, [timings(), silent]));
@@ -104,17 +134,27 @@ fn a_successor_silent_past_the_silence_as_it_keeps_its_epoch_leaves_one_primary_
     // it: its primary's stop waits that long for its answer, and ends
     // without it.
     disk.hold_writes();
-    one.stop();
+    let stopping = {
+        let one = Arc::clone(&one);
+        std::thread::spawn(move || one.stop())
+    };
+    // Observe the blocked epoch write before closing the old server.
+    let held = disk.write_held(Duration::from_secs(5));
+    stopping.join().expect("stopped");
     one_server.stop();
     assert!(
-        disk.write_held(Duration::from_secs(5)),
-        "the successor keeps its epoch"
+        held,
+        "epoch write never began: {} / {}",
+        one.said(),
+        two.said()
     );
     assert!(one.said().contains("did not answer"), "{}", one.said());
 
     // The former primary back, first listed, holding as many writes as its
     // successor, which has not kept the next epoch yet: promoted in it.
-    let (back, back_server) = again(&first, (&listed, 0), &authority);
+    // A second timeout during the election would consume another epoch
+    // and no longer exercise competing claims for the same one.
+    let (back, back_server) = rejoined(&first, (&listed, 0), &authority);
     assert!(
         until(Duration::from_secs(5), || back.is_primary()),
         "{} / {}",
@@ -246,7 +286,7 @@ fn a_write_asked_while_the_primary_drains_is_answered_by_its_successor() {
     let [(one, one_server), (two, two_server)] = settled(
         [&Own::new(), &Own::new()],
         (bound, &listed),
-        (&authority, timings()),
+        (&authority, peer_timings()),
         5,
     );
     let client = client(&listed, &authority);

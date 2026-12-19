@@ -96,6 +96,16 @@ pub trait Engine: Send + Sync {
         Ok(())
     }
 
+    /// Reduce replay on a planned restart after the last durable write.
+    /// Optional maintenance only. An engine can always recover without it.
+    ///
+    /// # Errors
+    ///
+    /// Return the maintenance failure without changing the commit outcome.
+    fn prepare_reopen(&self) -> Result<(), PersistError> {
+        Ok(())
+    }
+
     /// Up to `most` keys and their values from `first` to `last`, both
     /// included, in the order of their bytes — or the reverse, the last
     /// first, where `reverse`.
@@ -224,6 +234,10 @@ macro_rules! beneath {
 
             fn sync(&self) -> Result<(), PersistError> {
                 (**self).sync()
+            }
+
+            fn prepare_reopen(&self) -> Result<(), PersistError> {
+                (**self).prepare_reopen()
             }
 
             fn scan(

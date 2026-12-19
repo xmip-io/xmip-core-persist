@@ -51,6 +51,7 @@ mod held;
 mod keeper;
 mod membership;
 mod opened;
+mod records;
 mod searched;
 mod secrets;
 mod shown;
@@ -107,14 +108,6 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
     /// left it (`super::watch`): its `[tuning] storage_unwaited`.
     pub fn keep_unwaited(&self, most: usize) {
         self.watch.keep_unwaited(most);
-    }
-
-    fn read<T: Form>(&self, kind: &str, key: &[u8]) -> Result<Option<T>, PersistError> {
-        self.runtime
-            .get(kind, key)?
-            .map(|bytes| T::from_bytes(&bytes))
-            .transpose()
-            .map_err(PersistError::from)
     }
 }
 
@@ -276,6 +269,22 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
         super::instance::read_instance(&self.runtime, instance)
     }
 
+    fn read_process_population(
+        &self,
+        definition: u128,
+        day: Option<u64>,
+    ) -> Result<Option<super::ProcessPopulation>, PersistError> {
+        super::lifecycle::read(&self.runtime, definition, day)
+    }
+
+    fn index_process_life(
+        &self,
+        records: &[super::LifeIndex],
+        finish: Option<u128>,
+    ) -> Result<bool, PersistError> {
+        self.yes(Op::IndexProcessLife(records.to_vec(), finish))
+    }
+
     fn read_instance_key(&self, correlation: u128) -> Result<Option<u128>, PersistError> {
         super::instance::read_instance_key(&self.runtime, correlation)
     }
@@ -385,6 +394,7 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
 
 #[cfg(test)]
 mod tests {
+    mod lifecycle;
     use super::*;
     use crate::fixture::Memory;
     use crate::storage::columns::KEPT_AUDIT;
@@ -1155,6 +1165,7 @@ mod tests {
             instances: vec![InstanceWrite {
                 record: instance(turns),
                 over: turns - 1,
+                life: None,
             }],
             keys: vec![InstanceKey {
                 key: 50,
@@ -1167,6 +1178,18 @@ mod tests {
                 .expect("turned")
         );
         assert_eq!(node.read_instance(40).expect("read"), Some(instance(1)));
+        assert_eq!(
+            node.read_instance_for(&[999, 50], 77).expect("selected"),
+            (40, Some(instance(1)))
+        );
+        assert_eq!(
+            node.read_instance_for(&[999], 40).expect("fallback"),
+            (40, Some(instance(1)))
+        );
+        assert_eq!(
+            node.read_instance_for(&[], 77).expect("not found"),
+            (77, None)
+        );
         assert_eq!(node.read_instance_key(50).expect("read"), Some(40));
         let of = |work_process: &str| {
             let query = Query {
@@ -1219,6 +1242,7 @@ mod tests {
                     updated_unix_nanos: 0,
                 },
                 over: 0,
+                life: None,
             }],
             keys: vec![InstanceKey { key: 50, instance }],
             unkeyed: Vec::new(),

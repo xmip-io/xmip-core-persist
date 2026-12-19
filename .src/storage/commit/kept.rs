@@ -139,6 +139,9 @@ fn keeps(kind: &str) -> bool {
         DEAD_PLACES,
         instance::INSTANCE,
         instance::INSTANCE_KEY,
+        super::super::lifecycle::kept::LIFE,
+        super::super::lifecycle::kept::POPULATION,
+        super::super::lifecycle::kept::COMPLETIONS,
     ]
     .into_iter()
     .chain(queue(failed::KINDS))

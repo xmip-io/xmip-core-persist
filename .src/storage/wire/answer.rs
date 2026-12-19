@@ -93,6 +93,10 @@ pub(crate) enum Answer {
     Hop(Option<Box<HopRecord>>),
     /// Every crossing record, in their order (`super::super::crossing`).
     Crossings(Vec<CrossingRecord>),
+    InstanceFor(u128, Option<Box<InstanceRecord>>),
+    Heads(Vec<HeldQueue>),
+    Taken(Option<Box<super::super::Taken>>),
+    ProcessPopulation(Option<Box<super::super::ProcessPopulation>>),
 }
 
 impl Answer {
@@ -160,6 +164,23 @@ impl Answer {
             Self::Crossings(crossings) => {
                 out.byte(35);
                 crossings.write(out);
+            }
+            Self::InstanceFor(id, record) => {
+                out.byte(36);
+                out.u128_be(*id);
+                write_optional(out, record.as_ref());
+            }
+            Self::Heads(heads) => {
+                out.byte(37);
+                heads.write(out);
+            }
+            Self::Taken(taken) => {
+                out.byte(38);
+                write_optional(out, taken.as_ref());
+            }
+            Self::ProcessPopulation(population) => {
+                out.byte(39);
+                write_optional(out, population.as_ref());
             }
             _ => {}
         }
@@ -327,6 +348,10 @@ impl Form for Answer {
             33 => Self::Standbys(Vec::read(cursor)?),
             34 => Self::Hop(read_optional(cursor)?),
             35 => Self::Crossings(Vec::read(cursor)?),
+            36 => Self::InstanceFor(cursor.u128_be()?, read_optional(cursor)?),
+            37 => Self::Heads(Vec::read(cursor)?),
+            38 => Self::Taken(read_optional(cursor)?),
+            39 => Self::ProcessPopulation(read_optional(cursor)?),
             other => return Err(CodecError::new(format!("no answer is numbered {other}"))),
         })
     }

@@ -46,7 +46,7 @@ const fn versions(database: Database) -> Table {
 }
 
 /// Every table, in the order the scripts make them.
-pub const TABLES: [Table; 31] = [
+pub const TABLES: [Table; 34] = [
     versions(Database::Runtime),
     Table {
         database: Database::Runtime,
@@ -242,6 +242,9 @@ pub const TABLES: [Table; 31] = [
     },
     INSTANCE_TABLE,
     INSTANCE_KEY_TABLE,
+    super::lifecycle::LIFE,
+    super::lifecycle::POPULATION,
+    super::lifecycle::COMPLETIONS,
     HOP_TABLE,
     Table {
         database: Database::Runtime,

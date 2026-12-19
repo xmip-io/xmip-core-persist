@@ -5,6 +5,18 @@
 use super::Request;
 
 impl Request {
+    /// Authorize every primitive before a batched claim can mutate Storage.
+    pub(crate) fn operations(&self) -> [Option<(&'static str, &'static str)>; 3] {
+        match self {
+            Self::ClaimRead(.., instance) => [
+                Some(("write", "claim")),
+                Some(("read", "read_claimed")),
+                instance.map(|_| ("read", "read_instance_for")),
+            ],
+            _ => [Some(self.operation()), None, None],
+        }
+    }
+
     /// What it does — `read` or `write` — and the operation, as the
     /// Storage plane's rules name it.
     pub(crate) const fn operation(&self) -> (&'static str, &'static str) {
@@ -17,6 +29,7 @@ impl Request {
             Self::ReadJourney(_) => ("read", "read_journey"),
             // A claim asked ahead of its sync is a claim, admitted as one.
             Self::Claim(..) | Self::ClaimAhead(..) => ("write", "claim"),
+            Self::ClaimRead(..) => ("write", "claim_read"),
             Self::Renew(..) => ("write", "renew"),
             Self::Release(_) => ("write", "release"),
             Self::HandOn(_) => ("write", "hand_on"),
@@ -29,6 +42,7 @@ impl Request {
             Self::Publish(_) => ("write", "publish"),
             Self::ReadHeld(..) => ("read", "read_held"),
             Self::ReadHead(..) => ("read", "read_head"),
+            Self::ReadHeads(..) => ("read", "read_heads"),
             Self::ReadDead(..) => ("read", "read_dead"),
             Self::ReadDeadMessage(..) => ("read", "read_dead_message"),
             Self::Replay(_) => ("write", "replay"),
@@ -43,6 +57,9 @@ impl Request {
             Self::Follow(_) => ("read", "follow"),
             Self::Turn(_) => ("write", "turn"),
             Self::ReadInstance(_) => ("read", "read_instance"),
+            Self::ReadInstanceFor(..) => ("read", "read_instance_for"),
+            Self::ReadProcessPopulation(..) => ("read", "read_process_population"),
+            Self::IndexProcessLife(..) => ("write", "index_process_life"),
             Self::ReadInstanceKey(_) => ("read", "read_instance_key"),
             Self::ReadHop(_) => ("read", "read_hop"),
             Self::WriteSecret(_) => ("write", "write_secret"),

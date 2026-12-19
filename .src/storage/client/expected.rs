@@ -11,6 +11,74 @@ use super::super::secret::SecretEntry;
 use super::super::wire::Answer;
 use crate::PersistError;
 
+/// A replay's result, kept by the Storage node.
+pub(super) fn replayed(answer: Answer) -> Result<super::super::Replayed, Answer> {
+    match answer {
+        Answer::Replayed(replayed) => Ok(replayed),
+        other => Err(other),
+    }
+}
+
+/// A stream's descriptor, including a kept audit stream.
+pub(super) fn stream(answer: Answer) -> Result<Option<super::super::StreamRecord>, Answer> {
+    match answer {
+        Answer::Stream(stream) => Ok(stream),
+        other => Err(other),
+    }
+}
+
+/// A kept audit chunk's bytes.
+pub(super) fn bytes(answer: Answer) -> Result<Option<Vec<u8>>, Answer> {
+    match answer {
+        Answer::Bytes(bytes) => Ok(bytes),
+        other => Err(other),
+    }
+}
+
+/// A typed administration record.
+pub(super) fn administration(
+    answer: Answer,
+) -> Result<Option<super::super::AdministrationRecord>, Answer> {
+    match answer {
+        Answer::Administration(record) => Ok(record),
+        other => Err(other),
+    }
+}
+
+/// A full lifecycle population, independently of any recent Instance window.
+pub(super) fn population(
+    answer: Answer,
+) -> Result<Option<super::super::ProcessPopulation>, Answer> {
+    match answer {
+        Answer::ProcessPopulation(population) => Ok(population.map(|population| *population)),
+        other => Err(other),
+    }
+}
+
+/// The indexed failed queue the caller asked for.
+pub(super) fn failed_queue(answer: Answer) -> Result<super::super::FailedQueue, Answer> {
+    match answer {
+        Answer::FailedQueue(queue) => Ok(queue),
+        other => Err(other),
+    }
+}
+
+/// The indexed due queue the caller asked for.
+pub(super) fn due_queue(answer: Answer) -> Result<super::super::DueQueue, Answer> {
+    match answer {
+        Answer::DueQueue(queue) => Ok(queue),
+        other => Err(other),
+    }
+}
+
+/// The Dead Message Queue the caller asked for.
+pub(super) fn dead_queue(answer: Answer) -> Result<super::super::DeadQueue, Answer> {
+    match answer {
+        Answer::DeadQueue(queue) => Ok(queue),
+        other => Err(other),
+    }
+}
+
 /// The answer an operation expected, or why there was none.
 pub(super) fn expected<T>(
     answer: Answer,

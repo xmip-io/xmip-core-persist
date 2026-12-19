@@ -63,15 +63,33 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
         Request::Renew(claims, lease) => storage
             .renew(&claims, Duration::from_nanos(lease))
             .map(Answer::Claims),
+        Request::ClaimRead(queue, at, claim, lease, instance) => storage
+            .claim_read(
+                queue,
+                at,
+                (claim.journey, &claim.holder, claim.token),
+                Duration::from_nanos(lease),
+                instance,
+            )
+            .map(Answer::Taken),
         Request::Release(claim) => storage.release(&claim).map(Answer::Yes),
         Request::HandOn(hand_on) => storage.hand_on(hand_on).map(|(yes, _)| Answer::Yes(yes)),
         Request::Turn(turn) => storage.turn(&turn).map(Answer::Yes),
         Request::ReadInstance(id) => storage
             .read_instance(id)
             .map(|record| Answer::Instance(record.map(Box::new))),
+        Request::ReadInstanceFor(keys, fallback) => storage
+            .read_instance_for(&keys, fallback)
+            .map(|(id, record)| Answer::InstanceFor(id, record.map(Box::new))),
         Request::ReadInstanceKey(id) => storage
             .read_instance_key(id)
             .map(|found| Answer::Records(found.into_iter().collect())),
+        Request::ReadProcessPopulation(definition, day) => storage
+            .read_process_population(definition, day)
+            .map(|population| Answer::ProcessPopulation(population.map(Box::new))),
+        Request::IndexProcessLife(records, finish) => storage
+            .index_process_life(&records, finish)
+            .map(Answer::Yes),
         Request::ReadHop(id) => storage
             .read_hop(id)
             .map(|record| Answer::Hop(record.map(Box::new))),
@@ -99,6 +117,7 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
             .and_then(|(held, durable)| durable.wait().map(|()| Answer::Claims(held))),
         request @ (Request::ReadHeld(..)
         | Request::ReadHead(..)
+        | Request::ReadHeads(..)
         | Request::ReadClaimed(..)
         | Request::ReadDue(..)
         | Request::ReadFailed(..)
@@ -174,6 +193,16 @@ fn administered(storage: &dyn XmipStorage, request: Request) -> Result<Answer, P
 /// head, what is claimed, due, failed or dead in it.
 fn queued(storage: &dyn XmipStorage, request: Request) -> Result<Answer, PersistError> {
     match request {
+        Request::ReadHeads(queues, most) => {
+            let mut held = Vec::new();
+            for head in storage.read_heads(&queues, most)? {
+                if let Some(moving) = head.moving {
+                    moving.wait()?;
+                }
+                held.push(head.held);
+            }
+            Ok(Answer::Heads(held))
+        }
         Request::ReadHeld(queue, from, most) => {
             storage.read_held(queue, from, most).map(Answer::Held)
         }

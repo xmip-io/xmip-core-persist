@@ -65,6 +65,19 @@ impl Delegated {
 }
 
 impl XmipStorage for Delegated {
+    fn claim_read(
+        &self,
+        queue: u128,
+        at: u64,
+        claim: (JourneyId, &str, u128),
+        lease: Duration,
+        instance: Option<u128>,
+    ) -> Result<Option<Box<crate::storage::Taken>>, PersistError> {
+        self.now()?
+            .storage
+            .claim_read(queue, at, claim, lease, instance)
+    }
+
     fn write_chunk(&self, chunk: &StreamChunk) -> Result<(), PersistError> {
         self.now()?.storage.write_chunk(chunk)
     }
@@ -107,6 +120,10 @@ impl XmipStorage for Delegated {
 
     fn read_head(&self, queue: u128, most: u32) -> Result<Head, PersistError> {
         self.now()?.storage.read_head(queue, most)
+    }
+
+    fn read_heads(&self, queues: &[u128], most: u32) -> Result<Vec<Head>, PersistError> {
+        self.now()?.storage.read_heads(queues, most)
     }
 
     fn read_failed(&self, queue: u128, from: u64, most: u32) -> Result<FailedQueue, PersistError> {
@@ -210,6 +227,32 @@ impl XmipStorage for Delegated {
 
     fn read_instance(&self, instance: u128) -> Result<Option<InstanceRecord>, PersistError> {
         self.now()?.storage.read_instance(instance)
+    }
+
+    fn index_process_life(
+        &self,
+        records: &[crate::storage::LifeIndex],
+        finish: Option<u128>,
+    ) -> Result<bool, PersistError> {
+        self.now()?.storage.index_process_life(records, finish)
+    }
+
+    fn read_process_population(
+        &self,
+        definition: u128,
+        day: Option<u64>,
+    ) -> Result<Option<crate::storage::ProcessPopulation>, PersistError> {
+        self.now()?.storage.read_process_population(definition, day)
+    }
+
+    fn read_instance_for(
+        &self,
+        correlations: &[u128],
+        fallback: u128,
+    ) -> Result<(u128, Option<InstanceRecord>), PersistError> {
+        self.now()?
+            .storage
+            .read_instance_for(correlations, fallback)
     }
 
     fn read_instance_key(&self, correlation: u128) -> Result<Option<u128>, PersistError> {

@@ -211,6 +211,12 @@ impl StorageServer {
         self.peers.counted()
     }
 
+    /// Peak listener pressure since its last topology publication.
+    #[must_use]
+    pub fn peak_share(&self) -> f64 {
+        self.counts.peak_share()
+    }
+
     /// Hold no node's wait on its queues longer than `most` from now on,
     /// answering it with none then, so its node asks again: the Storage
     /// node's `[tuning] storage_wait` ([`HOLD`] where it does not say).
@@ -375,7 +381,12 @@ fn serve(
             }
             _ => (*standing, None),
         };
-        if let Err(refused) = plane::admit(who.as_deref(), asking, request.operation(), RULES) {
+        let refused = request
+            .operations()
+            .into_iter()
+            .flatten()
+            .find_map(|operation| plane::admit(who.as_deref(), asking, operation, RULES).err());
+        if let Some(refused) = refused {
             let refused = match request {
                 Request::Follow(_) => admitted::refused_to_follow(&refused, *standing),
                 _ => refused,
