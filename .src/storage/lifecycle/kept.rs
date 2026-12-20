@@ -125,7 +125,7 @@ pub(crate) fn read<R: Engine>(
     Ok(Some(population))
 }
 
-/// A migration's version-checked observations, without executing a business turn.
+/// A migration's version-checked observations, without running a business turn.
 /// The trusted Work Process reader seals only after exhausting its retained index.
 pub(crate) fn index<R: Engine>(
     store: &EncryptedStore<R>,
