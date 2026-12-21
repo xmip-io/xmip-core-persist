@@ -21,7 +21,7 @@ use viewed::Now;
 pub use viewed::{IndexScan, Viewed};
 // Every write the engine is asked for, timed as the I/O of the Message the
 // asking thread works for, if it works for one (`xcore::spent`): the
-// Ledger's appends and its syncs, including production of streamed pages; a sync's
+// Ledger's appends and syncs exclude CPU spent producing pages. A sync's
 // wait the disk's time beside it (`on_sync`).
 use xcore::spent::on_sync;
 
