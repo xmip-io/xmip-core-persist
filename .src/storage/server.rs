@@ -364,7 +364,7 @@ fn serve(
     }
     let mut watched = Watched { guarded, stopping };
     let mut proven = None;
-    while let Ok(Some(request)) = wire::receive::<Request>(&mut watched) {
+    while let Ok(Some(request)) = wire::request(&mut watched) {
         // Read once the first request is, so a connection that asks
         // nothing is counted against no node.
         let ((who, standing), counted) = proven.get_or_insert_with(|| {

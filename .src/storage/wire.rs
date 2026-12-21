@@ -2,7 +2,8 @@
 //! connection between a node and a Storage node (ADR-0063, amendment
 //! 2026-10-01: *Xmip encrypts to Xmip Node with Role/Type Storage*).
 //!
-//! A frame is its length, four bytes big-endian, and that many bytes: a
+//! A frame is its length, four bytes big-endian, and that many bytes. Large
+//! records use ordered pages on one connection (see `pages`). A
 //! request is an operation's number and its fields, an answer a verdict and
 //! what the operation returned or why it failed. Each record is written in
 //! its one binary form ([`Form`]), the form either database seals it in. A
@@ -43,6 +44,8 @@ use super::watch::Position;
 mod answer;
 mod late;
 mod operation;
+mod pages;
+pub(super) use pages::{ask, request};
 
 pub(crate) use answer::Answer;
 
@@ -294,55 +297,42 @@ impl Form for Request {
     }
 }
 
-/// Write `record` as one frame (`net::frame`).
-///
-/// # Errors
-///
-/// Where the connection fails, or the record is larger than a frame holds.
+/// Keep the original frame for ordinary records. Large decisions use consecutive
+/// pages on the same connection. No operation runs until its last page arrives.
 pub(crate) fn send(connection: &mut impl Write, record: &impl Form) -> io::Result<()> {
     sent(connection, record).map(|_| ())
 }
 
-/// Write `record` as one frame, as [`send`] does, and say how many bytes
-/// the record took: what a primary counts it handed a standby
-/// (`standby::followers`).
-///
-/// # Errors
-///
-/// As [`send`].
+/// Count logical bytes once, independent of how many frames carried them.
 pub(crate) fn sent(connection: &mut impl Write, record: &impl Form) -> io::Result<usize> {
     let bytes = record.bytes();
-    net::frame::write(connection, &bytes).map_err(failed)?;
+    pages::send(connection, &bytes, net::MAX_BODY)?;
     Ok(bytes.len())
 }
 
-/// `record` appended to `out` as one frame, so several go out in one write
-/// (`net::frame::append`), and how many bytes the record took, as [`sent`]
-/// says.
-///
-/// # Errors
-///
-/// Where the record is larger than a frame holds.
-pub(crate) fn appended(out: &mut Vec<u8>, record: &impl Form) -> io::Result<usize> {
+/// Keep small replica writes together. Flush before a large write rather than
+/// retaining the whole replication turn in a second buffer.
+pub(crate) fn appended(
+    connection: &mut impl Write,
+    out: &mut Vec<u8>,
+    record: &impl Form,
+) -> io::Result<usize> {
     let bytes = record.bytes();
-    net::frame::append(out, &bytes).map_err(failed)?;
+    if out.len().saturating_add(bytes.len()) > net::MAX_BODY && !out.is_empty() {
+        connection.write_all(out)?;
+        out.clear();
+    }
+    if bytes.len() > net::MAX_BODY {
+        pages::send(connection, &bytes, net::MAX_BODY)?;
+    } else {
+        net::frame::append(out, &bytes).map_err(failed)?;
+    }
     Ok(bytes.len())
 }
 
-/// Read one frame, and the record in it. `None` where the connection ended
-/// cleanly before a frame began.
-///
-/// # Errors
-///
-/// Where the connection fails or ends inside a frame, or the frame is not
-/// a record.
+/// End of input between decisions is clean. End of input between pages is an error.
 pub(crate) fn receive<T: Form>(connection: &mut impl Read) -> io::Result<Option<T>> {
-    let Some(bytes) = net::frame::read(connection).map_err(failed)? else {
-        return Ok(None);
-    };
-    T::from_bytes(&bytes)
-        .map(Some)
-        .map_err(|error| io::Error::other(format!("a frame that is not a record: {error}")))
+    pages::receive(connection, net::MAX_BODY)
 }
 
 /// A frame's failure as the connection's error, its kind kept where it

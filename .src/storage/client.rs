@@ -323,7 +323,7 @@ impl StorageClient {
 }
 
 fn exchange(connection: &mut Connection, request: &Request) -> std::io::Result<Answer> {
-    wire::send(connection, request)?;
+    wire::ask(connection, request)?;
     wire::receive(connection)?
         .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::UnexpectedEof))
 }

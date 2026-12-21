@@ -149,7 +149,9 @@ impl StorageNode {
             let at = u8::try_from(database).unwrap_or_default();
             for (number, changes) in copies {
                 let copy = Shipped::Copy(at, number, changes.to_vec());
-                sizes.push(wire::appended(&mut frames, &copy).map_err(StandbyError::Io)?);
+                sizes.push(
+                    wire::appended(connection, &mut frames, &copy).map_err(StandbyError::Io)?,
+                );
                 *next = number + 1;
             }
         }

@@ -19,6 +19,17 @@ use super::super::standby::Follow;
 use super::super::stream::StreamRecord;
 use super::Request;
 
+pub(super) fn publication_header(out: &mut Vec<u8>, parent: xcore::MessageId) {
+    out.byte(57);
+    out.u128_be(parent.value());
+}
+
+pub(super) fn stream_ids(out: &mut Vec<u8>, streams: &[u128]) {
+    field::many(out, streams, |out, id| {
+        out.u128_be(*id);
+    });
+}
+
 impl Request {
     /// The operations numbered from 22 on, read as `read` reads the rest.
     pub(super) fn read_late(number: u8, cursor: &mut Cursor<'_>) -> codec::Result<Self> {
@@ -317,12 +328,9 @@ impl Request {
                 });
             }
             Self::PublishRecords(parent, children, streams) => {
-                out.byte(57);
-                out.u128_be(parent.value());
+                publication_header(out, *parent);
                 children.write(out);
-                field::many(out, streams, |out, id| {
-                    out.u128_be(*id);
-                });
+                stream_ids(out, streams);
             }
             Self::StageRecord(parent, chunk) => {
                 out.byte(58);
