@@ -232,6 +232,39 @@ pub trait XmipStorage: Send + Sync {
         })
     }
 
+    /// Stage one child under its parent before publication.
+    /// # Errors
+    /// Unsupported Storage or a failed write.
+    fn stage_record(&self, _parent: MessageId, _chunk: StreamChunk) -> Result<(), PersistError> {
+        Err(PersistError::Failed {
+            reason: "this Storage cannot stage children".into(),
+        })
+    }
+
+    /// Discard a private child. Published children are protected.
+    /// # Errors
+    /// Unsupported Storage or a failed write.
+    fn discard_record(&self, _parent: MessageId, _stream: StreamId) -> Result<(), PersistError> {
+        Err(PersistError::Failed {
+            reason: "this Storage cannot stage children".into(),
+        })
+    }
+
+    /// Publish children and release their private Stream markers atomically.
+    ///
+    /// # Errors
+    /// Unsupported Storage, invalid input or a failed atomic write.
+    fn publish_records(
+        &self,
+        _parent: MessageId,
+        _children: Vec<Publication>,
+        _streams: Vec<u128>,
+    ) -> Result<(Vec<Claim>, Durable), PersistError> {
+        Err(PersistError::Failed {
+            reason: "this Storage cannot publish child Streams atomically".to_owned(),
+        })
+    }
+
     /// What `queue` holds: its places, how many, and up to `most` of them
     /// from the place `from` on, oldest first, one range of its index by
     /// place. `most` zero reads no entry: its places and its first.

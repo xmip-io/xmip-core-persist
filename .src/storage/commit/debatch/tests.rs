@@ -6,6 +6,61 @@ use crate::fixture::crowd::{QUEUE, node, publication};
 use crate::storage::XmipStorage;
 
 #[test]
+fn a_rejected_debatch_leaves_no_child_streams_and_a_retry_cannot_replace_them() {
+    use crate::storage::StreamChunk;
+    use xcore::StreamId;
+
+    let (storage, _) = node();
+    let parent = MessageId::new(88);
+    let stream = StreamId::new(444);
+    let part = StreamChunk {
+        stream,
+        index: 0,
+        bytes: b"one".to_vec(),
+    };
+    let mut children = vec![publication(1..2), publication(2..3)];
+    children[0].message.facts.stream = Some(444);
+    children[1].message.facts.stream = Some(445);
+    storage.stage_record(parent, part.clone()).expect("stage");
+    storage.stage_record(parent, part.clone()).expect("retry");
+    storage
+        .discard_record(MessageId::new(89), stream)
+        .expect("other parent");
+    assert_eq!(
+        storage.read_chunk(stream, 0).expect("private"),
+        Some(part.clone())
+    );
+    assert!(
+        storage
+            .publish_records(parent, children.clone(), vec![444, 444])
+            .is_err()
+    );
+    storage.discard_record(parent, stream).expect("discard");
+    assert_eq!(storage.read_stream(stream).expect("record"), None);
+    assert_eq!(storage.read_chunk(stream, 0).expect("chunk"), None);
+    let mut second = part.clone();
+    second.stream = StreamId::new(445);
+    storage.stage_record(parent, part.clone()).expect("stage");
+    storage.stage_record(parent, second).expect("stage");
+    let mut streams = vec![444, 445];
+    for _ in 0..2 {
+        storage
+            .publish_records(parent, children.clone(), streams.clone())
+            .expect("publish")
+            .1
+            .wait()
+            .expect("durable");
+    }
+    storage
+        .discard_record(parent, stream)
+        .expect("late discard");
+    streams.reverse();
+    assert!(storage.publish_records(parent, children, streams).is_err());
+    assert_eq!(storage.read_chunk(stream, 0).expect("chunk"), Some(part));
+    assert_eq!(storage.keep_audit(10, 4096).expect("audit"), 2);
+}
+
+#[test]
 fn a_debatch_keeps_input_order_and_retries_without_repeating_audit_or_holds() {
     let (storage, _) = node();
     let parent = MessageId::new(9);

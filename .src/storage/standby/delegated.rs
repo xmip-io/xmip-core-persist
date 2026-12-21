@@ -122,6 +122,25 @@ impl XmipStorage for Delegated {
         self.now()?.storage.publish_batch(parent, children)
     }
 
+    fn stage_record(&self, parent: MessageId, chunk: StreamChunk) -> Result<(), PersistError> {
+        self.now()?.storage.stage_record(parent, chunk)
+    }
+
+    fn discard_record(&self, parent: MessageId, stream: StreamId) -> Result<(), PersistError> {
+        self.now()?.storage.discard_record(parent, stream)
+    }
+
+    fn publish_records(
+        &self,
+        parent: MessageId,
+        children: Vec<Publication>,
+        streams: Vec<u128>,
+    ) -> Result<(Vec<Claim>, Durable), PersistError> {
+        self.now()?
+            .storage
+            .publish_records(parent, children, streams)
+    }
+
     fn read_held(&self, queue: u128, from: u64, most: u32) -> Result<HeldQueue, PersistError> {
         self.now()?.storage.read_held(queue, from, most)
     }

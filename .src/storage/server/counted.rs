@@ -36,7 +36,9 @@ impl Asked {
     /// What `request` asks.
     pub(super) const fn of(request: &Request) -> Self {
         match request {
-            Request::Publish(_) | Request::PublishBatch(..) => Self::Publish,
+            Request::Publish(_) | Request::PublishBatch(..) | Request::PublishRecords(..) => {
+                Self::Publish
+            }
             Request::Turn(_) => Self::Turn,
             Request::HandOn(_) => Self::HandOn,
             _ => Self::Other,

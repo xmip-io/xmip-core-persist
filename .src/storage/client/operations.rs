@@ -104,6 +104,24 @@ impl XmipStorage for StorageClient {
         Ok((held, Durable::kept()))
     }
 
+    fn stage_record(&self, parent: MessageId, chunk: StreamChunk) -> Result<(), PersistError> {
+        expected(self.ask(&Request::StageRecord(parent, chunk))?, done)
+    }
+
+    fn discard_record(&self, parent: MessageId, stream: StreamId) -> Result<(), PersistError> {
+        expected(self.ask(&Request::DiscardRecord(parent, stream))?, done)
+    }
+
+    fn publish_records(
+        &self,
+        parent: MessageId,
+        children: Vec<Publication>,
+        streams: Vec<u128>,
+    ) -> Result<(Vec<Claim>, Durable), PersistError> {
+        let request = Request::PublishRecords(parent, children, streams);
+        Ok((expected(self.ask(&request)?, held)?, Durable::kept()))
+    }
+
     fn read_held(&self, queue: u128, from: u64, most: u32) -> Result<HeldQueue, PersistError> {
         self.places(queue, (from, most))
     }

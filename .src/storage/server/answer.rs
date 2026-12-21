@@ -112,6 +112,15 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
         | Request::DecideAct(..)
         | Request::ReadActs(..)) => administered(storage, request),
         // Answered once durable here: the client's caller acknowledges on it.
+        Request::StageRecord(parent, chunk) => {
+            storage.stage_record(parent, chunk).map(|()| Answer::Done)
+        }
+        Request::DiscardRecord(parent, stream) => storage
+            .discard_record(parent, stream)
+            .map(|()| Answer::Done),
+        Request::PublishRecords(parent, children, streams) => storage
+            .publish_records(parent, children, streams)
+            .and_then(|(held, durable)| durable.wait().map(|()| Answer::Claims(held))),
         Request::PublishBatch(parent, children) => storage
             .publish_batch(parent, children)
             .and_then(|(held, durable)| durable.wait().map(|()| Answer::Claims(held))),

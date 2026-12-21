@@ -30,6 +30,9 @@ pub(crate) enum Op {
     /// and its audit record, in one batch, once by its Message.
     Publish(Box<Publication>),
     PublishBatch(xcore::MessageId, Vec<Publication>),
+    PublishRecords(xcore::MessageId, Vec<Publication>, Vec<u128>),
+    StageRecord(xcore::MessageId, super::super::record::StreamChunk),
+    DiscardRecord(xcore::MessageId, xcore::StreamId),
     /// An entry's Journeys written and the entry taken out, audited.
     Replay(Box<Replay>),
     Audit(Box<AuditEntry>),

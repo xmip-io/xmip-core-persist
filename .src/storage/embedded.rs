@@ -177,6 +177,27 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
         self.held_ahead(Op::PublishBatch(parent, children))
     }
 
+    fn stage_record(&self, parent: MessageId, chunk: StreamChunk) -> Result<(), PersistError> {
+        self.committer
+            .ahead(Op::StageRecord(parent, chunk))
+            .map(drop)
+    }
+
+    fn discard_record(&self, parent: MessageId, stream: StreamId) -> Result<(), PersistError> {
+        self.committer
+            .ahead(Op::DiscardRecord(parent, stream))
+            .map(drop)
+    }
+
+    fn publish_records(
+        &self,
+        parent: MessageId,
+        children: Vec<Publication>,
+        streams: Vec<u128>,
+    ) -> Result<(Vec<Claim>, Durable), PersistError> {
+        self.held_ahead(Op::PublishRecords(parent, children, streams))
+    }
+
     fn read_held(&self, queue: u128, from: u64, most: u32) -> Result<HeldQueue, PersistError> {
         self.places(queue, (from, most))
     }

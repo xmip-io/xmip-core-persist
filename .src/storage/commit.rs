@@ -34,6 +34,7 @@
 
 mod batch;
 mod debatch;
+pub(crate) use debatch::private as private_child;
 mod kept;
 mod kinds;
 mod moving;
@@ -400,7 +401,14 @@ impl<R: Engine> Writer<R> {
             Op::IndexProcessLife(records, finish) => {
                 super::lifecycle::kept::index(&self.store, batch, &records, finish).map(Done::Yes)
             }
-            Op::PublishBatch(parent, children) => self.publish_batch(parent, children, now, batch),
+            Op::PublishBatch(parent, children) => {
+                self.publish_batch(parent, children, None, now, batch)
+            }
+            Op::StageRecord(parent, chunk) => self.stage_record(batch, parent, &chunk),
+            Op::DiscardRecord(parent, stream) => self.discard_record(batch, parent, stream),
+            Op::PublishRecords(parent, children, streams) => {
+                self.publish_batch(parent, children, Some(streams), now, batch)
+            }
             Op::Publish(asked) => match publication::decide(
                 &self.store,
                 batch,

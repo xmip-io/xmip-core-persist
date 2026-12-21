@@ -104,6 +104,19 @@ impl Request {
                 field::read_optional(cursor, Cursor::u128_be)?,
             ),
             56 => Self::PublishBatch(xcore::MessageId::new(cursor.u128_be()?), Vec::read(cursor)?),
+            57 => Self::PublishRecords(
+                xcore::MessageId::new(cursor.u128_be()?),
+                Vec::read(cursor)?,
+                field::read_many(cursor, Cursor::u128_be)?,
+            ),
+            58 => Self::StageRecord(
+                xcore::MessageId::new(cursor.u128_be()?),
+                StreamChunk::read(cursor)?,
+            ),
+            59 => Self::DiscardRecord(
+                xcore::MessageId::new(cursor.u128_be()?),
+                StreamId::new(cursor.u128_be()?),
+            ),
             other => return Err(CodecError::new(format!("no operation is numbered {other}"))),
         })
     }
@@ -295,6 +308,24 @@ impl Request {
                 field::optional(out, finish.as_ref(), |out, id| {
                     out.u128_be(*id);
                 });
+            }
+            Self::PublishRecords(parent, children, streams) => {
+                out.byte(57);
+                out.u128_be(parent.value());
+                children.write(out);
+                field::many(out, streams, |out, id| {
+                    out.u128_be(*id);
+                });
+            }
+            Self::StageRecord(parent, chunk) => {
+                out.byte(58);
+                out.u128_be(parent.value());
+                chunk.write(out);
+            }
+            Self::DiscardRecord(parent, stream) => {
+                out.byte(59);
+                out.u128_be(parent.value());
+                out.u128_be(stream.value());
             }
             Self::PublishBatch(parent, children) => {
                 out.byte(56);

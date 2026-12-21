@@ -12,10 +12,75 @@ use super::{Batch, Done, Op, PUBLICATION, Writer};
 use crate::{Engine, PersistError};
 
 impl<R: Engine> Writer<R> {
+    pub(super) fn stage_record(
+        &self,
+        batch: &mut Batch<'_>,
+        parent: MessageId,
+        chunk: &crate::storage::StreamChunk,
+    ) -> Result<Done, PersistError> {
+        use super::super::stream::chunk_key;
+        use crate::storage::{StreamDigest, StreamRecord};
+        use codec::form::Form;
+        let stream = chunk.stream;
+        let key = stream.value().to_be_bytes();
+        let marker = private(parent, stream.value());
+        let mut digest = StreamDigest::default();
+        digest.update(&chunk.bytes);
+        let record = StreamRecord {
+            stream,
+            length: chunk.bytes.len() as u64,
+            chunks: 1,
+            digest: digest.finish(),
+            written_unix_nanos: batch.timestamp(),
+        };
+        let at = chunk_key(stream, 0);
+        if chunk.index != 0 {
+            return Err(PersistError::Failed {
+                reason: "expected a whole child record".into(),
+            });
+        }
+        if let Some(known) = batch.read(&self.store, PUBLICATION, &marker)?
+            && known == record.digest
+        {
+            return Ok(Done::Written);
+        }
+        if batch.read(&self.store, super::STREAM, &key)?.is_some()
+            || batch.read(&self.store, super::CHUNK, &at)?.is_some()
+        {
+            return Err(PersistError::Failed {
+                reason: format!("Stream {stream} already exists"),
+            });
+        }
+        batch.put(super::CHUNK, at, Some(chunk.bytes()));
+        batch.put(super::STREAM, key.to_vec(), Some(record.bytes()));
+        batch.put(PUBLICATION, marker, Some(record.digest.to_vec()));
+        Ok(Done::Written)
+    }
+
+    pub(super) fn discard_record(
+        &self,
+        batch: &mut Batch<'_>,
+        parent: MessageId,
+        stream: xcore::StreamId,
+    ) -> Result<Done, PersistError> {
+        let marker = private(parent, stream.value());
+        if batch.read(&self.store, PUBLICATION, &marker)?.is_some() {
+            batch.put(PUBLICATION, marker, None);
+            batch.put(super::STREAM, stream.value().to_be_bytes().to_vec(), None);
+            batch.put(
+                super::CHUNK,
+                super::super::stream::chunk_key(stream, 0),
+                None,
+            );
+        }
+        Ok(Done::Written)
+    }
+
     pub(super) fn publish_batch(
         &mut self,
         parent: MessageId,
         children: Vec<Publication>,
+        streams: Option<Vec<u128>>,
         now: i128,
         batch: &mut Batch<'_>,
     ) -> Result<Done, PersistError> {
@@ -43,6 +108,28 @@ impl<R: Engine> Writer<R> {
         }
         let previous = batch.read(&self.store, PUBLICATION, &key)?;
         let retry = previous.is_some();
+        if let Some(streams) = streams {
+            if streams.len() != children.len() {
+                return Err(conflict("each child needs its own Stream"));
+            }
+
+            ordered.push(1);
+            for (id, child) in streams.into_iter().zip(&children) {
+                if child.message.facts.stream != Some(id) {
+                    return Err(conflict(
+                        "the staged Stream does not belong to this Message",
+                    ));
+                }
+                ordered.extend_from_slice(&id.to_be_bytes());
+                if !retry {
+                    let marker = private(parent, id);
+                    if batch.read(&self.store, PUBLICATION, &marker)?.is_none() {
+                        return Err(conflict("child Stream is not staged under this parent"));
+                    }
+                    batch.put(PUBLICATION, marker, None);
+                }
+            }
+        }
         if let Some(ids) = previous
             && ids != ordered
         {
@@ -69,6 +156,11 @@ impl<R: Engine> Writer<R> {
         }
         Ok(Done::Claims(claims))
     }
+}
+
+// Distinct from single (16 bytes) and batch (17 bytes) decisions.
+pub(crate) fn private(parent: MessageId, stream: u128) -> Vec<u8> {
+    [parent.value().to_be_bytes(), stream.to_be_bytes()].concat()
 }
 
 #[cfg(test)]

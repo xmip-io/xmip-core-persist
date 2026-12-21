@@ -187,6 +187,13 @@ pub(crate) fn hand_on<R: Engine>(
     }
     written(store, batch, hand_on.result, &hand_on.queued)?;
     for message in &hand_on.messages {
+        if message.facts.created_by == "Debatch"
+            && let (Some(parent), Some(stream)) =
+                (message.facts.previous_message, message.facts.stream)
+        {
+            let marker = super::commit::private_child(xcore::MessageId::new(parent), stream);
+            batch.put(super::commit::PUBLICATION, marker, None);
+        }
         batch.record(MESSAGE, message.message.value(), message);
     }
     for next in hand_on.next {
