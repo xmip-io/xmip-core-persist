@@ -78,6 +78,14 @@ impl XmipStorage for Delegated {
             .claim_read(queue, at, claim, lease, instance)
     }
 
+    fn prepare_chunk(
+        &self,
+        piece: StreamChunk,
+        end: Option<StreamRecord>,
+    ) -> Result<(), PersistError> {
+        self.now()?.storage.prepare_chunk(piece, end)
+    }
+
     fn write_chunk(&self, chunk: &StreamChunk) -> Result<(), PersistError> {
         self.now()?.storage.write_chunk(chunk)
     }

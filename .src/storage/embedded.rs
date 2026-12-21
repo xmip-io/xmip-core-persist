@@ -116,6 +116,14 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
 }
 
 impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
+    fn prepare_chunk(
+        &self,
+        piece: StreamChunk,
+        end: Option<StreamRecord>,
+    ) -> Result<(), PersistError> {
+        self.committer.ahead(Op::PrepareChunk(piece, end)).map(drop)
+    }
+
     fn write_chunk(&self, chunk: &StreamChunk) -> Result<(), PersistError> {
         // Straight to the engine, unsynced and needing no condition: the
         // writer's next batch syncs it with whatever it writes.

@@ -5,6 +5,8 @@ use super::{Batch, PUBLICATION, malformed};
 use crate::{EncryptedStore, Engine, PersistError};
 use xcore::MessageId;
 
+mod output;
+
 const COUNT: &[u8] = b"private-count";
 const CURSOR: &[u8] = b"private-cursor";
 const PAGE: u64 = 64;
@@ -179,11 +181,24 @@ impl<R: Engine> super::Writer<R> {
             index = 0;
         }
         // When the cursor starts near the tail, use the rest of the page at the head.
+        let mut budget = PAGE;
         for _ in 0..PAGE.min(size) {
+            if budget == 0 {
+                break;
+            }
             if index >= size {
                 index = 0;
             }
             let key = get(&self.store, batch, &slot(index))?;
+            if output::is_output(&key) {
+                if self.expire_output(batch, &key, &mut budget)? {
+                    size -= 1;
+                } else {
+                    index += 1;
+                }
+                continue;
+            }
+            budget -= 1;
             let pair: [u8; 32] = key
                 .try_into()
                 .map_err(|_size| malformed("invalid staging slot"))?;

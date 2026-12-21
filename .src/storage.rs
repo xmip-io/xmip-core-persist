@@ -146,6 +146,19 @@ pub trait XmipStorage: Send + Sync {
     /// When it cannot be written.
     fn write_chunk(&self, chunk: &StreamChunk) -> Result<(), PersistError>;
 
+    /// Append to a preparation Stream. Track incomplete output until its last chunk.
+    /// # Errors
+    /// Unsupported Storage, a conflicting or expired write, or a failed append.
+    fn prepare_chunk(
+        &self,
+        _piece: StreamChunk,
+        _end: Option<StreamRecord>,
+    ) -> Result<(), PersistError> {
+        Err(PersistError::Failed {
+            reason: "tracked preparation output unsupported".into(),
+        })
+    }
+
     /// A Stream's chunk by its number, or `None`.
     ///
     /// # Errors

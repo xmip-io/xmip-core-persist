@@ -53,6 +53,7 @@ pub(crate) use answer::Answer;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Request {
     WriteChunk(StreamChunk),
+    PrepareChunk(StreamChunk, Option<StreamRecord>),
     ReadChunk(StreamId, u32),
     WriteMessage(MessageRecord),
     ReadMessage(MessageId),

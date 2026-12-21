@@ -54,6 +54,14 @@ impl XmipStorage for StorageClient {
             .map(|pinned| Arc::new(pinned) as Arc<dyn XmipStorage>)
     }
 
+    fn prepare_chunk(
+        &self,
+        piece: StreamChunk,
+        end: Option<StreamRecord>,
+    ) -> Result<(), PersistError> {
+        expected(self.ask(&Request::PrepareChunk(piece, end))?, done)
+    }
+
     fn write_chunk(&self, chunk: &StreamChunk) -> Result<(), PersistError> {
         expected(self.ask(&Request::WriteChunk(chunk.clone()))?, done)
     }

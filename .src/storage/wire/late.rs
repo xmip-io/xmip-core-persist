@@ -138,6 +138,10 @@ impl Request {
             ),
             64 => Self::Seal(xcore::MessageId::new(cursor.u128_be()?), cursor.u64_be()?),
             65 => Self::ReleasePage,
+            67 => Self::PrepareChunk(
+                StreamChunk::read(cursor)?,
+                field::read_optional(cursor, StreamRecord::read)?,
+            ),
             66 => Self::ReleaseThrough(xcore::MessageId::new(cursor.u128_be()?)),
             60 => Self::RenewRecords(xcore::MessageId::new(cursor.u128_be()?)),
             59 => Self::DiscardRecord(
@@ -368,6 +372,11 @@ impl Request {
                 out.byte(64);
                 out.u128_be(parent.value());
                 out.u64_be(*count);
+            }
+            Self::PrepareChunk(piece, end) => {
+                out.byte(67);
+                piece.write(out);
+                field::optional(out, end.as_ref(), |out, record| record.write(out));
             }
             Self::ReleaseThrough(parent) => {
                 out.byte(66);

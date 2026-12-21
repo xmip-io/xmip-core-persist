@@ -394,6 +394,51 @@ mod tests {
     const TIMEOUT: Duration = Duration::from_secs(5);
 
     #[test]
+    fn a_prepared_stream_crosses_connections_and_only_its_last_chunk_completes_it() {
+        use crate::storage::{StreamDigest, StreamRecord};
+        let authority = Authority::new();
+        let behind = storage();
+        let server = serve(&behind, &authority.issue(&authority));
+        let nodes = [server.address().to_string()];
+        let connect = || {
+            StorageClient::new(&nodes, &authority.issue(&authority), TIMEOUT, PASS_OVER)
+                .expect("client")
+        };
+        let stream = StreamId::new(700);
+        let chunk = |index, bytes: &[u8]| StreamChunk {
+            stream,
+            index,
+            bytes: bytes.to_vec(),
+        };
+        connect()
+            .prepare_chunk(chunk(0, b"one"), None)
+            .expect("first");
+        let client = connect();
+        assert!(client.read_stream(stream).expect("unpublished").is_none());
+        let mut digest = StreamDigest::default();
+        digest.update(b"onetwo");
+        let record = StreamRecord {
+            stream,
+            length: 6,
+            chunks: 2,
+            digest: digest.finish(),
+            written_unix_nanos: 0,
+        };
+        client
+            .prepare_chunk(chunk(1, b"two"), Some(record))
+            .expect("finish");
+        let read = client.read_stream(stream).expect("read").expect("complete");
+        assert_eq!(read.digest, record.digest);
+        for (index, bytes) in [(0, b"one"), (1, b"two")] {
+            assert_eq!(
+                client.read_chunk(stream, index).expect("read"),
+                Some(chunk(index, bytes))
+            );
+        }
+        server.stop();
+    }
+
+    #[test]
     fn a_node_reaches_storage_over_mutual_tls_and_round_robin_carries_on_past_a_stopped_one() {
         let authority = Authority::new();
         // Two Storage nodes in front of one database, as option A has them.

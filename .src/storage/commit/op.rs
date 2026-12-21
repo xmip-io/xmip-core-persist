@@ -47,6 +47,10 @@ pub(crate) enum Op {
     Seal(xcore::MessageId, u64),
     ReleasePage,
     ReleaseThrough(xcore::MessageId),
+    PrepareChunk(
+        crate::storage::StreamChunk,
+        Option<crate::storage::StreamRecord>,
+    ),
     Maintenance,
     RenewRecords(xcore::MessageId),
     DiscardRecord(xcore::MessageId, xcore::StreamId),

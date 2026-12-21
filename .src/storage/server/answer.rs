@@ -42,6 +42,9 @@ pub(crate) fn kept(durable: &Durable) -> Answer {
 pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Waiters) -> Answer {
     let answered = match request {
         Request::Wait(..) | Request::EndWait(_) => waits(storage, request, waiters),
+        Request::PrepareChunk(piece, end) => {
+            storage.prepare_chunk(piece, end).map(|()| Answer::Done)
+        }
         Request::WriteChunk(chunk) => storage.write_chunk(&chunk).map(|()| Answer::Done),
         Request::ReadChunk(stream, index) => storage.read_chunk(stream, index).map(Answer::Chunk),
         Request::WriteMessage(message) => storage.write_message(&message).map(|()| Answer::Done),
