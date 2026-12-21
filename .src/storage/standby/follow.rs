@@ -171,7 +171,7 @@ impl StorageNode {
             )
         };
         while !self.stopping() {
-            let frame = wire::receive::<Shipped>(&mut watched)
+            let frame = super::shipped::receive(&mut watched)
                 .map_err(|e| StandbyError::Silent(self.timings.silence, e))?
                 .ok_or(StandbyError::Closed)?;
             // Handed its first frame, it is following: told, so its node

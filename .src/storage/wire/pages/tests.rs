@@ -8,6 +8,30 @@ use xcore::{MessageId, StreamId};
 
 const LIMIT: usize = 64;
 
+#[test]
+fn fields_can_cross_any_page_boundary_without_changing_the_wire_bytes() {
+    let reply = Answer::Failed("value".repeat(55));
+    let bytes = reply.bytes();
+    // Build the expected frames independently using the original page layout.
+    let mut expected = Vec::new();
+    let mut offset = 0_u32;
+    for chunk in bytes.chunks(LIMIT - HEADER) {
+        let mut frame = vec![255];
+        frame.extend_from_slice(&u32::try_from(bytes.len()).expect("length").to_be_bytes());
+        frame.extend_from_slice(&offset.to_be_bytes());
+        frame.extend_from_slice(chunk);
+        net::frame::write(&mut expected, &frame).expect("frame");
+        offset += u32::try_from(chunk.len()).expect("chunk length");
+    }
+    for split in 0..=bytes.len() {
+        let (left, right) = bytes.split_at(split);
+        let mut actual = Vec::new();
+        let written = super::send_parts(&mut actual, &[left, &[], right], LIMIT).expect("parts");
+        assert_eq!(written, bytes.len());
+        assert_eq!(actual, expected);
+    }
+}
+
 fn encoded(record: &impl Form) -> Vec<u8> {
     let mut bytes = Vec::new();
     send(&mut bytes, &record.bytes(), LIMIT).expect("send");

@@ -4,6 +4,9 @@
 //! acknowledgment of that answer — and what a Storage node says of its
 //! standing (`super`).
 
+mod incoming;
+pub(super) use incoming::receive;
+
 use codec::CodecError;
 use codec::cursor::Cursor;
 use codec::field;
@@ -180,6 +183,17 @@ fn write_change(out: &mut Vec<u8>, (key, value): &Change) {
     }
 }
 
+fn database(cursor: &mut Cursor<'_>) -> codec::Result<u8> {
+    let database = cursor.byte()?;
+    if usize::from(database) < DATABASES {
+        Ok(database)
+    } else {
+        Err(CodecError::new(format!(
+            "no database is numbered {database}"
+        )))
+    }
+}
+
 fn read_change(cursor: &mut Cursor<'_>) -> codec::Result<Change> {
     let key = field::read_counted(cursor)?.to_vec();
     let value = match cursor.byte()? {
@@ -201,6 +215,19 @@ pub(super) fn write_copy(
     page: Option<(u64, u64)>,
     changes: &[Change],
 ) {
+    copy_header(out, database, number, page, changes.len());
+    for change in changes {
+        write_change(out, change);
+    }
+}
+
+fn copy_header(
+    out: &mut Vec<u8>,
+    database: u8,
+    number: u64,
+    page: Option<(u64, u64)>,
+    count: usize,
+) {
     out.byte(if page.is_some() { 8 } else { 1 });
     out.byte(database);
     out.u64_be(number);
@@ -208,10 +235,28 @@ pub(super) fn write_copy(
         out.u64_be(first);
         out.u64_be(total);
     }
-    write_count(out, changes.len());
-    for change in changes {
-        write_change(out, change);
+    write_count(out, count);
+}
+
+/// Keep both counted fields borrowed when a single change fills a page.
+/// Only the framing, lengths and presence marker need scratch space.
+pub(super) fn single<'a>(
+    scratch: &'a mut Vec<u8>,
+    database: u8,
+    number: u64,
+    page: Option<(u64, u64)>,
+    (key, value): &'a Change,
+) -> [&'a [u8]; 4] {
+    scratch.clear();
+    copy_header(scratch, database, number, page, 1);
+    scratch.varint(key.len() as u64);
+    let at = scratch.len();
+    scratch.byte(u8::from(value.is_some()));
+    if let Some(value) = value {
+        scratch.varint(value.len() as u64);
     }
+    let (header, marker) = scratch.split_at(at);
+    [header, key, marker, value.as_deref().unwrap_or_default()]
 }
 
 impl Form for Shipped {
@@ -273,25 +318,9 @@ impl Form for Shipped {
     }
 
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
-        let database = |cursor: &mut Cursor<'_>| {
-            let database = cursor.byte()?;
-            if usize::from(database) < DATABASES {
-                Ok(database)
-            } else {
-                Err(CodecError::new(format!(
-                    "no database is numbered {database}"
-                )))
-            }
-        };
         Ok(match cursor.byte()? {
             0 => Self::Beat(cursor.u64_be()?),
-            1 => {
-                let (database, number) = (database(cursor)?, cursor.u64_be()?);
-                let changes = (0..cursor.u32_be()?)
-                    .map(|_| read_change(cursor))
-                    .collect::<Result<_, _>>()?;
-                Self::Copy(database, number, changes)
-            }
+            tag @ (1 | 8) => incoming::changes(cursor, tag)?,
             2 => {
                 let (history, epoch) = (cursor.u128_be()?, cursor.u64_be()?);
                 let keys = (0..cursor.u32_be()?)
@@ -319,15 +348,6 @@ impl Form for Shipped {
                 field::read_optional(cursor, Cursor::u32_be)?,
             ),
             7 => Self::Acknowledged(cursor.u64_be()?),
-            8 => Self::Part(
-                database(cursor)?,
-                cursor.u64_be()?,
-                cursor.u64_be()?,
-                cursor.u64_be()?,
-                (0..cursor.u32_be()?)
-                    .map(|_| read_change(cursor))
-                    .collect::<Result<_, _>>()?,
-            ),
             other => return Err(CodecError::new(format!("no frame is numbered {other}"))),
         })
     }

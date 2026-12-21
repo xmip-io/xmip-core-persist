@@ -8,6 +8,7 @@
 //! begins or ends following is told to every wait on the primary
 //! (`Watched::Standbys`).
 
+mod output;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -125,7 +126,8 @@ impl StorageNode {
     }
 
     /// One turn: each write synced since `next`, up to [`TURN`] bytes of each
-    /// database, handed on in one write — a frame each, never a write and a
+    /// database. Small writes share a buffer and large values stream directly.
+    /// A turn ends with one flush. This avoids a write and a
     /// flush each, which cost a standby catching up some 60 µs a write on
     /// Windows, so a primary stopping in order handed on 180 writes behind
     /// for 11 ms before it could say who succeeds it (2026-11-23). Counted
@@ -140,8 +142,7 @@ impl StorageNode {
         next: &mut [u64; DATABASES],
         handed: &Handed,
     ) -> Result<bool, StandbyError> {
-        let mut bytes = Vec::new();
-        let (mut frames, mut sizes) = (Vec::new(), Vec::new());
+        let mut output = output::Output::default();
         for (database, next) in next.iter_mut().enumerate() {
             let copies = self
                 .copies
@@ -154,12 +155,9 @@ impl StorageNode {
                     let end = boundary(&changes, start, TURN);
                     let page = (start != 0 || end != changes.len())
                         .then_some((start as u64, changes.len() as u64));
-                    bytes.clear();
-                    super::shipped::write_copy(&mut bytes, at, number, page, &changes[start..end]);
-                    sizes.push(
-                        wire::appended(connection, &mut frames, &bytes)
-                            .map_err(StandbyError::Io)?,
-                    );
+                    output
+                        .send(connection, at, number, page, &changes[start..end])
+                        .map_err(StandbyError::Io)?;
                     if end == changes.len() {
                         break;
                     }
@@ -168,17 +166,11 @@ impl StorageNode {
                 *next = number + 1;
             }
         }
-        if !frames.is_empty() {
-            connection
-                .write_all(&frames)
-                .and_then(|()| connection.flush())
-                .map_err(StandbyError::Went)?;
-        }
-        for bytes in &sizes {
-            handed.wrote(*bytes);
-        }
+        let moved = output
+            .finish(connection, handed)
+            .map_err(StandbyError::Went)?;
         handed.reached(*next);
-        Ok(!sizes.is_empty())
+        Ok(moved)
     }
 
     /// The whole of each database handed on, with its data key: where the

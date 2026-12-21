@@ -45,7 +45,7 @@ mod answer;
 mod late;
 mod operation;
 mod pages;
-pub(super) use pages::{ask, request};
+pub(super) use pages::{WINDOW, ask, record_after, request, send_parts};
 
 pub(crate) use answer::Answer;
 
@@ -322,12 +322,12 @@ pub(crate) fn appended(
     out: &mut Vec<u8>,
     bytes: &[u8],
 ) -> io::Result<usize> {
-    if out.len().saturating_add(bytes.len()) > net::MAX_BODY && !out.is_empty() {
+    if out.len().saturating_add(bytes.len()).saturating_add(4) > WINDOW && !out.is_empty() {
         connection.write_all(out)?;
         out.clear();
     }
-    if bytes.len() > net::MAX_BODY {
-        pages::send(connection, bytes, net::MAX_BODY)?;
+    if bytes.len() > WINDOW {
+        send_parts(connection, &[bytes], net::MAX_BODY)?;
     } else {
         net::frame::append(out, bytes).map_err(failed)?;
     }

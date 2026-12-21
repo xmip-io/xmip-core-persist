@@ -121,10 +121,10 @@ struct Now {
 }
 
 impl Handed {
-    /// A write handed on, in a frame of `bytes`.
-    pub(super) fn wrote(&self, bytes: usize) {
-        self.writes.fetch_add(1, Ordering::Relaxed);
-        self.add_bytes(bytes);
+    /// Account for the whole turn only after the connection flushed.
+    pub(super) fn wrote(&self, frames: u64, bytes: u64) {
+        self.writes.fetch_add(frames, Ordering::Relaxed);
+        self.bytes.fetch_add(bytes, Ordering::Relaxed);
     }
 
     /// `entries` of a whole copy handed on, in a frame of `bytes`.
@@ -251,12 +251,12 @@ mod tests {
         let first = followers.began((Some(&node), "127.0.0.1:5001"), ([1, 1, 1], None));
         first.paged(256, 9_000);
         first.reached([4, 1, 1]);
-        first.wrote(100);
+        first.wrote(1, 100);
         followers.ended(&first);
         assert_eq!(followers.following([5, 1, 1]), [], "not following now");
 
         let again = followers.began((Some(&node), "127.0.0.1:5002"), ([5, 1, 1], Some(1)));
-        again.wrote(50);
+        again.wrote(1, 50);
         again.reached([6, 1, 1]);
         let listed = followers.following([9, 2, 1]);
         assert_eq!(
@@ -289,7 +289,7 @@ mod tests {
     fn a_standby_naming_no_node_is_known_by_its_address_for_its_connection_alone() {
         let followers = Followers::default();
         let unnamed = followers.began((None, "127.0.0.1:5003"), ([1, 1, 1], None));
-        unnamed.wrote(10);
+        unnamed.wrote(1, 10);
         let listed = followers.following([2, 1, 1]);
         assert_eq!(listed.len(), 1);
         assert_eq!((listed[0].node.as_deref(), listed[0].writes), (None, 1));
