@@ -50,7 +50,7 @@ struct Kept {
 }
 
 impl Kept {
-    fn keep(&mut self, database: usize, write: Replay, most: usize) {
+    fn keep(&mut self, database: usize, write: Stored, most: usize) {
         self.window.push(database, self.next, write, most);
         self.next += 1;
     }
@@ -74,7 +74,7 @@ pub struct Copies {
     kept: [Mutex<Kept>; DATABASES],
     /// The most bytes of writes each database keeps for a standby that is
     /// behind; one further behind is copied whole again.
-    most: usize,
+    pub(super) most: usize,
     /// How many writes were kept, all databases together: what a standby's
     /// shipping waits on.
     told: Revision,
@@ -172,13 +172,13 @@ impl Copies {
         write: impl FnOnce() -> Result<bool, PersistError>,
         changes: impl FnOnce() -> Vec<Change>,
     ) -> Result<bool, PersistError> {
-        self.commit(database, durable, || {
+        self.commit(database, durable, |_| {
             if !write()? {
                 return Ok(None);
             }
             let mut rows = changes();
             rows.retain(|(key, _)| !key.starts_with(OWN));
-            Ok(Some(Replay::Rows(rows.into())))
+            Ok(Some(Stored::Memory(Replay::Rows(rows.into()))))
         })
     }
 
@@ -188,7 +188,7 @@ impl Copies {
         &self,
         database: usize,
         durable: bool,
-        write: impl FnOnce() -> Result<Option<Replay>, PersistError>,
+        write: impl FnOnce(u64) -> Result<Option<Stored>, PersistError>,
     ) -> Result<bool, PersistError> {
         let mut kept = self.kept(database);
         if self.closed.load(Ordering::SeqCst) {
@@ -196,10 +196,10 @@ impl Copies {
                 reason: "this Storage node is stopping: it takes no write more".to_string(),
             });
         }
-        let Some(changes) = write()? else {
+        let Some(changes) = write(kept.next)? else {
             return Ok(false);
         };
-        if changes.len() != 0 {
+        if !matches!(&changes, Stored::Memory(write) if write.len() == 0) {
             kept.keep(database, changes, self.most);
         }
         let advanced = durable && kept.synced < kept.next;
@@ -267,7 +267,7 @@ impl Copies {
         let mut batch = borrowed(&changes);
         batch.push((&key, value.as_deref()));
         engine.apply_deferred(&batch)?;
-        kept.keep(database, Replay::Rows(changes), self.most);
+        kept.keep(database, Stored::Memory(Replay::Rows(changes)), self.most);
         drop(kept);
         self.tell();
         Ok(())

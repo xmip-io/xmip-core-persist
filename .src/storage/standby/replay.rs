@@ -1,7 +1,7 @@
 //! Share ordinary writes in memory and oversized writes by file handle.
 //! Readers keep their source alive even after it leaves the replay window.
 mod file;
-use file::Spill;
+pub(super) use file::Spill;
 #[cfg(test)]
 mod tests;
 
@@ -56,9 +56,18 @@ pub(super) struct Window {
 }
 
 impl Window {
-    pub(super) fn push(&mut self, database: usize, number: u64, write: Replay, most: usize) {
-        let bytes = write.bytes();
-        let write = Stored::retain(database, number, write, bytes, most);
+    pub(super) fn push(&mut self, database: usize, number: u64, write: Stored, most: usize) {
+        let (bytes, write) = match write {
+            Stored::Memory(write) => {
+                let bytes = write.bytes();
+                (bytes, Stored::retain(database, number, write, bytes, most))
+            }
+            Stored::File(file) => (most.saturating_add(1), Stored::File(file)),
+        };
+        if bytes > most {
+            self.writes.clear();
+            self.bytes = 0;
+        }
         self.bytes += bytes;
         self.writes.push_back(Retained {
             number,

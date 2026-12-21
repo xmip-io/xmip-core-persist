@@ -9,8 +9,8 @@
 //! on again is not kept: a Message, a Stream and its chunks, an audit record
 //! and a Publication's own record.
 //!
-//! **Kept once in the engine.** What a batch wrote is kept only once the
-//! batch is in the engine, so a batch refused keeps what the store keeps.
+//! The writer updates its private cache during sealing. Only the next
+//! decision can read it, after success. A refusal clears the cache.
 //! The writer is the one writer of each, so what it keeps is what the store
 //! holds for as long as it writes: a Storage node opened anew — restarted,
 //! or a standby promoted, which copied its primary's writes beneath no
@@ -63,16 +63,16 @@ impl Kept {
         self.places.get(at)
     }
 
-    /// `changes`, a batch's in the engine now, kept as they leave each
-    /// place, at most `most` bytes in all: the first kept let go of first
-    /// past it, and nothing kept where it is none.
-    pub(crate) fn written(&mut self, changes: Vec<RecordChange<'static>>, most: usize) {
-        if most == 0 {
-            return self.forget();
-        }
-        for (kind, key, value) in changes {
+    // The writer is exclusive until the whole transaction succeeds.
+    // Evict immediately, including when a single value exceeds the budget.
+    pub(super) fn consumed(&mut self, (kind, key, value): RecordChange<'static>, most: usize) {
+        if most != 0 && keeps(kind) {
             self.keep(place(kind, &key), value);
+            self.trim(most);
         }
+    }
+
+    pub(super) fn trim(&mut self, most: usize) {
         while self.bytes > most {
             let Some(first) = self.order.pop_front() else {
                 break;

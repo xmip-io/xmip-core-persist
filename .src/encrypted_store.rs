@@ -2,6 +2,7 @@
 //! clause 2), whatever engine holds the bytes.
 
 mod index;
+mod pages;
 pub(crate) mod place;
 mod sealed;
 mod stopped;
@@ -20,9 +21,9 @@ use viewed::Now;
 pub use viewed::{IndexScan, Viewed};
 // Every write the engine is asked for, timed as the I/O of the Message the
 // asking thread works for, if it works for one (`xcore::spent`): the
-// Ledger's appends and its syncs, never the sealing before them; a sync's
+// Ledger's appends and its syncs, including production of streamed pages; a sync's
 // wait the disk's time beside it (`on_sync`).
-use xcore::spent::{on_io, on_sync};
+use xcore::spent::on_sync;
 
 /// Where the store's own data key is kept, wrapped, in the engine: the one
 /// engine key that is not a keyed hash. A keyed hash is thirty-two bytes,
@@ -243,8 +244,7 @@ impl<E: Engine> EncryptedStore<E> {
     ///
     /// As [`EncryptedStore::put`]; nothing is written then.
     pub fn apply(&self, changes: &[RecordChange<'_>]) -> Result<(), PersistError> {
-        let sealed = self.sealed(changes, &[])?;
-        on_io(|| self.engine.apply_sealed(sealed, true))
+        self.apply_indexed(changes, &[])
     }
 
     /// Every write before now durable, as the engine syncs
@@ -273,8 +273,7 @@ impl<E: Engine> EncryptedStore<E> {
     ///
     /// As [`EncryptedStore::apply`].
     pub fn apply_deferred(&self, changes: &[RecordChange<'_>]) -> Result<(), PersistError> {
-        let sealed = self.sealed(changes, &[])?;
-        on_io(|| self.engine.apply_sealed(sealed, false))
+        self.apply_indexed_deferred(changes, &[])
     }
 
     /// `changes`, and the index `entries` of the same write, as the engine
@@ -283,7 +282,8 @@ impl<E: Engine> EncryptedStore<E> {
     /// value sealed for that place; each entry's key its key after the
     /// index mark, and the record it finds sealed with that whole key as
     /// associated data.
-    fn sealed(
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn sealed(
         &self,
         changes: &[RecordChange<'_>],
         entries: &[IndexEntry],

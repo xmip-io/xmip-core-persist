@@ -7,7 +7,6 @@
 use super::viewed::Now;
 use super::{EncryptedStore, IndexEntry, RecordChange};
 use crate::{Engine, PersistError, Reads};
-use xcore::spent::on_io;
 
 /// What every index entry's engine key opens with, so the entries sort
 /// together, apart from the records: a keyed hash begins with these seven
@@ -30,8 +29,7 @@ impl<E: Engine> EncryptedStore<E> {
         changes: &[RecordChange<'_>],
         entries: &[IndexEntry],
     ) -> Result<(), PersistError> {
-        let sealed = self.sealed(changes, entries)?;
-        on_io(|| self.engine.apply_sealed(sealed, true))
+        self.write_records(changes, entries, true)
     }
 
     /// As [`EncryptedStore::apply_indexed`], through the engine's
@@ -46,32 +44,30 @@ impl<E: Engine> EncryptedStore<E> {
         changes: &[RecordChange<'_>],
         entries: &[IndexEntry],
     ) -> Result<(), PersistError> {
-        let sealed = self.sealed(changes, entries)?;
-        on_io(|| self.engine.apply_sealed(sealed, false))
+        self.write_records(changes, entries, false)
     }
 
-    /// Consume the writer's rows in order. Only candidates for its cache
-    /// survive sealing, and only a successful write returns them.
+    /// Hand each consumed row to the private writer cache. On error
+    /// the writer must discard the cache before answering another call.
     pub(crate) fn apply_owned_deferred<'a>(
         &self,
         changes: Vec<RecordChange<'a>>,
         entries: Vec<IndexEntry>,
-        keeps: impl Fn(&str) -> bool,
-    ) -> Result<Vec<RecordChange<'a>>, PersistError> {
-        self.alive()?;
-        let mut sealed = super::Sealed::with_room(&changes, &entries);
-        let mut pending = Vec::new();
-        for change in changes {
-            self.seal_change(&mut sealed, &change)?;
-            if keeps(change.0) {
-                pending.push(change);
+        mut consumed: impl FnMut(RecordChange<'a>),
+    ) -> Result<(), PersistError> {
+        let plan = super::pages::Plan::new(&changes, &entries);
+        self.write_plan(plan, false, |page, sink| {
+            for change in changes {
+                self.seal_change(page, &change)?;
+                consumed(change);
+                sink(page)?;
             }
-        }
-        for entry in entries {
-            self.seal_entry(&mut sealed, &entry)?;
-        }
-        on_io(|| self.engine.apply_sealed(sealed, false))?;
-        Ok(pending)
+            for entry in entries {
+                self.seal_entry(page, &entry)?;
+                sink(page)?;
+            }
+            Ok(())
+        })
     }
 
     /// The records the index entries from `first` to `last` find, both

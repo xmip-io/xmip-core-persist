@@ -20,6 +20,16 @@ use crate::storage::columns::Columns;
 use crate::storage::record::Claim;
 use crate::storage::schema::Database;
 
+impl Kept {
+    fn written(&mut self, rows: Vec<RecordChange<'static>>, most: usize) {
+        for row in rows {
+            self.consumed(row, most);
+            assert!(self.bytes <= most || most == 0);
+        }
+        self.trim(most);
+    }
+}
+
 /// `key` of `kind` left holding four bytes of `value`, or nothing.
 fn written(kind: &'static str, key: u8, value: Option<u8>) -> RecordChange<'static> {
     (kind, vec![key], value.map(|value| vec![value; 4]))
@@ -69,8 +79,13 @@ fn what_no_batch_decides_on_again_is_not_kept() {
     let expected = vec![failed, written(origin::ORIGIN, 1, None)];
     let rows = changes.chain(expected.clone()).collect();
     let entries = vec![(vec![1], Some(7)), (vec![2], Some(8)), (vec![1], None)];
-    let pending = store
-        .apply_owned_deferred(rows, entries, keeps)
+    let mut pending = Vec::new();
+    store
+        .apply_owned_deferred(rows, entries, |row| {
+            if keeps(row.0) {
+                pending.push(row);
+            }
+        })
         .expect("written");
     assert_eq!(pending, expected);
     for kind in never {
@@ -111,6 +126,23 @@ fn claim(number: u128) -> Op {
         },
         lease_nanos: 30_000_000_000,
     }
+}
+
+#[test]
+fn a_refused_write_discards_uncommitted_cache_entries() {
+    let hooks = Arc::new(Hooks::default());
+    let mut writer = writer(&hooks);
+    hooks.refuse_next_deferred();
+    let (reply, answer) = std::sync::mpsc::sync_channel(1);
+    writer.committed(vec![(claim(1), reply)]);
+    assert!(matches!(
+        answer.recv(),
+        Ok(super::super::Answer::Decided(Err(_)))
+    ));
+    assert_eq!(writer.kept.len(), 0);
+    let (reply, _answer) = std::sync::mpsc::sync_channel(1);
+    writer.committed(vec![(claim(1), reply)]);
+    assert_eq!(writer.kept.len(), 1);
 }
 
 #[test]

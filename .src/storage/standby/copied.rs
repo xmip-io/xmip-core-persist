@@ -6,7 +6,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use super::copies::Copies;
-use super::replay::Replay;
+use super::replay::{Replay, Spill, Stored};
 use crate::{BorrowedChange, Change, Engine, Entry, PersistError, owned};
 
 /// An engine whose every write is numbered and kept in `copies` as it is
@@ -85,12 +85,34 @@ impl<E: Engine> Engine for Copied<E> {
         self.written(false, write, || owned(batch)).map(drop)
     }
 
+    fn sealed_limit(&self) -> usize {
+        self.copies.most
+    }
+
+    fn apply_pages(
+        &self,
+        count: usize,
+        source: &mut crate::PageSource<'_>,
+        durable: bool,
+    ) -> Result<(), PersistError> {
+        self.copies
+            .commit(self.database, durable, |number| {
+                let database = u8::try_from(self.database)
+                    .map_err(|error| PersistError::engine("replica", error))?;
+                let file = Spill::stream((database, number), count, source, |feed| {
+                    self.engine.apply_pages(count, feed, durable)
+                })?;
+                Ok(Some(Stored::File(Arc::new(file))))
+            })
+            .map(drop)
+    }
+
     fn apply_sealed(&self, mut batch: crate::Sealed, durable: bool) -> Result<(), PersistError> {
         self.copies
-            .commit(self.database, durable, || {
+            .commit(self.database, durable, |_| {
                 batch.apply_to(&self.engine, durable)?;
                 batch.exclude_private();
-                Ok(Some(Replay::Packed(Arc::new(batch))))
+                Ok(Some(Stored::Memory(Replay::Packed(Arc::new(batch)))))
             })
             .map(drop)
     }

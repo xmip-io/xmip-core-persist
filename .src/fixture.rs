@@ -17,6 +17,7 @@ use std::sync::{Mutex, MutexGuard};
 pub mod crowd;
 mod hooked;
 mod kept;
+mod paged;
 mod viewed;
 
 pub use hooked::{Hooked, Hooks};
@@ -280,6 +281,7 @@ pub fn conformance<E: Engine>(open: impl Fn() -> E, everything: impl Fn() -> Vec
     let keys = Held::new(secret::fixture::Memory::default());
     {
         let store = EncryptedStore::open(open(), &keys, &kek()).expect("open");
+        paged::transaction(&store);
         store.put(KIND, KEY, VALUE).expect("put");
         assert!(store.put_new("lease", KEY, b"first").expect("put_new"));
         assert!(!store.put_new("lease", KEY, b"second").expect("put_new"));

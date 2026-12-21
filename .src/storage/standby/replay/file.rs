@@ -1,9 +1,9 @@
-//! An oversized write kept as encrypted wire frames. The database already
-//! accepted the write. The file is transient, never a recovery log.
+//! Oversized encrypted replay frames. Streamed transactions finish the
+//! scratch file before commit. Only successful writes enter replay.
 use super::super::{Shipped, ship, shipped};
 use super::Replay;
-use crate::Change;
 use crate::storage::wire::WINDOW;
+use crate::{Change, PageSource, PersistError};
 use secret::DataKey;
 use std::fs::File;
 use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
@@ -22,13 +22,48 @@ pub(in crate::storage::standby) struct Spill {
 
 impl Spill {
     pub(super) fn save(database: u8, number: u64, write: &Replay) -> io::Result<Self> {
-        let mut writer = Blocks {
-            file: file::scratch::open(u128::from_be_bytes(codec::random::array()))?,
-            key: DataKey::generate(),
-            pending: Vec::new(),
-            length: 0,
-        };
-        let (frames, bytes) = ship::encode(&mut writer, database, number, write)?;
+        let mut writer = Blocks::new()?;
+        let counts = ship::encode(&mut writer, database, number, write)?;
+        Self::finish(writer, counts)
+    }
+
+    // The final flush is part of the producer. Any error reaches the engine
+    // while it can still discard its native batch or roll back the transaction.
+    pub(in crate::storage::standby) fn stream(
+        id: (u8, u64),
+        count: usize,
+        source: &mut PageSource<'_>,
+        apply: impl FnOnce(&mut PageSource<'_>) -> Result<(), PersistError>,
+    ) -> Result<Self, PersistError> {
+        let mut ready = None;
+        apply(&mut |sink| {
+            let mut writer = Blocks::new().map_err(failed)?;
+            let mut first = 0;
+            let mut totals = (0, 0);
+            source(&mut |page| {
+                if page
+                    .iter()
+                    .any(|(key, _)| key.starts_with(crate::encrypted_store::OWN))
+                {
+                    return Err(failed("private replica key in a record page"));
+                }
+                let (frames, bytes) =
+                    ship::encode_page(&mut writer, id, first, count, page).map_err(failed)?;
+                totals.0 += frames;
+                totals.1 += bytes;
+                first += page.len();
+                sink(page)
+            })?;
+            if first != count {
+                return Err(failed("incomplete sealed transaction"));
+            }
+            ready = Some(Self::finish(writer, totals).map_err(failed)?);
+            Ok(())
+        })?;
+        ready.ok_or_else(|| failed("engine did not consume sealed transaction"))
+    }
+
+    fn finish(mut writer: Blocks, (frames, bytes): (u64, u64)) -> io::Result<Self> {
         writer.last()?;
         writer.file.flush()?;
         Ok(Self {
@@ -94,7 +129,20 @@ struct Blocks {
     length: u64,
 }
 
+fn failed(error: impl std::fmt::Display) -> PersistError {
+    PersistError::engine("replica scratch", error)
+}
+
 impl Blocks {
+    fn new() -> io::Result<Self> {
+        Ok(Self {
+            file: file::scratch::open(u128::from_be_bytes(codec::random::array()))?,
+            key: DataKey::generate(),
+            pending: Vec::new(),
+            length: 0,
+        })
+    }
+
     fn last(&mut self) -> io::Result<()> {
         if self.pending.is_empty() {
             return Ok(());

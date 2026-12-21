@@ -229,6 +229,39 @@ impl StorageNode {
     }
 }
 
+/// One sealed page of a larger transaction. A single large final value
+/// travels separately so that the frame encoder never copies it.
+pub(super) fn encode_page(
+    target: &mut impl Write,
+    (database, number): (u8, u64),
+    first: usize,
+    count: usize,
+    page: &crate::Sealed,
+) -> std::io::Result<(u64, u64)> {
+    let mut output = output::Output::default();
+    let mut start = 0;
+    while start < page.len() {
+        let mut end = start + 1;
+        let size =
+            |(key, value): crate::BorrowedChange<'_>| key.len() + value.map_or(0, <[u8]>::len);
+        if size(page.change(start)) < wire::WINDOW {
+            while end < page.len() && size(page.change(end)) < wire::WINDOW {
+                end += 1;
+            }
+        }
+        let position = (end - start != count).then_some(((first + start) as u64, count as u64));
+        output.send(
+            target,
+            database,
+            number,
+            position,
+            (start..end).map(|i| page.change(i)),
+        )?;
+        start = end;
+    }
+    output.complete(target)
+}
+
 /// Produce exactly the same frames for file-backed and live replay.
 pub(super) fn encode(
     target: &mut impl Write,

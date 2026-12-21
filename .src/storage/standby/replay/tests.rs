@@ -46,7 +46,11 @@ fn two_standbys_share_the_sealed_batch_until_the_last_reader_finishes() {
     let mut reader = b.reader();
     assert_eq!(
         shipped::receive(&mut reader).expect("wire"),
-        Some(Shipped::Copy(0, 1, stored[0].1.to_vec()))
+        Some(Shipped::Part(0, 1, 0, 4, stored[0].1[..1].to_vec()))
+    );
+    assert_eq!(
+        shipped::receive(&mut reader).expect("tail"),
+        Some(Shipped::Part(0, 1, 1, 4, stored[0].1[1..].to_vec()))
     );
     let weak = Arc::downgrade(b);
     drop(reader);
@@ -89,6 +93,33 @@ fn an_oversized_write_replays_the_same_frames_for_independent_readers() {
     let mut rest = Vec::new();
     first.read_to_end(&mut rest).expect("remaining frames");
     assert_eq!(rest, expected[prefix.len()..]);
+}
+
+#[test]
+fn refused_paged_write_never_installs_a_file_or_advances_history() {
+    let hooks = Arc::new(Hooks::default());
+    let copies = Arc::new(Copies::new(1, [1; 3], 512));
+    let engine = Copied::new(
+        Hooked::new(Memory::default(), &hooks),
+        0,
+        Arc::clone(&copies),
+    );
+    let keys = Held::new(secret::fixture::Memory::default());
+    let name = KekName::new("runtime").expect("name");
+    let store = EncryptedStore::open(engine, &keys, &name).expect("open");
+    let changes = [
+        ("message", vec![1], Some(vec![7; 4096])),
+        ("message", vec![2], Some(vec![8])),
+    ];
+    hooks.fail_writes(true);
+    assert!(store.apply(&changes).is_err());
+    assert_eq!(copies.next(), [1; 3]);
+    assert_eq!(copies.since(0, 1, 1).expect("no file").len(), 0);
+    assert_eq!(store.get("message", &[1]).expect("read"), None);
+    hooks.fail_writes(false);
+    store.apply(&changes).expect("retry");
+    assert_eq!(copies.next(), [2, 1, 1]);
+    assert_eq!(copies.since(0, 1, 1).expect("one write")[0].1.len(), 2);
 }
 
 #[test]

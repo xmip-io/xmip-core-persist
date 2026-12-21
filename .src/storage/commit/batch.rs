@@ -98,6 +98,16 @@ impl Batch<'_> {
     }
 
     /// What its writer keeps, given back.
+    // Once indexes have been decided, no later page needs a lookup.
+    pub(super) fn release_reads(&mut self) {
+        self.written = PlaceMap::default();
+        self.kept = RefCell::default();
+    }
+
+    pub(super) fn consumed(&mut self, row: RecordChange<'static>, most: usize) {
+        self.writer.consumed(row, most);
+    }
+
     pub(super) fn lent(&mut self) -> Kept {
         std::mem::take(&mut self.writer)
     }

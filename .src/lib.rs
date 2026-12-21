@@ -35,5 +35,7 @@ pub mod fixture;
 pub mod storage;
 
 pub use encrypted_store::{EncryptedStore, IndexEntry, IndexScan, RecordChange, Sealed, Viewed};
-pub use engine::{BorrowedChange, Change, Engine, Entry, Reads, borrowed, owned};
+pub use engine::{
+    BorrowedChange, Change, Engine, Entry, PageSink, PageSource, Reads, borrowed, owned,
+};
 pub use error::PersistError;

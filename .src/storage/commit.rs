@@ -75,7 +75,7 @@ use super::publication::{self, Decided};
 use super::record::{Claim, malformed};
 use super::row;
 use super::watch::{self, Watch};
-use crate::{EncryptedStore, Engine, PersistError, RecordChange};
+use crate::{EncryptedStore, Engine, PersistError};
 
 /// The most writes one batch takes.
 const GROUP: usize = 1024;
@@ -295,7 +295,7 @@ impl<R: Engine> Writer<R> {
         // Use one cache policy for both sealing and installing this write.
         let most = self.most.load(Ordering::Relaxed);
         let written = match settled {
-            _ if empty => Ok(Vec::new()),
+            _ if empty => Ok(()),
             Err(failed) => Err(failed),
             Ok(()) => {
                 // Each head it moves known before it is readable: a read
@@ -306,9 +306,8 @@ impl<R: Engine> Writer<R> {
         };
         self.kept = batch.lent();
         let written = match written {
-            Ok(changes) => {
-                // In the engine: what it wrote kept as it leaves it.
-                self.kept.written(changes, most);
+            Ok(()) => {
+                self.kept.trim(most);
                 // Readable now: every node waiting on a queue it moved woken.
                 self.watch.moved(&moved);
                 Ok(())
@@ -316,6 +315,7 @@ impl<R: Engine> Writer<R> {
             Err(refused) => {
                 // Refused whole: nothing of it is in the engine, and no
                 // head it was to move waits for it.
+                self.kept.forget();
                 self.moving.refused(&durable);
                 self.next = before;
                 self.under_way = None;
@@ -347,15 +347,14 @@ impl<R: Engine> Writer<R> {
     /// on this clock, and its index entries in the same write
     /// (`super::columns`); it is answered first, and synced after. Each
     /// record a change replaces is the one the batch read of it, if it did,
-    /// and one it made new is laid out as it was made. What it wrote, each
-    /// record as the store holds it now.
+    /// and one it made new is laid out as it was made.
     fn written(
         &mut self,
         batch: &mut Batch<'_>,
         now: i128,
         durable: &Durable,
         most: usize,
-    ) -> Result<Vec<RecordChange<'static>>, PersistError> {
+    ) -> Result<(), PersistError> {
         self.under_way = Some(durable.clone());
         let made = (
             std::mem::take(&mut batch.changes),
@@ -363,8 +362,10 @@ impl<R: Engine> Writer<R> {
         );
         let kept = |kind, key: &[u8]| batch.before(&self.store, kind, key);
         let (changes, entries) = self.columns.written_over(made, row::nanos(now), kept)?;
-        self.store
-            .apply_owned_deferred(changes, entries, |kind| most != 0 && kept::keeps(kind))
+        batch.release_reads();
+        self.store.apply_owned_deferred(changes, entries, |row| {
+            batch.consumed(row, most);
+        })
     }
 
     fn stored(&self, batch: &Batch<'_>, claim: &Claim) -> Result<Option<Stored>, PersistError> {

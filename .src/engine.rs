@@ -2,6 +2,11 @@
 
 use crate::PersistError;
 
+/// Consumer of one borrowed page within an atomic engine write.
+pub type PageSink<'a> = dyn FnMut(&crate::Sealed) -> Result<(), PersistError> + 'a;
+/// Supplies all pages exactly once. A failed producer aborts the transaction.
+pub type PageSource<'a> = dyn FnMut(&mut PageSink<'_>) -> Result<(), PersistError> + 'a;
+
 /// A key/value engine beneath [`crate::EncryptedStore`]: `RocksDB` for the
 /// runtime store, `SQLite` for the management store, each a technology under
 /// this crate (ADR-0015, amendment 2026-09-25).
@@ -58,6 +63,38 @@ pub trait Engine: Send + Sync {
     /// [`PersistError::Engine`] when the engine cannot write; nothing of
     /// the batch is written then.
     fn apply(&self, batch: &[BorrowedChange<'_>]) -> Result<(), PersistError>;
+
+    /// Largest sealed payload to prepare in one allocation.
+    fn sealed_limit(&self) -> usize {
+        crate::Sealed::PAGE
+    }
+
+    /// Consume every page inside one transaction. Engines with only a slice
+    /// API keep compatibility by collecting the changes before applying them.
+    ///
+    /// # Errors
+    /// A producer or engine failure must leave every page unpublished.
+    fn apply_pages(
+        &self,
+        _count: usize,
+        source: &mut PageSource<'_>,
+        durable: bool,
+    ) -> Result<(), PersistError> {
+        let mut rows = Vec::new();
+        source(&mut |page| {
+            rows.extend(
+                page.iter()
+                    .map(|(key, value)| (key.to_vec(), value.map(<[u8]>::to_vec))),
+            );
+            Ok(())
+        })?;
+        let batch = borrowed(&rows);
+        if durable {
+            self.apply(&batch)
+        } else {
+            self.apply_deferred(&batch)
+        }
+    }
 
     /// Take ownership of a sealed batch so a replicating engine can retain it.
     /// Durable writes use [`Engine::apply`], others use [`Engine::apply_deferred`].
@@ -273,6 +310,19 @@ macro_rules! beneath {
 
             fn apply(&self, batch: &[BorrowedChange<'_>]) -> Result<(), PersistError> {
                 (**self).apply(batch)
+            }
+
+            fn sealed_limit(&self) -> usize {
+                (**self).sealed_limit()
+            }
+
+            fn apply_pages(
+                &self,
+                count: usize,
+                source: &mut PageSource<'_>,
+                durable: bool,
+            ) -> Result<(), PersistError> {
+                (**self).apply_pages(count, source, durable)
             }
 
             fn apply_sealed(

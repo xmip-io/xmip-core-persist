@@ -38,6 +38,8 @@ pub struct Hooks {
     writes: AtomicUsize,
     failing_syncs: AtomicBool,
     failing_writes: AtomicBool,
+    #[cfg(test)]
+    refuse_next: AtomicBool,
     failing_scans: AtomicBool,
     panicking: AtomicBool,
     /// The change an unsynced write carrying it is refused for.
@@ -174,7 +176,16 @@ impl Hooks {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn refuse_next_deferred(&self) {
+        self.refuse_next.store(true, Ordering::SeqCst);
+    }
+
     fn deferred(&self, batch: &[BorrowedChange<'_>]) -> Result<(), PersistError> {
+        #[cfg(test)]
+        if self.refuse_next.swap(false, Ordering::SeqCst) {
+            return Err(PersistError::engine("hooked", "deferred write refused"));
+        }
         let refused = self
             .refused
             .locked()

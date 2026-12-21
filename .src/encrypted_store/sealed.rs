@@ -21,6 +21,7 @@ const IDENTIFIER: usize = 16;
 pub(super) type Seal<'s> = &'s dyn Fn(&[u8], &mut Vec<u8>) -> Result<(), PersistError>;
 
 /// A batch sealed into two buffers.
+#[derive(Default)]
 pub struct Sealed {
     keys: Vec<u8>,
     values: Vec<u8>,
@@ -40,9 +41,9 @@ impl std::fmt::Debug for Sealed {
 }
 
 impl Sealed {
-    /// Nothing sealed yet, with room for `changes` and `entries` once
-    /// sealed: neither buffer ever grows.
-    pub(super) fn with_room(changes: &[RecordChange<'_>], entries: &[IndexEntry]) -> Self {
+    pub(crate) const PAGE: usize = 1024 * 1024;
+
+    pub(super) fn room(changes: &[RecordChange<'_>], entries: &[IndexEntry]) -> (usize, usize) {
         let sealed = |length: usize| DataKey::sealed_length(LAYOUT_LENGTH + length);
         let keys = changes.len() * HASHED
             + entries
@@ -58,10 +59,14 @@ impl Sealed {
                 .filter(|(_, record)| record.is_some())
                 .count()
                 * sealed(IDENTIFIER);
+        (keys, values)
+    }
+
+    pub(super) fn reserved((keys, values): (usize, usize), count: usize) -> Self {
         Self {
             keys: Vec::with_capacity(keys),
             values: Vec::with_capacity(values),
-            at: Vec::with_capacity(changes.len() + entries.len()),
+            at: Vec::with_capacity(count),
         }
     }
 
@@ -71,6 +76,22 @@ impl Sealed {
     /// # Errors
     ///
     /// The sealer's; the batch is not written then.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn with_room(changes: &[RecordChange<'_>], entries: &[IndexEntry]) -> Self {
+        Self::reserved(Self::room(changes, entries), changes.len() + entries.len())
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.keys.clear();
+        self.values.clear();
+        self.at.clear();
+    }
+
+    /// Visit sealed keys and values in transaction order, including deletions.
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = BorrowedChange<'_>> + Clone {
+        (0..self.len()).map(|index| self.change(index))
+    }
+
     pub(super) fn push(
         &mut self,
         parts: &[&[u8]],
