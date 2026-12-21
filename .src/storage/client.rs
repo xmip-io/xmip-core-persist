@@ -532,16 +532,33 @@ mod tests {
         meanwhile: Mutex<Option<Meanwhile>>,
     }
 
-    impl XmipStorage for LosesAnswer {
-        fn publish(&self, publication: Publication) -> Result<(Vec<Claim>, Durable), PersistError> {
-            let held = self.beneath.publish(publication)?;
+    impl LosesAnswer {
+        fn lose_reply(&self) {
             let meanwhile = self.meanwhile.locked().take();
             let Some(meanwhile) = meanwhile else {
-                return Ok(held);
+                return;
             };
             meanwhile(self.beneath.as_ref());
             // The answer lost: the connection ends with it unsent.
             std::panic::resume_unwind(Box::new("the answer was lost"));
+        }
+    }
+
+    impl XmipStorage for LosesAnswer {
+        fn publish(&self, publication: Publication) -> Result<(Vec<Claim>, Durable), PersistError> {
+            let held = self.beneath.publish(publication)?;
+            self.lose_reply();
+            Ok(held)
+        }
+
+        fn publish_batch(
+            &self,
+            parent: MessageId,
+            children: Vec<Publication>,
+        ) -> Result<(Vec<Claim>, Durable), PersistError> {
+            let held = self.beneath.publish_batch(parent, children)?;
+            self.lose_reply();
+            Ok(held)
         }
 
         fn write_chunk(&self, chunk: &StreamChunk) -> Result<(), PersistError> {
@@ -796,6 +813,30 @@ mod tests {
         fn query(&self, query: &super::super::Query) -> Result<Vec<u128>, PersistError> {
             self.beneath.query(query)
         }
+    }
+
+    #[test]
+    fn a_debatch_whose_answer_is_lost_is_committed_only_once_over_tls() {
+        use crate::fixture::crowd::{QUEUE, publication};
+
+        let authority = Authority::new();
+        let behind = storage();
+        let losing: Arc<dyn XmipStorage> = Arc::new(LosesAnswer {
+            beneath: Arc::clone(&behind),
+            meanwhile: Mutex::new(Some(Box::new(|_| {}))),
+        });
+        let first = serve(&losing, &authority.issue(&authority));
+        let second = serve(&losing, &authority.issue(&authority));
+        let nodes = [first.address().to_string(), second.address().to_string()];
+        let client = StorageClient::new(&nodes, &authority.issue(&authority), TIMEOUT, PASS_OVER)
+            .expect("client");
+        let children = vec![publication(1..2), publication(2..3)];
+        let (_, durable) = client
+            .publish_batch(MessageId::new(9), children)
+            .expect("retry through the other server");
+        assert_eq!(durable.told(), Some(true));
+        assert_eq!(behind.read_held(QUEUE, 0, 10).expect("held").count, 2);
+        assert_eq!(behind.keep_audit(10, 4096).expect("audit"), 2);
     }
 
     #[test]

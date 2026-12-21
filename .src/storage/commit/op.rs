@@ -29,6 +29,7 @@ pub(crate) enum Op {
     /// A Message, its Journeys, the ones held, its Dead Message Queue entry
     /// and its audit record, in one batch, once by its Message.
     Publish(Box<Publication>),
+    PublishBatch(xcore::MessageId, Vec<Publication>),
     /// An entry's Journeys written and the entry taken out, audited.
     Replay(Box<Replay>),
     Audit(Box<AuditEntry>),

@@ -169,6 +169,14 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
         self.held_ahead(Op::Publish(Box::new(publication)))
     }
 
+    fn publish_batch(
+        &self,
+        parent: MessageId,
+        children: Vec<Publication>,
+    ) -> Result<(Vec<Claim>, Durable), PersistError> {
+        self.held_ahead(Op::PublishBatch(parent, children))
+    }
+
     fn read_held(&self, queue: u128, from: u64, most: u32) -> Result<HeldQueue, PersistError> {
         self.places(queue, (from, most))
     }
@@ -934,6 +942,38 @@ mod tests {
         );
         let never = replaying(7, 42, 5);
         assert_eq!(node.replay(&never).expect("asked"), Replayed::Absent);
+    }
+
+    #[test]
+    fn a_debatch_cannot_release_a_routed_child_if_the_dead_queue_write_fails() {
+        use super::super::commit::DEAD_PLACES;
+        use super::super::queue::places_key;
+        let (node, _) = node();
+        let parent = MessageId::new(9);
+        let children = vec![holding(5, 2), unmatched(7, 1)];
+        node.keep_written(0);
+        node.runtime()
+            .put(DEAD_PLACES, &places_key(7), b"torn")
+            .expect("torn");
+        assert!(node.publish_batch(parent, children.clone()).is_err());
+        assert_eq!(node.read_held(5, 0, 10).expect("held").count, 0);
+        assert_eq!(node.keep_audit(10, 4096).expect("audit"), 0);
+        for child in &children {
+            assert_eq!(
+                node.read_message(child.message.message).expect("read"),
+                None
+            );
+        }
+        node.runtime()
+            .remove(DEAD_PLACES, &places_key(7))
+            .expect("mended");
+        for _ in 0..2 {
+            let (_, durable) = node.publish_batch(parent, children.clone()).expect("retry");
+            durable.wait().expect("durable");
+        }
+        assert_eq!(node.read_held(5, 0, 10).expect("held").count, 1);
+        assert_eq!(node.read_dead(7, 0, 10).expect("dead").count, 1);
+        assert_eq!(node.keep_audit(10, 4096).expect("audit"), 2);
     }
 
     #[test]

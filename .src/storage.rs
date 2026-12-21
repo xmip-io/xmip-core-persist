@@ -215,6 +215,23 @@ pub trait XmipStorage: Send + Sync {
     /// another Publication; nothing of it is written then.
     fn publish(&self, publication: Publication) -> Result<(Vec<Claim>, Durable), PersistError>;
 
+    /// Publish all validated children of one parent in input order (ADR-0031).
+    /// Retry with the same parent and ordered Publications. As with a single
+    /// Publication, wait for durability before acknowledging or sending.
+    ///
+    /// # Errors
+    /// An empty, conflicting or unsupported batch, or a failed write.
+    /// Never fall back to a sequence of independent writes.
+    fn publish_batch(
+        &self,
+        _parent: MessageId,
+        _children: Vec<Publication>,
+    ) -> Result<(Vec<Claim>, Durable), PersistError> {
+        Err(PersistError::Failed {
+            reason: "this Storage cannot publish a batch atomically".to_owned(),
+        })
+    }
+
     /// What `queue` holds: its places, how many, and up to `most` of them
     /// from the place `from` on, oldest first, one range of its index by
     /// place. `most` zero reads no entry: its places and its first.

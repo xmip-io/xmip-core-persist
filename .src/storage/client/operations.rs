@@ -95,6 +95,15 @@ impl XmipStorage for StorageClient {
         Ok((held, Durable::kept()))
     }
 
+    fn publish_batch(
+        &self,
+        parent: MessageId,
+        children: Vec<Publication>,
+    ) -> Result<(Vec<Claim>, Durable), PersistError> {
+        let held = expected(self.ask(&Request::PublishBatch(parent, children))?, held)?;
+        Ok((held, Durable::kept()))
+    }
+
     fn read_held(&self, queue: u128, from: u64, most: u32) -> Result<HeldQueue, PersistError> {
         self.places(queue, (from, most))
     }

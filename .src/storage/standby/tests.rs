@@ -265,6 +265,18 @@ fn a_standby_is_not_promoted_while_its_primary_is_gone_and_one_is_once_every_one
     assert!(!two.is_primary(), "{}", two.said());
 
     let client = client(&listed, &authority);
+    // Publish before the failure. Once the standby has caught up, it must
+    // recover both the children and the parent's original ordered decision.
+    let parent = xcore::MessageId::new(900);
+    let parts = vec![
+        crate::fixture::crowd::publication(701..702),
+        crate::fixture::crowd::publication(601..602),
+    ];
+    client
+        .publish_batch(parent, parts.clone())
+        .expect("published");
+    let published = one.standing().next;
+    assert!(until(Duration::from_secs(5), || two.standing().next >= published));
     for number in 0..50 {
         client
             .write_journey(&journey(number, b"before"))
@@ -321,6 +333,19 @@ fn a_standby_is_not_promoted_while_its_primary_is_gone_and_one_is_once_every_one
         again.said()
     );
     assert!(!again.is_primary(), "{}", again.said());
+    let mut reversed = parts.clone();
+    reversed.reverse();
+    assert!(client.publish_batch(parent, reversed).is_err());
+    client.publish_batch(parent, parts).expect("same decision");
+    let held_again = client
+        .read_held(crate::fixture::crowd::QUEUE, 0, 10)
+        .expect("queue");
+    let ids: Vec<_> = held_again
+        .held
+        .iter()
+        .map(|h| h.hold.journey.value())
+        .collect();
+    assert_eq!(ids, [701, 601]);
     // Its lease lapsed while the primary was gone: three silences, far
     // longer than the lease, on the one clock both nodes read.
     assert!(

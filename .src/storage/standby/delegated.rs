@@ -114,6 +114,14 @@ impl XmipStorage for Delegated {
         self.now()?.storage.publish(publication)
     }
 
+    fn publish_batch(
+        &self,
+        parent: MessageId,
+        children: Vec<Publication>,
+    ) -> Result<(Vec<Claim>, Durable), PersistError> {
+        self.now()?.storage.publish_batch(parent, children)
+    }
+
     fn read_held(&self, queue: u128, from: u64, most: u32) -> Result<HeldQueue, PersistError> {
         self.now()?.storage.read_held(queue, from, most)
     }

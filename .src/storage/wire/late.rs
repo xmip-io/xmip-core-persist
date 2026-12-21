@@ -103,6 +103,7 @@ impl Request {
                 Vec::read(cursor)?,
                 field::read_optional(cursor, Cursor::u128_be)?,
             ),
+            56 => Self::PublishBatch(xcore::MessageId::new(cursor.u128_be()?), Vec::read(cursor)?),
             other => return Err(CodecError::new(format!("no operation is numbered {other}"))),
         })
     }
@@ -294,6 +295,11 @@ impl Request {
                 field::optional(out, finish.as_ref(), |out, id| {
                     out.u128_be(*id);
                 });
+            }
+            Self::PublishBatch(parent, children) => {
+                out.byte(56);
+                out.u128_be(parent.value());
+                children.write(out);
             }
             _ => {}
         }

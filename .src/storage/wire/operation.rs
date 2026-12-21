@@ -40,6 +40,7 @@ impl Request {
             Self::ReadAdministration(..) => ("read", "read_administration"),
             Self::RemoveAdministration(..) => ("write", "remove_administration"),
             Self::Publish(_) => ("write", "publish"),
+            Self::PublishBatch(..) => ("write", "publish-batch"),
             Self::ReadHeld(..) => ("read", "read_held"),
             Self::ReadHead(..) => ("read", "read_head"),
             Self::ReadHeads(..) => ("read", "read_heads"),

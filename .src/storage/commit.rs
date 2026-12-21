@@ -33,6 +33,7 @@
 //! written again until the node is opened anew over its log (fail-stop).
 
 mod batch;
+mod debatch;
 mod kept;
 mod kinds;
 mod moving;
@@ -399,6 +400,7 @@ impl<R: Engine> Writer<R> {
             Op::IndexProcessLife(records, finish) => {
                 super::lifecycle::kept::index(&self.store, batch, &records, finish).map(Done::Yes)
             }
+            Op::PublishBatch(parent, children) => self.publish_batch(parent, children, now, batch),
             Op::Publish(asked) => match publication::decide(
                 &self.store,
                 batch,

@@ -67,6 +67,7 @@ pub(crate) enum Request {
     ReadAdministration(AdministrationKind, u128),
     RemoveAdministration(AdministrationKind, u128),
     Publish(Box<Publication>),
+    PublishBatch(MessageId, Vec<Publication>),
     ReadHeld(u128, u64, u32),
     ReadHeads(Vec<u128>, u32),
     ReadDead(u128, u64, u32),
