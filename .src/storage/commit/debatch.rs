@@ -97,7 +97,7 @@ impl<R: Engine> Writer<R> {
     }
 
     pub(super) fn turn_inline(
-        &self,
+        &mut self,
         turn: crate::storage::Turn,
         records: Vec<crate::storage::StreamChunk>,
         now: i128,
@@ -125,7 +125,7 @@ impl<R: Engine> Writer<R> {
             markers.push((parent, stream));
         }
         drop(parents);
-        let accepted = super::super::instance::turn(&self.store, batch, turn, now)?;
+        let accepted = self.turn(turn, now, batch)?;
         if accepted {
             for (parent, stream) in markers {
                 let marker = private(parent, stream);

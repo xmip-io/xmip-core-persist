@@ -43,6 +43,7 @@ mod kinds;
 mod moving;
 mod op;
 mod syncer;
+mod turn;
 mod waiting;
 
 use batch::again;
@@ -413,7 +414,7 @@ impl<R: Engine> Writer<R> {
                 _ => Ok(Done::Yes(false)),
             },
             Op::HandOn(hand_on) => claim::hand_on(&self.store, batch, *hand_on, now).map(Done::Yes),
-            Op::Turn(turn) => super::instance::turn(&self.store, batch, *turn, now).map(Done::Yes),
+            Op::Turn(turn) => self.turn(*turn, now, batch).map(Done::Yes),
             Op::IndexProcessLife(records, finish) => {
                 super::lifecycle::kept::index(&self.store, batch, &records, finish).map(Done::Yes)
             }

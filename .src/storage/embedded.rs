@@ -1285,6 +1285,7 @@ mod tests {
             updated_unix_nanos: 0,
         };
         let turn = |hand_on: HandOn, turns: u64| Turn {
+            audit: Vec::new(),
             hand_on,
             instances: vec![InstanceWrite {
                 record: instance(turns),
@@ -1362,6 +1363,7 @@ mod tests {
         // Both arrivals read the key unmapped, before either is written,
         // and each starts an Instance by its own Journey.
         let first = |hand_on: HandOn, instance: u128| Turn {
+            audit: Vec::new(),
             hand_on,
             instances: vec![InstanceWrite {
                 record: InstanceRecord {

@@ -48,6 +48,7 @@ pub(super) fn turned(
     let claim = node.claim(JourneyId::new(id), &holder(), id, LEASE);
     let owned = InstanceKey { key, instance };
     let turn = Turn {
+        audit: Vec::new(),
         hand_on: HandOn {
             claim: claim.expect("asked").expect("claimed"),
             result: JourneyRecord {

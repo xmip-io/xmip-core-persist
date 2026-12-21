@@ -56,7 +56,8 @@ impl Request {
             ),
             29 => Self::Standing,
             30 => Self::Follow(Follow::read(cursor)?),
-            31 => Self::Turn(Box::new(Turn::read(cursor)?)),
+            31 => Self::Turn(Box::new(Turn::read_fields(cursor)?)),
+            68 => Self::Turn(Box::new(Turn::read(cursor)?)),
             32 => Self::ReadInstance(cursor.u128_be()?),
             33 => Self::ReadInstanceKey(cursor.u128_be()?),
             34 => Self::WriteSecret(Box::new(SecretRecord::read(cursor)?)),
@@ -129,7 +130,8 @@ impl Request {
                 Vec::read(cursor)?,
                 Vec::read(cursor)?,
             ),
-            62 => Self::TurnInline(Box::new(Turn::read(cursor)?), Vec::read(cursor)?),
+            62 => Self::TurnInline(Box::new(Turn::read_fields(cursor)?), Vec::read(cursor)?),
+            69 => Self::TurnInline(Box::new(Turn::read(cursor)?), Vec::read(cursor)?),
             63 => Self::Prepare(
                 xcore::MessageId::new(cursor.u128_be()?),
                 cursor.u64_be()?,
@@ -201,10 +203,7 @@ impl Request {
                 out.byte(30);
                 follow.write(out);
             }
-            Self::Turn(turn) => {
-                out.byte(31);
-                turn.write(out);
-            }
+            Self::Turn(turn) => turn.write_request(out, 31, 68),
             Self::ReadInstance(id) => {
                 out.byte(32);
                 out.u128_be(*id);
@@ -357,8 +356,7 @@ impl Request {
                 records.write(out);
             }
             Self::TurnInline(turn, records) => {
-                out.byte(62);
-                turn.write(out);
+                turn.write_request(out, 62, 69);
                 records.write(out);
             }
             Self::Prepare(parent, index, child, chunk) => {

@@ -251,27 +251,55 @@ fn write<R: Engine>(
 /// each named with the Instance it belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Turn {
+    /// Pending audit records committed only with the accepted turn.
+    pub audit: Vec<super::AuditEntry>,
     pub hand_on: HandOn,
     pub instances: Vec<InstanceWrite>,
     pub keys: Vec<InstanceKey>,
     pub unkeyed: Vec<InstanceKey>,
 }
 
-impl Form for Turn {
-    fn write(&self, out: &mut Vec<u8>) {
+impl Turn {
+    // Operations 31 and 62 predate turn audit. Keep their exact layout
+    // for turns with no summaries. Old peers must refuse an audited turn.
+    pub(super) fn write_request(&self, out: &mut Vec<u8>, plain: u8, audited: u8) {
+        if self.audit.is_empty() {
+            out.byte(plain);
+            self.write_fields(out);
+        } else {
+            out.byte(audited);
+            self.write(out);
+        }
+    }
+
+    fn write_fields(&self, out: &mut Vec<u8>) {
         self.hand_on.write(out);
         self.instances.write(out);
         self.keys.write(out);
         self.unkeyed.write(out);
     }
 
-    fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
+    pub(super) fn read_fields(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         Ok(Self {
+            audit: Vec::new(),
             hand_on: HandOn::read(cursor)?,
             instances: Vec::read(cursor)?,
             keys: Vec::read(cursor)?,
             unkeyed: Vec::read(cursor)?,
         })
+    }
+}
+
+impl Form for Turn {
+    fn write(&self, out: &mut Vec<u8>) {
+        self.write_fields(out);
+        self.audit.write(out);
+    }
+
+    fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
+        let mut turn = Self::read_fields(cursor)?;
+        turn.audit = Vec::read(cursor)?;
+        Ok(turn)
     }
 }
 

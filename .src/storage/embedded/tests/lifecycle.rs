@@ -4,6 +4,7 @@ use crate::storage::{DAY, InstanceLife, InstanceRecord, InstanceWrite, LifeState
 fn turn(node: &Node, journey: u128, instance: u128, over: u64, state: LifeState) -> Turn {
     node.publish(holding(7, journey)).expect("published");
     Turn {
+        audit: Vec::new(),
         hand_on: leaving(node, 7, journey, b"lifecycle"),
         instances: vec![InstanceWrite {
             record: InstanceRecord {
@@ -97,6 +98,50 @@ fn a_full_population_survives_windows_waits_suspension_retries_and_detail_cleanu
             .expect("other definition")
             .is_none()
     );
+}
+
+#[test]
+fn the_summary_commits_once_with_the_turn_in_both_wire_forms() {
+    use crate::storage::wire::Request;
+    use codec::form::Form;
+    for inline in [false, true] {
+        let (node, _) = node();
+        let mut work = turn(&node, 31, 41, 0, LifeState::Waiting);
+        let wire = |work: &Turn| {
+            if inline {
+                Request::TurnInline(Box::new(work.clone()), Vec::new()).bytes()
+            } else {
+                Request::Turn(Box::new(work.clone())).bytes()
+            }
+        };
+        let plain = wire(&work);
+        assert_eq!(plain[0], if inline { 62 } else { 31 });
+        assert_eq!(Request::from_bytes(&plain).expect("legacy").bytes(), plain);
+        work.audit = vec![holding(7, 42).audit, holding(7, 43).audit];
+        let request = wire(&work);
+        assert_eq!(request[0], if inline { 69 } else { 68 });
+        assert!(Request::from_bytes(&request[..request.len() - 1]).is_err());
+        let decoded = Request::from_bytes(&request).expect("summaries");
+        let (received, chunks) = match decoded {
+            Request::Turn(one) => (one, None),
+            Request::TurnInline(one, records) => (one, Some(records)),
+            _ => panic!("a turn"),
+        };
+        assert_eq!(*received, work);
+        assert!(
+            node.commit_turn(received, chunks.clone())
+                .expect("accepted")
+        );
+        work.audit = vec![holding(7, 44).audit];
+        assert!(!node.commit_turn(Box::new(work), chunks).expect("stale"));
+        // One original publication, two summaries, no record for the retry.
+        assert_eq!(node.keep_audit(8, 4096).expect("kept"), 3);
+        assert_eq!(node.keep_audit(8, 4096).expect("retry"), 0);
+        for id in [42, 43, 44] {
+            let got = node.read_kept_audit(AuditId::new(id)).expect("read");
+            assert_eq!(got.is_some(), id != 44);
+        }
+    }
 }
 
 #[test]
