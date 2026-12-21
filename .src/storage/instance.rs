@@ -94,13 +94,13 @@ impl Form for InstanceRecord {
 
 impl InstanceRecord {
     // Check the whole record, including the tail, without copying the saved state.
-    fn checked_turns(bytes: &[u8]) -> codec::Result<u64> {
+    fn metadata(bytes: &[u8]) -> codec::Result<Self> {
         let mut cursor = Cursor::new(bytes);
         let record = Self::read_with(&mut cursor, |_| Vec::new())?;
         if !cursor.is_empty() {
             return Err(codec::CodecError::new("bytes left after Instance record"));
         }
-        Ok(record.turns)
+        Ok(record)
     }
 
     fn read_with(
@@ -176,33 +176,34 @@ impl Form for InstanceKey {
     }
 }
 
-/// Whether every Instance of `writes` stands, as `batch` has left it, at
+/// Keep the prior index fields when every Instance of `writes` stands at
 /// the turn its write is over, and every key of `keys` belongs to no
 /// Instance or to the one it names: nothing is written unless all do, so
 /// two first arrivals of one key never both start an Instance by it.
-pub(crate) fn current<R: Engine>(
+fn current<R: Engine>(
     store: &EncryptedStore<R>,
     batch: &Batch<'_>,
     writes: &[InstanceWrite],
     keys: &[InstanceKey],
-) -> Result<bool, PersistError> {
+) -> Result<Option<Vec<Option<InstanceRecord>>>, PersistError> {
+    let mut previous = Vec::with_capacity(writes.len());
     for write in writes {
         let key = write.record.instance.to_be_bytes();
-        let stands = match batch.read(store, INSTANCE, &key)? {
-            Some(bytes) => InstanceRecord::checked_turns(&bytes)?,
-            None => 0,
-        };
-        if stands != write.over {
-            return Ok(false);
+        let before = batch
+            .inspect(store, INSTANCE, &key, InstanceRecord::metadata)?
+            .transpose()?;
+        if before.as_ref().map_or(0, |record| record.turns) != write.over {
+            return Ok(None);
         }
+        previous.push(before);
     }
     for key in keys {
         let owner = owner(store, batch, key.key)?;
         if owner.is_some_and(|owner| owner != key.instance) {
-            return Ok(false);
+            return Ok(None);
         }
     }
-    Ok(true)
+    Ok(Some(previous))
 }
 
 /// The Instance the key `key` belongs to, as `batch` has left it.
@@ -221,15 +222,18 @@ fn owner<R: Engine>(
 /// `writes` and `keys` written in `batch`, and each of `unkeyed` taken out
 /// where it still belongs to the Instance it names: a key another Instance
 /// took since is that one's.
-pub(crate) fn write<R: Engine>(
+fn write<R: Engine>(
     store: &EncryptedStore<R>,
     batch: &mut Batch<'_>,
-    (writes, keys): (&[InstanceWrite], &[InstanceKey]),
+    writes: Vec<InstanceWrite>,
+    previous: Vec<Option<InstanceRecord>>,
+    keys: &[InstanceKey],
     unkeyed: &[InstanceKey],
 ) -> Result<(), PersistError> {
-    for write in writes {
-        super::lifecycle::record(store, batch, write)?;
-        batch.record(INSTANCE, write.record.instance, &write.record);
+    for (write, before) in writes.into_iter().zip(previous) {
+        super::lifecycle::record(store, batch, &write)?;
+        let key = write.record.instance.to_be_bytes().to_vec();
+        batch.replaced(INSTANCE, key, write.record, before.as_ref())?;
     }
     for key in keys {
         batch.record(INSTANCE_KEY, key.key, key);
@@ -281,13 +285,20 @@ pub(crate) fn turn<R: Engine>(
     turn: Turn,
     now: i128,
 ) -> Result<bool, PersistError> {
-    if !current(store, batch, &turn.instances, &turn.keys)? {
+    let Some(previous) = current(store, batch, &turn.instances, &turn.keys)? else {
         return Ok(false);
-    }
+    };
     if !super::claim::hand_on(store, batch, turn.hand_on, now)? {
         return Ok(false);
     }
-    write(store, batch, (&turn.instances, &turn.keys), &turn.unkeyed)?;
+    write(
+        store,
+        batch,
+        turn.instances,
+        previous,
+        &turn.keys,
+        &turn.unkeyed,
+    )?;
     Ok(true)
 }
 
@@ -338,12 +349,15 @@ mod tests {
             write
         );
         let mut bytes = write.record.bytes();
-        assert_eq!(InstanceRecord::checked_turns(&bytes).expect("turns"), 3);
+        let metadata = InstanceRecord::metadata(&bytes).expect("metadata");
+        assert_eq!(metadata.turns, 3);
+        assert_eq!(metadata.body.capacity(), 0);
+        assert_eq!(metadata.row(), write.record.row());
         for cut in 0..bytes.len() {
-            assert!(InstanceRecord::checked_turns(&bytes[..cut]).is_err());
+            assert!(InstanceRecord::metadata(&bytes[..cut]).is_err());
         }
         bytes.push(0);
-        assert!(InstanceRecord::checked_turns(&bytes).is_err());
+        assert!(InstanceRecord::metadata(&bytes).is_err());
         let key = InstanceKey {
             key: 9,
             instance: 7,

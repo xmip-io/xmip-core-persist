@@ -302,6 +302,14 @@ impl XmipStorage for Delegated {
         self.now()?.storage.turn(turn)
     }
 
+    fn commit_turn(
+        &self,
+        turn: Box<Turn>,
+        inline: Option<Vec<StreamChunk>>,
+    ) -> Result<bool, PersistError> {
+        self.now()?.storage.commit_turn(turn, inline)
+    }
+
     fn read_instance(&self, instance: u128) -> Result<Option<InstanceRecord>, PersistError> {
         self.now()?.storage.read_instance(instance)
     }

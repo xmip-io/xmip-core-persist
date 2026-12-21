@@ -587,6 +587,23 @@ pub trait XmipStorage: Send + Sync {
     /// When it cannot be read or written; nothing of it is written then.
     fn turn(&self, turn: &Turn) -> Result<bool, PersistError>;
 
+    /// Transfer a complete turn to Storage. An inline request keeps its
+    /// records in the same commit, even if the list is empty. Adapters
+    /// implementing only the borrowed operations retain their behaviour.
+    ///
+    /// # Errors
+    /// As for [`Self::turn`] and [`Self::turn_inline`].
+    fn commit_turn(
+        &self,
+        turn: Box<Turn>,
+        inline: Option<Vec<StreamChunk>>,
+    ) -> Result<bool, PersistError> {
+        match inline {
+            Some(records) => self.turn_inline(&turn, records),
+            None => self.turn(&turn),
+        }
+    }
+
     /// The Work Process Instance `instance`, where the Ledger keeps one.
     ///
     /// # Errors

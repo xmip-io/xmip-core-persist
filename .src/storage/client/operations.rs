@@ -132,10 +132,7 @@ impl XmipStorage for StorageClient {
     }
 
     fn turn_inline(&self, turn: &Turn, records: Vec<StreamChunk>) -> Result<bool, PersistError> {
-        expected(
-            self.ask(&Request::TurnInline(Box::new(turn.clone()), records))?,
-            yes,
-        )
+        self.commit_turn(Box::new(turn.clone()), Some(records))
     }
 
     fn prepare_child(
@@ -302,7 +299,19 @@ impl XmipStorage for StorageClient {
     }
 
     fn turn(&self, turn: &Turn) -> Result<bool, PersistError> {
-        expected(self.ask(&Request::Turn(Box::new(turn.clone())))?, yes)
+        self.commit_turn(Box::new(turn.clone()), None)
+    }
+
+    fn commit_turn(
+        &self,
+        turn: Box<Turn>,
+        inline: Option<Vec<StreamChunk>>,
+    ) -> Result<bool, PersistError> {
+        let request = match inline {
+            Some(records) => Request::TurnInline(turn, records),
+            None => Request::Turn(turn),
+        };
+        expected(self.ask(&request)?, yes)
     }
 
     fn read_instance(&self, instance: u128) -> Result<Option<InstanceRecord>, PersistError> {

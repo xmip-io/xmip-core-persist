@@ -77,7 +77,7 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
             .map(Answer::Taken),
         Request::Release(claim) => storage.release(&claim).map(Answer::Yes),
         Request::HandOn(hand_on) => storage.hand_on(hand_on).map(|(yes, _)| Answer::Yes(yes)),
-        Request::Turn(turn) => storage.turn(&turn).map(Answer::Yes),
+        Request::Turn(turn) => storage.commit_turn(turn, None).map(Answer::Yes),
         Request::ReadInstance(id) => storage
             .read_instance(id)
             .map(|record| Answer::Instance(record.map(Box::new))),
@@ -121,7 +121,9 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
         Request::PublishInline(parent, children, records) => storage
             .publish_inline(parent, children, records)
             .and_then(|(held, durable)| durable.wait().map(|()| Answer::Claims(held))),
-        Request::TurnInline(turn, records) => storage.turn_inline(&turn, records).map(Answer::Yes),
+        Request::TurnInline(turn, records) => {
+            storage.commit_turn(turn, Some(records)).map(Answer::Yes)
+        }
         Request::Prepare(parent, index, child, chunk) => storage
             .prepare_child(parent, index, *child, chunk)
             .map(|()| Answer::Done),

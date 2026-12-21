@@ -205,7 +205,7 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
     }
 
     fn turn_inline(&self, turn: &Turn, records: Vec<StreamChunk>) -> Result<bool, PersistError> {
-        self.yes(Op::TurnInline(Box::new(turn.clone()), records))
+        self.commit_turn(Box::new(turn.clone()), Some(records))
     }
 
     fn prepare_child(
@@ -343,7 +343,18 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
     }
 
     fn turn(&self, turn: &Turn) -> Result<bool, PersistError> {
-        self.yes(Op::Turn(Box::new(turn.clone())))
+        self.commit_turn(Box::new(turn.clone()), None)
+    }
+
+    fn commit_turn(
+        &self,
+        turn: Box<Turn>,
+        inline: Option<Vec<StreamChunk>>,
+    ) -> Result<bool, PersistError> {
+        self.yes(match inline {
+            Some(records) => Op::TurnInline(turn, records),
+            None => Op::Turn(turn),
+        })
     }
 
     fn read_instance(&self, instance: u128) -> Result<Option<InstanceRecord>, PersistError> {
@@ -1321,6 +1332,13 @@ mod tests {
             !node.turn(&stale).expect("decided"),
             "a turn over a turn taken since"
         );
+        for inline in [None, Some(Vec::new())] {
+            assert!(
+                !node
+                    .commit_turn(Box::new(stale.clone()), inline)
+                    .expect("stale owned turn")
+            );
+        }
         assert_eq!(node.read_instance(40).expect("read"), Some(instance(1)));
         let read = node.read_journey(JourneyId::new(2)).expect("read");
         assert_eq!(

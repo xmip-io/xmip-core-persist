@@ -206,17 +206,29 @@ impl Batch<'_> {
         kind: &'static str,
         key: &[u8],
     ) -> Result<Option<Vec<u8>>, PersistError> {
-        self.read_at(store, (kind, key), place(kind, key))
+        self.inspect(store, kind, key, <[u8]>::to_vec)
+    }
+
+    /// Inspect a record where the writer holds it, without cloning its body.
+    pub(crate) fn inspect<R: Engine, T>(
+        &self,
+        store: &EncryptedStore<R>,
+        kind: &'static str,
+        key: &[u8],
+        inspect: impl FnOnce(&[u8]) -> T,
+    ) -> Result<Option<T>, PersistError> {
+        self.read_at(store, (kind, key), place(kind, key), inspect)
     }
 
     /// [`Batch::read`] of the place `at`, `kind` `key`'s, handed down to
     /// where it is kept.
-    fn read_at<R: Engine>(
+    fn read_at<R: Engine, T>(
         &self,
         store: &EncryptedStore<R>,
         (kind, key): (&'static str, &[u8]),
         at: Place,
-    ) -> Result<Option<Vec<u8>>, PersistError> {
+        inspect: impl FnOnce(&[u8]) -> T,
+    ) -> Result<Option<T>, PersistError> {
         // A stage that wrote nothing yet is not asked.
         let written = if self.written.is_empty() {
             None
@@ -224,9 +236,9 @@ impl Batch<'_> {
             self.written.get(&*at)
         };
         match (written, self.below) {
-            (Some(&change), _) => Ok(self.changes[change].2.clone()),
-            (None, Some(below)) => below.read_at(store, (kind, key), at),
-            (None, None) => self.before_at(store, (kind, key), at),
+            (Some(&change), _) => Ok(self.changes[change].2.as_deref().map(inspect)),
+            (None, Some(below)) => below.read_at(store, (kind, key), at, inspect),
+            (None, None) => self.before_at(store, (kind, key), at, inspect),
         }
     }
 
@@ -240,29 +252,31 @@ impl Batch<'_> {
         kind: &'static str,
         key: &[u8],
     ) -> Result<Option<Vec<u8>>, PersistError> {
-        self.before_at(store, (kind, key), place(kind, key))
+        self.before_at(store, (kind, key), place(kind, key), <[u8]>::to_vec)
     }
 
     /// [`Batch::before`] of the place `at`, `kind` `key`'s, kept as it is
     /// where the read is.
-    fn before_at<R: Engine>(
+    fn before_at<R: Engine, T>(
         &self,
         store: &EncryptedStore<R>,
         (kind, key): (&'static str, &[u8]),
         at: Place,
-    ) -> Result<Option<Vec<u8>>, PersistError> {
+        inspect: impl FnOnce(&[u8]) -> T,
+    ) -> Result<Option<T>, PersistError> {
         if let Some(below) = self.below {
-            return below.before_at(store, (kind, key), at);
+            return below.before_at(store, (kind, key), at, inspect);
         }
         if let Some(kept) = self.kept.borrow().get(&*at) {
-            return Ok(kept.clone());
+            return Ok(kept.as_deref().map(inspect));
         }
         if let Some(kept) = self.writer.get(&at) {
-            return Ok(kept.clone());
+            return Ok(kept.as_deref().map(inspect));
         }
         let kept = store.get(kind, key)?;
-        self.reads().insert(at, kept.clone());
-        Ok(kept)
+        let result = kept.as_deref().map(inspect);
+        self.reads().insert(at, kept);
+        Ok(result)
     }
 
     /// What this batch itself has written of `kind`, by key: the value it
