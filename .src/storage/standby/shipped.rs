@@ -106,6 +106,8 @@ pub enum Shipped {
     Beat(u64),
     /// A write of a database, numbered, its changes as the engine took them.
     Copy(u8, u64, Vec<Change>),
+    /// Database, write number, first change, total changes and this contiguous range.
+    Part(u8, u64, u64, u64, Vec<Change>),
     /// The standby is copied whole: the history it then holds, the epoch,
     /// and each database's data key, handed inside the mutual TLS
     /// (`secret::DataKey::handed`).
@@ -245,6 +247,17 @@ impl Form for Shipped {
                     out.u32_be(place);
                 });
             }
+            Self::Part(database, number, first, total, changes) => {
+                out.byte(8);
+                out.byte(*database);
+                out.u64_be(*number);
+                out.u64_be(*first);
+                out.u64_be(*total);
+                write_count(out, changes.len());
+                for change in changes {
+                    write_change(out, change);
+                }
+            }
             Self::Acknowledged(epoch) => {
                 out.byte(7);
                 out.u64_be(*epoch);
@@ -299,6 +312,15 @@ impl Form for Shipped {
                 field::read_optional(cursor, Cursor::u32_be)?,
             ),
             7 => Self::Acknowledged(cursor.u64_be()?),
+            8 => Self::Part(
+                database(cursor)?,
+                cursor.u64_be()?,
+                cursor.u64_be()?,
+                cursor.u64_be()?,
+                (0..cursor.u32_be()?)
+                    .map(|_| read_change(cursor))
+                    .collect::<Result<_, _>>()?,
+            ),
             other => return Err(CodecError::new(format!("no frame is numbered {other}"))),
         })
     }
@@ -323,6 +345,7 @@ mod tests {
             Shipped::Declined("a standby".to_string()),
             Shipped::Stopped(4, [12, 3, 7], Some(1)),
             Shipped::Stopped(4, [12, 3, 7], None),
+            Shipped::Part(1, 2, 0, 2, vec![(vec![3], None)]),
             Shipped::Acknowledged(5),
         ];
         for frame in frames {

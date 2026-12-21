@@ -148,10 +148,23 @@ impl StorageNode {
                 .map_err(StandbyError::Behind)?;
             let at = u8::try_from(database).unwrap_or_default();
             for (number, changes) in copies {
-                let copy = Shipped::Copy(at, number, changes.to_vec());
-                sizes.push(
-                    wire::appended(connection, &mut frames, &copy).map_err(StandbyError::Io)?,
-                );
+                let mut start = 0;
+                loop {
+                    let end = boundary(&changes, start, TURN);
+                    let part = changes[start..end].to_vec();
+                    let copy = if start == 0 && end == changes.len() {
+                        Shipped::Copy(at, number, part)
+                    } else {
+                        Shipped::Part(at, number, start as u64, changes.len() as u64, part)
+                    };
+                    sizes.push(
+                        wire::appended(connection, &mut frames, &copy).map_err(StandbyError::Io)?,
+                    );
+                    if end == changes.len() {
+                        break;
+                    }
+                    start = end;
+                }
                 *next = number + 1;
             }
         }
@@ -212,9 +225,29 @@ impl StorageNode {
                     .into_iter()
                     .filter(|(key, _)| !key.starts_with(OWN))
                     .collect();
-                let count = entries.len();
-                let bytes = send(connection, &Shipped::Entries(number, entries))?;
-                handed.paged(count, bytes);
+                let mut part = Vec::new();
+                let mut size = 0;
+                for (key, value) in entries {
+                    let bytes = key.len() + value.len();
+                    if !part.is_empty() && size + bytes > TURN {
+                        handed.paged(
+                            part.len(),
+                            send(
+                                connection,
+                                &Shipped::Entries(number, std::mem::take(&mut part)),
+                            )?,
+                        );
+                        size = 0;
+                    }
+                    size += bytes;
+                    part.push((key, value));
+                }
+                if !part.is_empty() {
+                    handed.paged(
+                        part.len(),
+                        send(connection, &Shipped::Entries(number, part))?,
+                    );
+                }
             }
             // The pages were read while writes went on, so they may reflect a
             // write in part. A write is numbered under the lock it is written
@@ -232,6 +265,18 @@ impl StorageNode {
         }
         Ok(from)
     }
+}
+
+/// Never split a database entry. One large value travels by itself.
+fn boundary(changes: &[crate::Change], start: usize, limit: usize) -> usize {
+    let mut size = 0;
+    for (i, (key, value)) in changes.iter().enumerate().skip(start) {
+        size += key.len() + value.as_ref().map_or(0, Vec::len) + 21;
+        if i > start && size > limit {
+            return i;
+        }
+    }
+    changes.len()
 }
 
 /// `frame` handed to the standby on `connection`, and how many bytes it

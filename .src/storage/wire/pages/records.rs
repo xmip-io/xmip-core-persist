@@ -2,7 +2,7 @@
 //! Send independently decodable slices. The server combines typed children,
 //! retaining only one encoded slice at a time, before admitting one decision.
 use super::super::{Publication, Request};
-use super::{MAX_RECORD, WINDOW, decode, invalid, record, send};
+use super::{WINDOW, decode, invalid, record, send};
 use codec::form::Form;
 use codec::writer::ByteWriter;
 use std::io::{self, Read, Write};
@@ -27,7 +27,6 @@ pub(super) fn write(
     let total = u32::try_from(children.len()).map_err(|_size| invalid("too many children"))?;
     let mut buffer = Vec::new();
     let mut start = 0;
-    let mut used = 0;
     loop {
         buffer.clear();
         // Reserve the page header. A single ordinary request omits it.
@@ -56,10 +55,6 @@ pub(super) fn write(
         if start == 0 && end == children.len() {
             return send(connection, &buffer[body..], limit);
         }
-        used += buffer.len();
-        if used > MAX_RECORD {
-            return Err(invalid("staged batch exceeds the Storage decision limit"));
-        }
         send(connection, &buffer, limit)?;
         if end == children.len() {
             return Ok(());
@@ -82,10 +77,8 @@ pub(super) fn read(connection: &mut impl Read, limit: usize) -> io::Result<Optio
     let mut children = Vec::<Publication>::new();
     let mut ids = Vec::new();
     let mut expected = None;
-    let mut used = 0;
     loop {
-        used += page.len();
-        if used > MAX_RECORD || page.len() < 9 || page[0] != ROWS {
+        if page.len() < 9 || page[0] != ROWS {
             return Err(invalid("invalid publication page"));
         }
         let number = |b: &[u8]| {

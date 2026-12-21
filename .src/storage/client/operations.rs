@@ -130,6 +130,25 @@ impl XmipStorage for StorageClient {
         )
     }
 
+    fn prepare_child(
+        &self,
+        parent: MessageId,
+        index: u64,
+        child: Publication,
+        chunk: StreamChunk,
+    ) -> Result<(), PersistError> {
+        expected(
+            self.ask(&Request::Prepare(parent, index, Box::new(child), chunk))?,
+            done,
+        )
+    }
+    fn seal_children(&self, parent: MessageId, count: u64) -> Result<(), PersistError> {
+        expected(self.ask(&Request::Seal(parent, count))?, done)
+    }
+    fn release_children(&self) -> Result<bool, PersistError> {
+        expected(self.ask(&Request::ReleasePage)?, yes)
+    }
+
     fn renew_records(&self, parent: MessageId) -> Result<(), PersistError> {
         expected(self.ask(&Request::RenewRecords(parent))?, done)
     }

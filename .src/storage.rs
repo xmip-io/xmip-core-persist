@@ -264,6 +264,37 @@ pub trait XmipStorage: Send + Sync {
         })
     }
 
+    /// Persist one private routed child and its payload at a zero-based position.
+    /// # Errors
+    /// Unsupported Storage, a conflict or a failed write.
+    fn prepare_child(
+        &self,
+        _parent: MessageId,
+        _index: u64,
+        _child: Publication,
+        _chunk: StreamChunk,
+    ) -> Result<(), PersistError> {
+        Err(PersistError::Failed {
+            reason: "child preparation unsupported".into(),
+        })
+    }
+    /// Make a complete sequence eligible for ordered delivery in one durable write.
+    /// # Errors
+    /// Unsupported Storage, missing children or a failed write.
+    fn seal_children(&self, _parent: MessageId, _count: u64) -> Result<(), PersistError> {
+        Err(PersistError::Failed {
+            reason: "batch completion unsupported".into(),
+        })
+    }
+    /// Forward a bounded page of committed children. Returns true if work was done.
+    /// # Errors
+    /// Unsupported Storage or a failed write.
+    fn release_children(&self) -> Result<bool, PersistError> {
+        Err(PersistError::Failed {
+            reason: "paged publication unsupported".into(),
+        })
+    }
+
     /// Keep a private batch alive during validation and routing.
     /// # Errors
     /// Unsupported Storage, an expired batch or a failed write.

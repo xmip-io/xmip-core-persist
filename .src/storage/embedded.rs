@@ -200,6 +200,24 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
         self.yes(Op::TurnInline(Box::new(turn.clone()), records))
     }
 
+    fn prepare_child(
+        &self,
+        parent: MessageId,
+        index: u64,
+        child: Publication,
+        chunk: StreamChunk,
+    ) -> Result<(), PersistError> {
+        self.committer
+            .ahead(Op::Prepare(parent, index, Box::new(child), chunk))
+            .map(drop)
+    }
+    fn seal_children(&self, parent: MessageId, count: u64) -> Result<(), PersistError> {
+        self.committer.submit(Op::Seal(parent, count)).map(drop)
+    }
+    fn release_children(&self) -> Result<bool, PersistError> {
+        self.yes(Op::ReleasePage)
+    }
+
     fn renew_records(&self, parent: MessageId) -> Result<(), PersistError> {
         self.committer.ahead(Op::RenewRecords(parent)).map(drop)
     }

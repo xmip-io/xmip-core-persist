@@ -141,6 +141,24 @@ impl XmipStorage for Delegated {
         self.now()?.storage.turn_inline(turn, records)
     }
 
+    fn prepare_child(
+        &self,
+        parent: MessageId,
+        index: u64,
+        child: Publication,
+        chunk: StreamChunk,
+    ) -> Result<(), PersistError> {
+        self.now()?
+            .storage
+            .prepare_child(parent, index, child, chunk)
+    }
+    fn seal_children(&self, parent: MessageId, count: u64) -> Result<(), PersistError> {
+        self.now()?.storage.seal_children(parent, count)
+    }
+    fn release_children(&self) -> Result<bool, PersistError> {
+        self.now()?.storage.release_children()
+    }
+
     fn renew_records(&self, parent: MessageId) -> Result<(), PersistError> {
         self.now()?.storage.renew_records(parent)
     }

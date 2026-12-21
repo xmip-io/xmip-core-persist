@@ -68,6 +68,7 @@ pub(super) struct Taking {
     /// When it last synced, on the node's monotonic reading.
     synced: i128,
     whole: Option<Whole>,
+    pages: Option<(u8, u64, u64, u64, Bootstrap)>,
 }
 
 impl Taking {
@@ -77,6 +78,7 @@ impl Taking {
             dirty: [false; DATABASES],
             synced: now,
             whole: None,
+            pages: None,
         }
     }
 }
@@ -177,6 +179,9 @@ impl StorageNode {
             if !self.followed.heard.swap(true, Ordering::SeqCst) {
                 self.tell();
             }
+            if taking.pages.is_some() && !matches!(frame, Shipped::Part(..)) {
+                return Err(StandbyError::CutShort);
+            }
             if let Shipped::Stopped(epoch, next, successor) = frame {
                 return Ok(self.succeeding(&mut watched, (epoch, next, successor), taking));
             }
@@ -217,6 +222,43 @@ impl StorageNode {
                 self.keep_epoch(epoch)?;
                 self.synced(&mut taking.dirty)?;
                 taking.synced = self.clock.monotonic_nanos();
+            }
+            Shipped::Part(database, number, first, total, changes) => {
+                let at = usize::from(database);
+                let end = first
+                    .checked_add(changes.len() as u64)
+                    .ok_or(StandbyError::CutShort)?;
+                if changes.is_empty()
+                    || end > total
+                    || self.copies.next().get(at) != Some(&number)
+                    || changes.iter().any(|(key, _)| key.starts_with(OWN))
+                {
+                    return Err(StandbyError::CutShort);
+                }
+                let previous = match taking.pages {
+                    None if first == 0 && self.bootstrap() != Bootstrap::Copying => {
+                        let previous = self.bootstrap();
+                        // Durable before the first change. A disconnect at any later
+                        // point forces a fresh copy and cannot promote a partial state.
+                        self.bootstrapped(Bootstrap::Copying, &[])?;
+                        previous
+                    }
+                    Some((db, n, offset, count, state))
+                        if (db, n, offset, count) == (database, number, first, total) =>
+                    {
+                        state
+                    }
+                    _ => return Err(StandbyError::CutShort),
+                };
+                let engine = self.engines[at].as_ref();
+                engine.apply_deferred(&borrowed(&changes))?;
+                if end == total {
+                    self.copies.finish_pages(engine, at, number)?;
+                    self.bootstrapped(previous, &[])?;
+                    taking.pages = None;
+                } else {
+                    taking.pages = Some((database, number, end, total, previous));
+                }
             }
             Shipped::Copy(database, number, changes) => {
                 let at = usize::from(database);

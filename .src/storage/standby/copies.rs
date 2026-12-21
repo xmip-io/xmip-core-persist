@@ -274,6 +274,31 @@ impl Copies {
         Ok(())
     }
 
+    /// A paged copy cannot be forwarded from an incomplete memory log.
+    /// Record the synced position and make older followers bootstrap instead.
+    pub(super) fn finish_pages(
+        &self,
+        engine: &dyn Engine,
+        database: usize,
+        number: u64,
+    ) -> Result<(), PersistError> {
+        let mut kept = self.kept(database);
+        if kept.next != number || number == u64::MAX {
+            return Err(PersistError::Failed {
+                reason: "replica write out of order".into(),
+            });
+        }
+        let (key, value) = position(self.history(), number + 1);
+        engine.apply(&[(&key, value.as_deref())])?;
+        kept.writes.clear();
+        kept.bytes = 0;
+        kept.next = number + 1;
+        kept.synced = kept.next;
+        drop(kept);
+        self.tell();
+        Ok(())
+    }
+
     /// The writes of `database` from the number `from` on that are synced,
     /// up to `most` bytes but at least one where there is one.
     ///

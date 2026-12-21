@@ -130,6 +130,14 @@ impl Request {
                 Vec::read(cursor)?,
             ),
             62 => Self::TurnInline(Box::new(Turn::read(cursor)?), Vec::read(cursor)?),
+            63 => Self::Prepare(
+                xcore::MessageId::new(cursor.u128_be()?),
+                cursor.u64_be()?,
+                Box::new(super::Publication::read(cursor)?),
+                StreamChunk::read(cursor)?,
+            ),
+            64 => Self::Seal(xcore::MessageId::new(cursor.u128_be()?), cursor.u64_be()?),
+            65 => Self::ReleasePage,
             60 => Self::RenewRecords(xcore::MessageId::new(cursor.u128_be()?)),
             59 => Self::DiscardRecord(
                 xcore::MessageId::new(cursor.u128_be()?),
@@ -347,6 +355,21 @@ impl Request {
                 out.byte(62);
                 turn.write(out);
                 records.write(out);
+            }
+            Self::Prepare(parent, index, child, chunk) => {
+                out.byte(63);
+                out.u128_be(parent.value());
+                out.u64_be(*index);
+                child.write(out);
+                chunk.write(out);
+            }
+            Self::Seal(parent, count) => {
+                out.byte(64);
+                out.u128_be(parent.value());
+                out.u64_be(*count);
+            }
+            Self::ReleasePage => {
+                out.byte(65);
             }
             Self::RenewRecords(parent) => {
                 out.byte(60);

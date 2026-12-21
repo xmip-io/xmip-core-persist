@@ -34,6 +34,7 @@
 
 mod batch;
 mod debatch;
+mod spool;
 mod staging;
 pub(crate) use debatch::private as private_child;
 pub(crate) use staging::release as release_child;
@@ -420,7 +421,11 @@ impl<R: Engine> Writer<R> {
                 self.publish_inline(parent, children, &records, now, batch)
             }
             Op::TurnInline(turn, records) => self.turn_inline(*turn, &records, now, batch),
-            Op::Maintenance => Ok(Done::Written),
+            Op::Prepare(parent, index, child, chunk) => {
+                self.prepare(batch, parent, index, &child, &chunk)
+            }
+            Op::Seal(parent, count) => self.seal(batch, parent, count),
+            Op::ReleasePage | Op::Maintenance => self.release_page(batch, now),
             Op::RenewRecords(parent) => staging::renew(&self.store, batch, parent),
             Op::StageRecord(parent, chunk) => self.stage_record(batch, parent, &chunk, false),
             Op::DiscardRecord(parent, stream) => self.discard_record(batch, parent, stream),

@@ -138,6 +138,9 @@ impl<R: Engine> Writer<R> {
     ) -> Result<Done, PersistError> {
         let marker = private(parent, stream.value());
         if batch.read(&self.store, PUBLICATION, &marker)?.is_some() {
+            if !self.cancel_prepared(batch, parent, &marker)? {
+                return Ok(Done::Written);
+            }
             super::staging::release(&self.store, batch, marker)?;
             batch.put(super::STREAM, stream.value().to_be_bytes().to_vec(), None);
             batch.put(

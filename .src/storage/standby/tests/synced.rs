@@ -49,6 +49,33 @@ fn synced(node: &StorageNode) -> usize {
 }
 
 #[test]
+fn a_paged_write_cannot_promote_or_advance_part_way() {
+    let (node, clock) = stepped();
+    let mut taking = Taking::new(clock.monotonic_nanos());
+    let part = |index| {
+        Shipped::Part(
+            0,
+            1,
+            index,
+            2,
+            vec![(vec![42], Some(vec![u8::try_from(index).expect("index")]))],
+        )
+    };
+    assert!(node.take(part(1), &mut taking).is_err());
+    node.take(part(0), &mut taking).expect("first");
+    assert_eq!(node.bootstrap(), Bootstrap::Copying);
+    assert_eq!(node.asked().history, 0);
+    assert_eq!(node.copies.next()[0], 1);
+    assert!(node.take(part(0), &mut taking).is_err());
+    node.take(part(1), &mut taking).expect("last");
+    assert_eq!(node.bootstrap(), Bootstrap::Ready);
+    assert_eq!(node.copies.next()[0], 2);
+    assert_eq!(node.engines[0].read(&[42]).expect("read"), Some(vec![1]));
+    assert!(node.copies.since(0, 1, 1).is_err());
+    node.take(copy(2), &mut taking).expect("next");
+}
+
+#[test]
 fn a_standby_syncs_its_copies_once_its_sync_span_passed_and_never_sooner() {
     let (node, clock) = stepped();
     let mut taking = Taking::new(clock.monotonic_nanos());

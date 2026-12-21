@@ -10,9 +10,7 @@ use std::io::{self, Read, Write};
 
 const PAGE: u8 = 255;
 const HEADER: usize = 9;
-// Bound a logical decision independently of the size declared by the sender.
-// This is an admission ceiling, never an allocation based on the first header.
-const MAX_RECORD: usize = net::MAX_BODY * 4;
+// Only the individual field length in the current binary form is u32.
 const WINDOW: usize = 1024 * 1024;
 
 fn invalid(why: &str) -> io::Error {
@@ -22,9 +20,6 @@ fn invalid(why: &str) -> io::Error {
 pub(super) fn send(connection: &mut impl Write, bytes: &[u8], limit: usize) -> io::Result<()> {
     if bytes.len() <= limit {
         return net::frame::write(connection, bytes).map_err(failed);
-    }
-    if bytes.len() > MAX_RECORD {
-        return Err(invalid("Storage decision exceeds the multipart byte limit"));
     }
     let length =
         u32::try_from(bytes.len()).map_err(|_size| invalid("Storage decision too long"))?;
@@ -67,7 +62,7 @@ fn record(connection: &mut impl Read, limit: usize) -> io::Result<Option<Vec<u8>
             page.get(1..5)
                 .ok_or_else(|| invalid("short Storage page"))?,
         )? as usize;
-        if total <= limit || total > MAX_RECORD {
+        if total <= limit {
             return Err(invalid("invalid multipart Storage length"));
         }
         let mut bytes = Vec::new();

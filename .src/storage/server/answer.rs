@@ -119,6 +119,11 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
             .publish_inline(parent, children, records)
             .and_then(|(held, durable)| durable.wait().map(|()| Answer::Claims(held))),
         Request::TurnInline(turn, records) => storage.turn_inline(&turn, records).map(Answer::Yes),
+        Request::Prepare(parent, index, child, chunk) => storage
+            .prepare_child(parent, index, *child, chunk)
+            .map(|()| Answer::Done),
+        Request::Seal(parent, count) => storage.seal_children(parent, count).map(|()| Answer::Done),
+        Request::ReleasePage => storage.release_children().map(Answer::Yes),
         Request::RenewRecords(parent) => storage.renew_records(parent).map(|()| Answer::Done),
         Request::DiscardRecord(parent, stream) => storage
             .discard_record(parent, stream)
