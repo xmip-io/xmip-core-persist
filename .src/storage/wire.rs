@@ -320,17 +320,16 @@ pub(crate) fn sent(connection: &mut impl Write, record: &impl Form) -> io::Resul
 pub(crate) fn appended(
     connection: &mut impl Write,
     out: &mut Vec<u8>,
-    record: &impl Form,
+    bytes: &[u8],
 ) -> io::Result<usize> {
-    let bytes = record.bytes();
     if out.len().saturating_add(bytes.len()) > net::MAX_BODY && !out.is_empty() {
         connection.write_all(out)?;
         out.clear();
     }
     if bytes.len() > net::MAX_BODY {
-        pages::send(connection, &bytes, net::MAX_BODY)?;
+        pages::send(connection, bytes, net::MAX_BODY)?;
     } else {
-        net::frame::append(out, &bytes).map_err(failed)?;
+        net::frame::append(out, bytes).map_err(failed)?;
     }
     Ok(bytes.len())
 }

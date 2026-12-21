@@ -88,12 +88,31 @@ impl Form for InstanceRecord {
     }
 
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
+        Self::read_with(cursor, <[u8]>::to_vec)
+    }
+}
+
+impl InstanceRecord {
+    // Check the whole record, including the tail, without copying the saved state.
+    fn checked_turns(bytes: &[u8]) -> codec::Result<u64> {
+        let mut cursor = Cursor::new(bytes);
+        let record = Self::read_with(&mut cursor, |_| Vec::new())?;
+        if !cursor.is_empty() {
+            return Err(codec::CodecError::new("bytes left after Instance record"));
+        }
+        Ok(record.turns)
+    }
+
+    fn read_with(
+        cursor: &mut Cursor<'_>,
+        body: impl FnOnce(&[u8]) -> Vec<u8>,
+    ) -> codec::Result<Self> {
         Ok(Self {
             instance: cursor.u128_be()?,
             work_process: field::read_text(cursor)?,
             turns: cursor.u64_be()?,
             ended: cursor.byte()? != 0,
-            body: field::read_counted(cursor)?.to_vec(),
+            body: body(field::read_counted(cursor)?),
             updated_unix_nanos: cursor.u64_be()?,
         })
     }
@@ -170,7 +189,7 @@ pub(crate) fn current<R: Engine>(
     for write in writes {
         let key = write.record.instance.to_be_bytes();
         let stands = match batch.read(store, INSTANCE, &key)? {
-            Some(bytes) => InstanceRecord::from_bytes(&bytes)?.turns,
+            Some(bytes) => InstanceRecord::checked_turns(&bytes)?,
             None => 0,
         };
         if stands != write.over {
@@ -318,6 +337,13 @@ mod tests {
             InstanceWrite::from_bytes(&write.bytes()).expect("reads"),
             write
         );
+        let mut bytes = write.record.bytes();
+        assert_eq!(InstanceRecord::checked_turns(&bytes).expect("turns"), 3);
+        for cut in 0..bytes.len() {
+            assert!(InstanceRecord::checked_turns(&bytes[..cut]).is_err());
+        }
+        bytes.push(0);
+        assert!(InstanceRecord::checked_turns(&bytes).is_err());
         let key = InstanceKey {
             key: 9,
             instance: 7,

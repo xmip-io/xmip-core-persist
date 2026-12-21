@@ -193,6 +193,27 @@ fn write_count(out: &mut Vec<u8>, count: usize) {
     out.u32_be(u32::try_from(count).unwrap_or(u32::MAX));
 }
 
+/// Encode directly from the primary's retained changes, one page at a time.
+pub(super) fn write_copy(
+    out: &mut Vec<u8>,
+    database: u8,
+    number: u64,
+    page: Option<(u64, u64)>,
+    changes: &[Change],
+) {
+    out.byte(if page.is_some() { 8 } else { 1 });
+    out.byte(database);
+    out.u64_be(number);
+    if let Some((first, total)) = page {
+        out.u64_be(first);
+        out.u64_be(total);
+    }
+    write_count(out, changes.len());
+    for change in changes {
+        write_change(out, change);
+    }
+}
+
 impl Form for Shipped {
     fn write(&self, out: &mut Vec<u8>) {
         match self {
@@ -201,13 +222,7 @@ impl Form for Shipped {
                 out.u64_be(*epoch);
             }
             Self::Copy(database, number, changes) => {
-                out.byte(1);
-                out.byte(*database);
-                out.u64_be(*number);
-                write_count(out, changes.len());
-                for change in changes {
-                    write_change(out, change);
-                }
+                write_copy(out, *database, *number, None, changes);
             }
             Self::Whole(history, epoch, keys) => {
                 out.byte(2);
@@ -248,15 +263,7 @@ impl Form for Shipped {
                 });
             }
             Self::Part(database, number, first, total, changes) => {
-                out.byte(8);
-                out.byte(*database);
-                out.u64_be(*number);
-                out.u64_be(*first);
-                out.u64_be(*total);
-                write_count(out, changes.len());
-                for change in changes {
-                    write_change(out, change);
-                }
+                write_copy(out, *database, *number, Some((*first, *total)), changes);
             }
             Self::Acknowledged(epoch) => {
                 out.byte(7);
@@ -329,6 +336,26 @@ impl Form for Shipped {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_buffer_carries_successive_borrowed_pages_without_stale_changes() {
+        let changes = [(vec![1], Some(vec![2; 1024])), (vec![3], None)];
+        let mut bytes = Vec::new();
+        for (index, change) in changes.iter().enumerate() {
+            bytes.clear();
+            write_copy(
+                &mut bytes,
+                2,
+                17,
+                Some((index as u64, 2)),
+                std::slice::from_ref(change),
+            );
+            assert_eq!(
+                Shipped::from_bytes(&bytes).expect("page"),
+                Shipped::Part(2, 17, index as u64, 2, vec![change.clone()])
+            );
+        }
+    }
 
     #[test]
     fn every_frame_and_a_standing_cross_the_wire_as_they_were() {

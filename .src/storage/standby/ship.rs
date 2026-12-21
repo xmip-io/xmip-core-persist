@@ -140,6 +140,7 @@ impl StorageNode {
         next: &mut [u64; DATABASES],
         handed: &Handed,
     ) -> Result<bool, StandbyError> {
+        let mut bytes = Vec::new();
         let (mut frames, mut sizes) = (Vec::new(), Vec::new());
         for (database, next) in next.iter_mut().enumerate() {
             let copies = self
@@ -151,14 +152,13 @@ impl StorageNode {
                 let mut start = 0;
                 loop {
                     let end = boundary(&changes, start, TURN);
-                    let part = changes[start..end].to_vec();
-                    let copy = if start == 0 && end == changes.len() {
-                        Shipped::Copy(at, number, part)
-                    } else {
-                        Shipped::Part(at, number, start as u64, changes.len() as u64, part)
-                    };
+                    let page = (start != 0 || end != changes.len())
+                        .then_some((start as u64, changes.len() as u64));
+                    bytes.clear();
+                    super::shipped::write_copy(&mut bytes, at, number, page, &changes[start..end]);
                     sizes.push(
-                        wire::appended(connection, &mut frames, &copy).map_err(StandbyError::Io)?,
+                        wire::appended(connection, &mut frames, &bytes)
+                            .map_err(StandbyError::Io)?,
                     );
                     if end == changes.len() {
                         break;
