@@ -59,6 +59,16 @@ pub trait Engine: Send + Sync {
     /// the batch is written then.
     fn apply(&self, batch: &[BorrowedChange<'_>]) -> Result<(), PersistError>;
 
+    /// Take ownership of a sealed batch so a replicating engine can retain it.
+    /// Durable writes use [`Engine::apply`], others use [`Engine::apply_deferred`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the same failure as the corresponding borrowed write.
+    fn apply_sealed(&self, batch: crate::Sealed, durable: bool) -> Result<(), PersistError> {
+        batch.apply_to(self, durable)
+    }
+
     /// Every change of `batch` as one write, all or none, in order with
     /// every other write and **not synced on return**: it is durable once
     /// a later [`Engine::apply`] — or any write durable on return — has
@@ -226,6 +236,14 @@ macro_rules! beneath {
 
             fn apply(&self, batch: &[BorrowedChange<'_>]) -> Result<(), PersistError> {
                 (**self).apply(batch)
+            }
+
+            fn apply_sealed(
+                &self,
+                batch: crate::Sealed,
+                durable: bool,
+            ) -> Result<(), PersistError> {
+                (**self).apply_sealed(batch, durable)
             }
 
             fn apply_deferred(&self, batch: &[BorrowedChange<'_>]) -> Result<(), PersistError> {

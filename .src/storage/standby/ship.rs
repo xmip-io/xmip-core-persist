@@ -146,7 +146,7 @@ impl StorageNode {
         for (database, next) in next.iter_mut().enumerate() {
             let copies = self
                 .copies
-                .since(database, *next, TURN)
+                .replay(database, *next, TURN)
                 .map_err(StandbyError::Behind)?;
             let at = u8::try_from(database).unwrap_or_default();
             for (number, changes) in copies {
@@ -156,7 +156,7 @@ impl StorageNode {
                     let page = (start != 0 || end != changes.len())
                         .then_some((start as u64, changes.len() as u64));
                     output
-                        .send(connection, at, number, page, &changes[start..end])
+                        .send(connection, at, number, page, changes.range(start..end))
                         .map_err(StandbyError::Io)?;
                     if end == changes.len() {
                         break;
@@ -260,12 +260,12 @@ impl StorageNode {
 }
 
 /// Never split a database entry. One large value travels by itself.
-fn boundary(changes: &[crate::Change], start: usize, limit: usize) -> usize {
+fn boundary(changes: &super::replay::Replay, start: usize, limit: usize) -> usize {
     let mut size = 0;
-    for (i, (key, value)) in changes.iter().enumerate().skip(start) {
-        size += key.len() + value.as_ref().map_or(0, Vec::len) + 21;
-        if i > start && size > limit {
-            return i;
+    for (offset, (key, value)) in changes.range(start..changes.len()).enumerate() {
+        size += key.len() + value.map_or(0, <[u8]>::len) + 21;
+        if offset > 0 && size > limit {
+            return start + offset;
         }
     }
     changes.len()

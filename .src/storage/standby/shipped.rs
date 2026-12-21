@@ -15,7 +15,7 @@ use codec::writer::ByteWriter;
 
 use super::bootstrap::Bootstrap;
 use super::copies::DATABASES;
-use crate::{Change, Entry};
+use crate::{BorrowedChange, Change, Entry};
 
 /// What a Storage node is now, as it answers a node or another Storage
 /// node asking (`Request::Standing`).
@@ -175,7 +175,7 @@ impl Form for Succeeding {
     }
 }
 
-fn write_change(out: &mut Vec<u8>, (key, value): &Change) {
+fn write_change(out: &mut Vec<u8>, (key, value): BorrowedChange<'_>) {
     field::counted(out, key);
     out.byte(u8::from(value.is_some()));
     if let Some(value) = value {
@@ -208,12 +208,20 @@ fn write_count(out: &mut Vec<u8>, count: usize) {
 }
 
 /// Encode directly from the primary's retained changes, one page at a time.
-pub(super) fn write_copy(
+pub(super) fn fields(
+    changes: &[Change],
+) -> impl ExactSizeIterator<Item = BorrowedChange<'_>> + Clone {
+    changes
+        .iter()
+        .map(|(key, value)| (key.as_slice(), value.as_deref()))
+}
+
+pub(super) fn write_copy<'a>(
     out: &mut Vec<u8>,
     database: u8,
     number: u64,
     page: Option<(u64, u64)>,
-    changes: &[Change],
+    changes: impl ExactSizeIterator<Item = BorrowedChange<'a>>,
 ) {
     copy_header(out, database, number, page, changes.len());
     for change in changes {
@@ -245,7 +253,7 @@ pub(super) fn single<'a>(
     database: u8,
     number: u64,
     page: Option<(u64, u64)>,
-    (key, value): &'a Change,
+    (key, value): BorrowedChange<'a>,
 ) -> [&'a [u8]; 4] {
     scratch.clear();
     copy_header(scratch, database, number, page, 1);
@@ -256,7 +264,7 @@ pub(super) fn single<'a>(
         scratch.varint(value.len() as u64);
     }
     let (header, marker) = scratch.split_at(at);
-    [header, key, marker, value.as_deref().unwrap_or_default()]
+    [header, key, marker, value.unwrap_or_default()]
 }
 
 impl Form for Shipped {
@@ -267,7 +275,7 @@ impl Form for Shipped {
                 out.u64_be(*epoch);
             }
             Self::Copy(database, number, changes) => {
-                write_copy(out, *database, *number, None, changes);
+                write_copy(out, *database, *number, None, fields(changes));
             }
             Self::Whole(history, epoch, keys) => {
                 out.byte(2);
@@ -308,7 +316,13 @@ impl Form for Shipped {
                 });
             }
             Self::Part(database, number, first, total, changes) => {
-                write_copy(out, *database, *number, Some((*first, *total)), changes);
+                write_copy(
+                    out,
+                    *database,
+                    *number,
+                    Some((*first, *total)),
+                    fields(changes),
+                );
             }
             Self::Acknowledged(epoch) => {
                 out.byte(7);
@@ -368,7 +382,7 @@ mod tests {
                 2,
                 17,
                 Some((index as u64, 2)),
-                std::slice::from_ref(change),
+                fields(std::slice::from_ref(change)),
             );
             assert_eq!(
                 Shipped::from_bytes(&bytes).expect("page"),

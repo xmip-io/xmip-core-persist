@@ -9,7 +9,8 @@ mod viewed;
 
 use index::INDEX;
 use place::place;
-use sealed::{Seal, Sealed};
+use sealed::Seal;
+pub use sealed::Sealed;
 use stopped::Stopped;
 
 use crate::{Engine, PersistError, Reads};
@@ -243,8 +244,7 @@ impl<E: Engine> EncryptedStore<E> {
     /// As [`EncryptedStore::put`]; nothing is written then.
     pub fn apply(&self, changes: &[RecordChange<'_>]) -> Result<(), PersistError> {
         let sealed = self.sealed(changes, &[])?;
-        let changes = sealed.changes();
-        on_io(|| self.engine.apply(&changes))
+        on_io(|| self.engine.apply_sealed(sealed, true))
     }
 
     /// Every write before now durable, as the engine syncs
@@ -274,8 +274,7 @@ impl<E: Engine> EncryptedStore<E> {
     /// As [`EncryptedStore::apply`].
     pub fn apply_deferred(&self, changes: &[RecordChange<'_>]) -> Result<(), PersistError> {
         let sealed = self.sealed(changes, &[])?;
-        let changes = sealed.changes();
-        on_io(|| self.engine.apply_deferred(&changes))
+        on_io(|| self.engine.apply_sealed(sealed, false))
     }
 
     /// `changes`, and the index `entries` of the same write, as the engine

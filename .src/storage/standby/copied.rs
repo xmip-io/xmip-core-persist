@@ -6,6 +6,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use super::copies::Copies;
+use super::replay::Replay;
 use crate::{BorrowedChange, Change, Engine, Entry, PersistError, owned};
 
 /// An engine whose every write is numbered and kept in `copies` as it is
@@ -82,6 +83,16 @@ impl<E: Engine> Engine for Copied<E> {
     fn apply_deferred(&self, batch: &[BorrowedChange<'_>]) -> Result<(), PersistError> {
         let write = || self.engine.apply_deferred(batch).map(|()| true);
         self.written(false, write, || owned(batch)).map(drop)
+    }
+
+    fn apply_sealed(&self, mut batch: crate::Sealed, durable: bool) -> Result<(), PersistError> {
+        self.copies
+            .commit(self.database, durable, || {
+                batch.apply_to(&self.engine, durable)?;
+                batch.exclude_private();
+                Ok(Some(Replay::Packed(Arc::new(batch))))
+            })
+            .map(drop)
     }
 
     fn sync(&self) -> Result<(), PersistError> {

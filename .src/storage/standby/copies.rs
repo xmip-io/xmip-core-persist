@@ -18,7 +18,6 @@
 //! nothing past it: a standby never holds a write its primary could still
 //! lose, as it would, promoted, over one its primary's process took with it.
 
-use std::collections::VecDeque;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -28,6 +27,7 @@ use xcore::lock::Locked;
 use xcore::wake::Revision;
 
 use super::position::position;
+use super::replay::{Replay, Window};
 use crate::encrypted_store::OWN;
 use crate::{Change, Engine, PersistError, borrowed};
 
@@ -46,28 +46,14 @@ struct Kept {
     /// The number of the first write not known to be on disk: every write
     /// before it is synced, and may be handed on.
     synced: u64,
-    writes: VecDeque<Copy>,
-    bytes: usize,
+    window: Window,
 }
 
 impl Kept {
-    fn keep(&mut self, changes: Arc<[Change]>, most: usize) {
-        self.bytes += size(&changes);
-        self.writes.push_back((self.next, changes));
+    fn keep(&mut self, write: Replay, most: usize) {
+        self.window.push(self.next, write, most);
         self.next += 1;
-        while self.bytes > most && self.writes.len() > 1 {
-            if let Some((_, oldest)) = self.writes.pop_front() {
-                self.bytes -= size(&oldest);
-            }
-        }
     }
-}
-
-fn size(changes: &[Change]) -> usize {
-    changes
-        .iter()
-        .map(|(key, value)| key.len() + value.as_ref().map_or(0, Vec::len))
-        .sum()
 }
 
 /// Why a standby cannot take its primary's writes on from where it is.
@@ -186,22 +172,35 @@ impl Copies {
         write: impl FnOnce() -> Result<bool, PersistError>,
         changes: impl FnOnce() -> Vec<Change>,
     ) -> Result<bool, PersistError> {
+        self.commit(database, durable, || {
+            if !write()? {
+                return Ok(None);
+            }
+            let mut rows = changes();
+            rows.retain(|(key, _)| !key.starts_with(OWN));
+            Ok(Some(Replay::Rows(rows.into())))
+        })
+    }
+
+    // Keep the write and its number together. A failed write never
+    // enters the replay window. None means a conditional write declined.
+    pub(super) fn commit(
+        &self,
+        database: usize,
+        durable: bool,
+        write: impl FnOnce() -> Result<Option<Replay>, PersistError>,
+    ) -> Result<bool, PersistError> {
         let mut kept = self.kept(database);
         if self.closed.load(Ordering::SeqCst) {
             return Err(PersistError::Standby {
                 reason: "this Storage node is stopping: it takes no write more".to_string(),
             });
         }
-        let done = write()?;
-        if !done {
+        let Some(changes) = write()? else {
             return Ok(false);
-        }
-        let copied: Vec<Change> = changes()
-            .into_iter()
-            .filter(|(key, _)| !key.starts_with(OWN))
-            .collect();
-        if !copied.is_empty() {
-            kept.keep(copied.into(), self.most);
+        };
+        if changes.len() != 0 {
+            kept.keep(changes, self.most);
         }
         let advanced = durable && kept.synced < kept.next;
         if durable {
@@ -268,7 +267,7 @@ impl Copies {
         let mut batch = borrowed(&changes);
         batch.push((&key, value.as_deref()));
         engine.apply_deferred(&batch)?;
-        kept.keep(changes, self.most);
+        kept.keep(Replay::Rows(changes), self.most);
         drop(kept);
         self.tell();
         Ok(())
@@ -290,8 +289,7 @@ impl Copies {
         }
         let (key, value) = position(self.history(), number + 1);
         engine.apply(&[(&key, value.as_deref())])?;
-        kept.writes.clear();
-        kept.bytes = 0;
+        kept.window = Window::default();
         kept.next = number + 1;
         kept.synced = kept.next;
         drop(kept);
@@ -306,27 +304,21 @@ impl Copies {
     ///
     /// [`Behind::Past`] where what follows `from` is no longer kept.
     pub fn since(&self, database: usize, from: u64, most: usize) -> Result<Vec<Copy>, Behind> {
+        let writes = self.replay(database, from, most)?;
+        Ok(writes
+            .into_iter()
+            .map(|(number, write)| (number, write.into_rows()))
+            .collect())
+    }
+
+    pub(super) fn replay(
+        &self,
+        database: usize,
+        from: u64,
+        most: usize,
+    ) -> Result<Vec<(u64, Replay)>, Behind> {
         let kept = self.kept(database);
-        if from >= kept.synced {
-            return Ok(Vec::new());
-        }
-        let first = kept.writes.front().map_or(kept.next, |(number, _)| *number);
-        if from < first {
-            return Err(Behind::Past);
-        }
-        let mut bytes = 0;
-        let mut taken = Vec::new();
-        let limit = kept.synced;
-        let synced = kept.writes.iter().take_while(|(n, _)| *n < limit);
-        for (number, changes) in synced.skip_while(|(n, _)| *n < from) {
-            if bytes >= most && !taken.is_empty() {
-                break;
-            }
-            bytes += size(changes);
-            taken.push((*number, Arc::clone(changes)));
-        }
-        drop(kept);
-        Ok(taken)
+        kept.window.take(from, kept.synced, most)
     }
 
     /// Whether a standby of `history` whose next writes are `next` can take
@@ -343,7 +335,7 @@ impl Copies {
             // The first write kept, and the number the next takes.
             let (first, last) = {
                 let kept = self.kept(database);
-                let first = kept.writes.front().map_or(kept.next, |(number, _)| *number);
+                let first = kept.window.first().unwrap_or(kept.next);
                 (first, kept.next)
             };
             if from > last {

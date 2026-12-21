@@ -31,8 +31,7 @@ impl<E: Engine> EncryptedStore<E> {
         entries: &[IndexEntry],
     ) -> Result<(), PersistError> {
         let sealed = self.sealed(changes, entries)?;
-        let changes = sealed.changes();
-        on_io(|| self.engine.apply(&changes))
+        on_io(|| self.engine.apply_sealed(sealed, true))
     }
 
     /// As [`EncryptedStore::apply_indexed`], through the engine's
@@ -48,8 +47,7 @@ impl<E: Engine> EncryptedStore<E> {
         entries: &[IndexEntry],
     ) -> Result<(), PersistError> {
         let sealed = self.sealed(changes, entries)?;
-        let changes = sealed.changes();
-        on_io(|| self.engine.apply_deferred(&changes))
+        on_io(|| self.engine.apply_sealed(sealed, false))
     }
 
     /// The records the index entries from `first` to `last` find, both

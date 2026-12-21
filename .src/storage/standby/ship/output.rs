@@ -1,6 +1,6 @@
 //! Stream large replica values and coalesce small writes in their original order.
 use super::super::{followers::Handed, shipped};
-use crate::{Change, storage::wire};
+use crate::{BorrowedChange, storage::wire};
 use std::io::{self, Write};
 
 #[derive(Default)]
@@ -12,25 +12,25 @@ pub(super) struct Output {
 }
 
 impl Output {
-    pub(super) fn send(
+    pub(super) fn send<'a>(
         &mut self,
         connection: &mut impl Write,
         database: u8,
         number: u64,
         page: Option<(u64, u64)>,
-        changes: &[Change],
+        changes: impl ExactSizeIterator<Item = BorrowedChange<'a>> + Clone,
     ) -> io::Result<()> {
-        let size = match changes {
-            [change] if large(change) => {
-                self.drain(connection)?;
-                let fields = shipped::single(&mut self.scratch, database, number, page, change);
-                wire::send_parts(connection, &fields, net::MAX_BODY)?
-            }
-            _ => {
-                self.scratch.clear();
-                shipped::write_copy(&mut self.scratch, database, number, page, changes);
-                wire::appended(connection, &mut self.pending, &self.scratch)?
-            }
+        let size = if changes.len() == 1
+            && let Some(change) = changes.clone().next()
+            && large(change)
+        {
+            self.drain(connection)?;
+            let fields = shipped::single(&mut self.scratch, database, number, page, change);
+            wire::send_parts(connection, &fields, net::MAX_BODY)?
+        } else {
+            self.scratch.clear();
+            shipped::write_copy(&mut self.scratch, database, number, page, changes);
+            wire::appended(connection, &mut self.pending, &self.scratch)?
         };
         self.frames += 1;
         self.bytes = self.bytes.saturating_add(size as u64);
@@ -58,8 +58,8 @@ impl Output {
     }
 }
 
-fn large((key, value): &Change) -> bool {
-    key.len().saturating_add(value.as_ref().map_or(0, Vec::len)) >= wire::WINDOW
+fn large((key, value): BorrowedChange<'_>) -> bool {
+    key.len().saturating_add(value.map_or(0, <[u8]>::len)) >= wire::WINDOW
 }
 
 #[cfg(test)]
@@ -100,15 +100,15 @@ mod tests {
         let small = vec![(vec![0], None)];
         let large = vec![(vec![2; 130], Some(vec![3; wire::WINDOW * 2 + 1]))];
         output
-            .send(&mut connection, 0, 1, None, &small)
+            .send(&mut connection, 0, 1, None, shipped::fields(&small))
             .expect("before");
         output
-            .send(&mut connection, 0, 2, Some((0, 2)), &large)
+            .send(&mut connection, 0, 2, Some((0, 2)), shipped::fields(&large))
             .expect("value");
         assert!(output.scratch.capacity() < 256);
         assert!(output.pending.capacity() < 256);
         output
-            .send(&mut connection, 0, 2, Some((1, 2)), &small)
+            .send(&mut connection, 0, 2, Some((1, 2)), shipped::fields(&small))
             .expect("after");
         assert!(output.finish(&mut connection, &handed).expect("flush"));
         assert!(connection.largest <= wire::WINDOW);
@@ -139,7 +139,7 @@ mod tests {
         let mut output = Output::default();
         let deletion = [(vec![1; wire::WINDOW], None)];
         output
-            .send(&mut connection, 0, 1, None, &deletion)
+            .send(&mut connection, 0, 1, None, shipped::fields(&deletion))
             .expect("delete");
         assert!(output.finish(&mut connection, &handed).is_err());
         let listed = followers.following([2, 1, 1]);

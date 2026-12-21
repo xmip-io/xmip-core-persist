@@ -74,6 +74,7 @@ mod follow;
 mod followers;
 mod position;
 mod proven;
+mod replay;
 mod role;
 mod served;
 mod ship;

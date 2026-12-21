@@ -23,11 +23,20 @@ const IDENTIFIER: usize = 16;
 pub(super) type Seal<'s> = &'s dyn Fn(&[u8], &mut Vec<u8>) -> Result<(), PersistError>;
 
 /// A batch sealed into two buffers.
-pub(super) struct Sealed {
+pub struct Sealed {
     keys: Vec<u8>,
     values: Vec<u8>,
     /// Where each change's key lies, and its value where it writes one.
     at: Vec<(Range<usize>, Option<Range<usize>>)>,
+}
+
+impl std::fmt::Debug for Sealed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sealed")
+            .field("changes", &self.len())
+            .field("bytes", &self.bytes())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Sealed {
@@ -93,13 +102,45 @@ impl Sealed {
 
     /// Each change, as the engine is handed it.
     pub(super) fn changes(&self) -> Vec<BorrowedChange<'_>> {
+        (0..self.len()).map(|index| self.change(index)).collect()
+    }
+
+    pub(crate) fn change(&self, index: usize) -> BorrowedChange<'_> {
+        let (key, value) = &self.at[index];
+        let value = value.clone().map(|range| &self.values[range]);
+        (&self.keys[key.clone()], value)
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.at.len()
+    }
+
+    pub(crate) fn bytes(&self) -> usize {
+        self.keys.len() + self.values.len()
+    }
+
+    // Filtering descriptors preserves both buffers and their offsets.
+    pub(crate) fn exclude_private(&mut self) {
         self.at
-            .iter()
-            .map(|(key, value)| {
-                let value = value.clone().map(|value| &self.values[value]);
-                (&self.keys[key.clone()], value)
-            })
-            .collect()
+            .retain(|(key, _)| !self.keys[key.clone()].starts_with(super::OWN));
+    }
+
+    /// Apply this write atomically, borrowing the sealed fields until the engine returns.
+    ///
+    /// # Errors
+    ///
+    /// Returns the engine's write error.
+    pub fn apply_to(
+        &self,
+        engine: &(impl crate::Engine + ?Sized),
+        durable: bool,
+    ) -> Result<(), PersistError> {
+        let changes = self.changes();
+        if durable {
+            engine.apply(&changes)
+        } else {
+            engine.apply_deferred(&changes)
+        }
     }
 }
 
