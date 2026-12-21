@@ -20,7 +20,8 @@ pub(crate) fn position(history: u128, next: u64) -> Change {
 ///
 /// # Errors
 ///
-/// Where the engine cannot be read.
+/// Where the engine cannot be read or a stored position is invalid.
+/// A damaged follower must never look like a returning writer.
 pub(crate) fn positioned(engine: &dyn Engine) -> Result<Option<(u128, u64)>, PersistError> {
     let Some(value) = engine.read(POSITION)? else {
         return Ok(None);
@@ -29,5 +30,11 @@ pub(crate) fn positioned(engine: &dyn Engine) -> Result<Option<(u128, u64)>, Per
     let parts = value
         .split_first_chunk::<16>()
         .and_then(|(history, next)| Some((*history, *next.as_array::<8>()?)));
-    Ok(parts.map(|(history, next)| (u128::from_be_bytes(history), u64::from_be_bytes(next))))
+    let at = parts
+        .map(|(history, next)| (u128::from_be_bytes(history), u64::from_be_bytes(next)))
+        .filter(|&(history, next)| history != 0 && next != 0)
+        .ok_or_else(|| PersistError::Failed {
+            reason: "invalid Storage replication position".into(),
+        })?;
+    Ok(Some(at))
 }

@@ -531,8 +531,9 @@ claim performs no reads. Update Storage servers before clients using this packet
   them where one answers as its own process (`StorageNode::place`, what its
   node's membership row says), follows a primary that
   answers, and is promoted only where every one listed answered and none
-  of them is a primary — the one holding most of the latest epoch, the
-  first listed of equals — and, the epoch it is promoted in kept first,
+  of them is a primary. Among ready nodes the latest epoch wins. Within
+  that epoch a returning writer takes precedence, then the most advanced
+  copy, then list order. After the candidate saves the next epoch,
   every one listed asked again holds an earlier one, so at most one is
   promoted in an epoch (amendment 2026-11-22). A primary that vanishes —
   killed, its machine lost, cut off — is waited for, never replaced:
@@ -688,41 +689,34 @@ killed, its machine lost, cut off — is not replaced, nor is one stopped in
 order while no standby was ready to succeed it, and until it is back the
 nodes that cannot reach it store nothing, each publishing Done at
 `<node>/storage`. Automatic failover returns with a witness (open problem
-45). Since the copy is asynchronous, a killed primary's return can still
-lose and duplicate the following.
+45).
 
-- **What a killed primary synced and had not handed on is lost.** The
-  primary answers a write once it is synced on its own disk; a standby is
-  handed it after that, at once while writes come and within a beat
-  (`storage_beat`) while none do, and syncs what it took every ten
-  milliseconds while copies come and at each beat. A primary stopped in
-  order hands on everything first, and keeps its positions again, so it
-  holds every write it took, its standbys' too, and none is promoted over
-  it holding fewer. One killed gave up its positions when
-  it was promoted, so once it is back and every one listed answers, a
-  standby holding more is promoted and the former primary follows it,
-  copied whole: every write synced on it and not yet synced on that
-  standby is lost — acknowledged Messages with their Journeys and audit
-  records, hand-ons, claims, administration and audit records alike. A
-  sender whose Message is lost so is not asked again: the Message is gone.
+- **Blackout with the original disks.** A crash clears the in-memory
+  replication counters. The primary gave up its follower positions on
+  promotion. A clean stop saves them again. A new disk has epoch zero,
+  and a follower lacking a history persists its copying state before
+  adopting a primary's epoch. A ready store in an established epoch
+  without a history therefore identifies the returning writer. Recover
+  its synced Ledger in a fresh history before rebuilding the copies.
+  Record counts alone would let a lagging standby overwrite acknowledged
+  Journeys. The Runtime Ledger blackout tests exercise both disk orders.
+- **Permanent disk loss.** Acknowledgement waits for local durability.
+  Asynchronous replication cannot recover data that existed only on a
+  destroyed disk. Restoring an older backup is a separate recovery case.
 - **No second primary.** A primary cut off from its standbys serves on
   alone, and they wait; none is promoted beside it, so no two epochs take
   writes at once. Nor do two in one epoch: a Storage node to be promoted
   keeps the epoch before it asks every one listed again, and is promoted
   only where none other holds it (ADR-0056, amendment 2026-11-22).
-- **Sends are duplicated.** A Message sent and not handed on in a killed
-  primary's last writes is, on the standby promoted, still queued or
-  claimed; once its claim lapses there it is claimed and sent again, so the
-  far end receives it twice, and tells by the deduplication key every send
-  carries. A claim's lease is counted on the promoted node's own clock,
-  based on its wall clock at the promotion: it lapses as much early or late
-  as the two machines' wall clocks differ, and the new epoch's fence
-  refuses the former holder's hand-on and renewal either way, so its work
-  is redone, never written twice.
-- **A Publication asked again is decided again.** One whose answer was
-  lost is asked again by its node; where the first was lost with a killed
-  primary, the standby promoted writes it anew, and where it was handed
-  on, it writes nothing and answers its claims (`Decided::Before`).
+- **A Send Location may retry.** If the destination accepted a Stream
+  before the sender recorded success, recovery can deliver it again.
+  The destination can recognize the original deduplication key. The new
+  epoch fences old claims. A recovered Send Port Group resumes unfinished
+  members and keeps durable completions.
+- **A Publication can be retried.** A lost reply can lead to the same
+  request again. A durable decision returns its existing claims
+  (`Decided::Before`).
+
 - **A standby copied whole is never promoted until it is ready** (ADR-0056,
   amendment 2026-11-12). The primary reads each database page by page
   while it writes on, so the pages reflect a write taken meanwhile in part

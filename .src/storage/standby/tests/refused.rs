@@ -55,6 +55,38 @@ fn a_standby_started_again_copying_or_catching_up_is_never_promoted_alone() {
 }
 
 #[test]
+fn damaged_election_records_are_never_treated_as_an_unpositioned_writer() {
+    use super::super::{EPOCH, POSITION, position};
+    let authority = Authority::new();
+    let identity = authority.issue(&authority);
+    let own = Own::new();
+    let refused = |why: &str| {
+        let keys = (
+            Arc::clone(&own.keys),
+            KekName::new("storage").expect("name"),
+        );
+        let listed = ["127.0.0.1:1".to_string()];
+        match StorageNode::new(own.engines.clone(), keys, &listed, &identity, timings()) {
+            Ok(_) => panic!("accepted {why}"),
+            Err(error) => assert!(error.to_string().contains(why), "{error}"),
+        }
+    };
+    let runtime = &own.engines[0];
+    runtime.write(EPOCH, b"bad").expect("write");
+    refused("invalid Storage epoch");
+    runtime.write(EPOCH, &7_u64.to_be_bytes()).expect("write");
+    runtime.write(POSITION, b"bad").expect("write");
+    refused("invalid Storage replication position");
+    for (database, history) in [(0, 7), (1, 8)] {
+        let change = position::position(history, 2);
+        own.engines[database]
+            .apply(&crate::borrowed(&[change]))
+            .expect("write");
+    }
+    refused("conflicting Storage replication histories");
+}
+
+#[test]
 fn a_promotion_whose_epoch_cannot_be_kept_fails_and_takes_no_role() {
     let authority = Authority::new();
     let hooks = Arc::new(Hooks::default());

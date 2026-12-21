@@ -3,8 +3,7 @@
 //! each copying the primary's writes behind it, in order (ADR-0056,
 //! amendments 2026-10-22, drafted, and 2026-11-08: the owner's design of
 //! 2026-10-01 — *one primary Storage node takes every
-//! write; standby Storage nodes copy asynchronously behind*, the last
-//! writes not yet copied lost if the primary dies — built for embedded
+//! write; standby Storage nodes copy asynchronously behind* — built for embedded
 //! Storage nodes, which round robin alone cannot share a Ledger between).
 //!
 //! **Which is which is the Storage nodes' own to settle**, from the list
@@ -13,8 +12,9 @@
 //! every one listed what it is now ([`Standing`]); it finds itself among
 //! them by the process it answers as, never by a name. A primary that
 //! answers is followed. **One is promoted only where every one listed
-//! answered and none of them is a primary**: the one holding most of the
-//! latest epoch, the first listed of equals. A primary that vanishes —
+//! answered and none of them is a primary**. In the latest ready epoch,
+//! recover the returning writer first, then compare copied positions,
+//! taking the first listed of equals. A primary that vanishes —
 //! killed, its machine lost, cut off — is not replaced; the others wait for
 //! it to come back, since with no witness a primary cut off from them would
 //! serve on beside the one promoted, and automatic failover returns with a
@@ -47,10 +47,10 @@
 //! answers before its standbys have a write, and hands one on only once it
 //! is synced ([`copies`]); a primary stopped in order hands on everything it
 //! wrote first and keeps its positions again, so it follows its successor on
-//! from where it stopped; one killed loses what it had not handed on: it
-//! gave up its positions when it was promoted, so once it is back and every
-//! one listed answers, a standby holding more is promoted, and the former
-//! primary follows it, copied whole. **A standby copied whole is copying,
+//! from where it stopped. A killed writer reopens with no follower
+//! positions. Recover its synced Ledger in a fresh history and copy it to
+//! lagging peers. Permanent disk loss can still lose unreplicated writes.
+//! **A standby copied whole is copying,
 //! then catching up, then ready** ([`bootstrap`]; ADR-0056, amendment
 //! 2026-11-12): its primary's pages reflect the writes taken while it
 //! scanned in part, so it holds one state of its primary's only once it has
@@ -252,11 +252,27 @@ impl StorageNode {
             (true, Some(history)) => (history, [0, 1, 2].map(|d| positions[d].map_or(1, |p| p.1))),
             _ => (0, [1; DATABASES]),
         };
-        let epoch = engines[0]
-            .read(EPOCH)?
-            .and_then(|bytes| bytes.as_array::<8>().copied())
-            .map_or(0, u64::from_be_bytes);
+        let epoch = match engines[0].read(EPOCH)? {
+            None => 0,
+            Some(bytes) => {
+                u64::from_be_bytes(bytes.try_into().map_err(|_bytes| PersistError::Failed {
+                    reason: "invalid Storage epoch".into(),
+                })?)
+            }
+        };
         let bootstrap = bootstrap::kept(engines[0].as_ref())?;
+        // A whole copy may temporarily contain two histories. A ready
+        // store cannot. Never reinterpret conflicting positions as absent.
+        if bootstrap.is_ready() {
+            let mut histories = positions.iter().flatten().map(|(id, _)| id);
+            if let Some(first) = histories.next()
+                && histories.any(|id| id != first)
+            {
+                return Err(PersistError::Failed {
+                    reason: "conflicting Storage replication histories".into(),
+                });
+            }
+        }
         let (timeout, pass_over) = (timings.timeout, timings.pass_over);
         let reaching =
             StorageClient::with_clock(listed, identity, timeout, pass_over, Arc::clone(&clock))?;

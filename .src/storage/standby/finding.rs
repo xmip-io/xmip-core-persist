@@ -154,7 +154,7 @@ impl StorageNode {
 
     /// Whether this node is the one promoted: only where every Storage node
     /// listed answered and none of them is a primary, and then the one
-    /// holding most of the latest epoch, the first listed of equals, among
+    /// ranked first for recovery in the latest epoch, among
     /// those ready — none copying or catching up, whose pages may reflect a
     /// write in part (ADR-0056, amendment 2026-11-12). A primary that does
     /// not answer is waited for, never replaced: with no witness, a primary
@@ -172,10 +172,20 @@ impl StorageNode {
             return false;
         }
         let ready = answered.iter().filter(|a| a.standing.bootstrap.is_ready());
-        let best = ready.max_by(|one, other| {
-            (one.standing.epoch, one.standing.held())
-                .cmp(&(other.standing.epoch, other.standing.held()))
-                .then(other.place.cmp(&one.place))
+        let best = ready.max_by_key(|answer| {
+            let state = &answer.standing;
+            // A new disk has epoch zero. A follower without a history is
+            // marked Copying *before* taking the primary's epoch (stand_by).
+            // Promotion clears the positions and a clean stop restores them.
+            // Thus a ready, unpositioned store in an established epoch is
+            // the returning writer. Its counters reset, its Ledger did not.
+            let returning_writer = state.epoch != 0 && state.history == 0;
+            (
+                state.epoch,
+                returning_writer,
+                state.held(),
+                std::cmp::Reverse(answer.place),
+            )
         });
         best.map(|best| best.place) == Some(me.place)
     }
