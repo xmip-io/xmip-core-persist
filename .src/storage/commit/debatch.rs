@@ -68,7 +68,7 @@ impl<R: Engine> Writer<R> {
         &mut self,
         parent: MessageId,
         children: Vec<Publication>,
-        records: &[crate::storage::StreamChunk],
+        records: Vec<crate::storage::StreamChunk>,
         now: i128,
         batch: &mut Batch<'_>,
     ) -> Result<Done, PersistError> {
@@ -76,15 +76,20 @@ impl<R: Engine> Writer<R> {
         let mut key = parent.value().to_be_bytes().to_vec();
         key.push(1);
         let retry = batch.read(&self.store, PUBLICATION, &key)?.is_some();
+        // Drop each input payload once its encoded record belongs to the
+        // pending decision. Retain only the ordered identifiers.
         let mut ids = Vec::with_capacity(records.len());
         for chunk in records {
             if retry {
                 let at = super::super::stream::chunk_key(chunk.stream, 0);
-                if batch.read(&self.store, super::CHUNK, &at)? != Some(chunk.bytes()) {
+                let matches = batch.inspect(&self.store, super::CHUNK, &at, |stored| {
+                    stored == chunk.bytes()
+                })?;
+                if matches != Some(true) {
                     return Err(super::malformed("inline child changed on retry"));
                 }
             } else {
-                self.stage_record(batch, parent, chunk, true)?;
+                self.stage_record(batch, parent, &chunk, true)?;
             }
             ids.push(chunk.stream.value());
         }
@@ -94,7 +99,7 @@ impl<R: Engine> Writer<R> {
     pub(super) fn turn_inline(
         &self,
         turn: crate::storage::Turn,
-        records: &[crate::storage::StreamChunk],
+        records: Vec<crate::storage::StreamChunk>,
         now: i128,
         batch: &mut Batch<'_>,
     ) -> Result<Done, PersistError> {
@@ -116,12 +121,14 @@ impl<R: Engine> Writer<R> {
             let parent = *parents
                 .get(&stream)
                 .ok_or_else(|| super::malformed("inline child has no parent in this turn"))?;
-            self.stage_record(batch, parent, chunk, true)?;
-            markers.push(private(parent, stream));
+            self.stage_record(batch, parent, &chunk, true)?;
+            markers.push((parent, stream));
         }
+        drop(parents);
         let accepted = super::super::instance::turn(&self.store, batch, turn, now)?;
         if accepted {
-            for marker in markers {
+            for (parent, stream) in markers {
+                let marker = private(parent, stream);
                 if batch.read(&self.store, PUBLICATION, &marker)?.is_some() {
                     return Err(super::malformed("turn did not take its inline children"));
                 }
@@ -183,6 +190,8 @@ impl<R: Engine> Writer<R> {
             }
             ordered.extend_from_slice(&id.value().to_be_bytes());
         }
+        drop(messages);
+        drop(journeys);
         let previous = batch.read(&self.store, PUBLICATION, &key)?;
         let retry = previous.is_some();
         if let Some(streams) = streams {

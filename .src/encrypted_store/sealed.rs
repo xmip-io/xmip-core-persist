@@ -5,8 +5,6 @@
 //! some fifty of a Message's two batches of the writer, each freed again
 //! once the engine had copied them.
 
-use std::ops::Range;
-
 use secret::DataKey;
 
 use super::{INDEX, IndexEntry, LAYOUT, RecordChange};
@@ -26,8 +24,10 @@ pub(super) type Seal<'s> = &'s dyn Fn(&[u8], &mut Vec<u8>) -> Result<(), Persist
 pub struct Sealed {
     keys: Vec<u8>,
     values: Vec<u8>,
-    /// Where each change's key lies, and its value where it writes one.
-    at: Vec<(Range<usize>, Option<Range<usize>>)>,
+    /// Each change starts at the preceding pair of ends. Every sealed
+    /// value includes a layout mark and tag, so only a deletion leaves
+    /// the value offset unchanged.
+    at: Vec<(usize, usize)>,
 }
 
 impl std::fmt::Debug for Sealed {
@@ -80,16 +80,16 @@ impl Sealed {
         for part in parts {
             self.keys.extend_from_slice(part);
         }
-        let key = start..self.keys.len();
-        let value = match seal {
-            Some(seal) => {
-                let from = self.values.len();
-                seal(&self.keys[start..], &mut self.values)?;
-                Some(from..self.values.len())
+        if let Some(seal) = seal {
+            let from = self.values.len();
+            seal(&self.keys[start..], &mut self.values)?;
+            if self.values.len() <= from {
+                return Err(PersistError::Failed {
+                    reason: "a sealed value must include its layout and tag".into(),
+                });
             }
-            None => None,
-        };
-        self.at.push((key, value));
+        }
+        self.at.push((self.keys.len(), self.values.len()));
         Ok(())
     }
 
@@ -106,9 +106,14 @@ impl Sealed {
     }
 
     pub(crate) fn change(&self, index: usize) -> BorrowedChange<'_> {
-        let (key, value) = &self.at[index];
-        let value = value.clone().map(|range| &self.values[range]);
-        (&self.keys[key.clone()], value)
+        let (key, value) = if index == 0 {
+            (0, 0)
+        } else {
+            self.at[index - 1]
+        };
+        let (key_end, value_end) = self.at[index];
+        let bytes = (value != value_end).then(|| &self.values[value..value_end]);
+        (&self.keys[key..key_end], bytes)
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -119,10 +124,29 @@ impl Sealed {
         self.keys.len() + self.values.len()
     }
 
-    // Filtering descriptors preserves both buffers and their offsets.
+    // A private key must leave no gap between the remaining ranges.
+    // In the usual case nothing moves and the buffers stay untouched.
     pub(crate) fn exclude_private(&mut self) {
-        self.at
-            .retain(|(key, _)| !self.keys[key.clone()].starts_with(super::OWN));
+        let mut source = (0, 0);
+        let mut kept = (0, 0);
+        self.at.retain_mut(|end| {
+            let (key, value) = std::mem::replace(&mut source, *end);
+            if self.keys[key..end.0].starts_with(super::OWN) {
+                return false;
+            }
+            if key != kept.0 {
+                self.keys.copy_within(key..end.0, kept.0);
+            }
+            if value != kept.1 {
+                self.values.copy_within(value..end.1, kept.1);
+            }
+            kept.0 += end.0 - key;
+            kept.1 += end.1 - value;
+            *end = kept;
+            true
+        });
+        self.keys.truncate(kept.0);
+        self.values.truncate(kept.1);
     }
 
     /// Apply this write atomically, borrowing the sealed fields until the engine returns.
@@ -146,3 +170,37 @@ impl Sealed {
 
 /// How long the mark of the layout a value was sealed in is (`LAYOUT`).
 const LAYOUT_LENGTH: usize = [LAYOUT].len();
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_keeps_order_across_private_entries_and_consecutive_deletions() {
+        let mut batch = Sealed::with_room(&[], &[]);
+        let append = |key: &[u8], bytes: &mut Vec<u8>| {
+            bytes.extend_from_slice(key);
+            Ok(())
+        };
+        for (key, put) in [
+            (super::super::OWN, true),
+            (b"a", true),
+            (b"b", false),
+            (super::super::OWN, true),
+            (b"c", false),
+            (b"last", true),
+            (super::super::OWN, false),
+        ] {
+            batch
+                .push(&[key], put.then_some(&append as Seal<'_>))
+                .expect("change");
+        }
+        batch.exclude_private();
+        assert_eq!(batch.len(), 4);
+        assert_eq!(batch.change(0), (&b"a"[..], Some(&b"a"[..])));
+        assert_eq!(batch.change(1), (&b"b"[..], None));
+        assert_eq!(batch.change(2), (&b"c"[..], None));
+        assert_eq!(batch.change(3), (&b"last"[..], Some(&b"last"[..])));
+        assert_eq!(batch.bytes(), 12);
+    }
+}

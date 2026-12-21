@@ -27,7 +27,7 @@ use xcore::lock::Locked;
 use xcore::wake::Revision;
 
 use super::position::position;
-use super::replay::{Replay, Window};
+use super::replay::{Replay, Stored, Window};
 use crate::encrypted_store::OWN;
 use crate::{Change, Engine, PersistError, borrowed};
 
@@ -50,8 +50,8 @@ struct Kept {
 }
 
 impl Kept {
-    fn keep(&mut self, write: Replay, most: usize) {
-        self.window.push(self.next, write, most);
+    fn keep(&mut self, database: usize, write: Replay, most: usize) {
+        self.window.push(database, self.next, write, most);
         self.next += 1;
     }
 }
@@ -200,7 +200,7 @@ impl Copies {
             return Ok(false);
         };
         if changes.len() != 0 {
-            kept.keep(changes, self.most);
+            kept.keep(database, changes, self.most);
         }
         let advanced = durable && kept.synced < kept.next;
         if durable {
@@ -267,7 +267,7 @@ impl Copies {
         let mut batch = borrowed(&changes);
         batch.push((&key, value.as_deref()));
         engine.apply_deferred(&batch)?;
-        kept.keep(Replay::Rows(changes), self.most);
+        kept.keep(database, Replay::Rows(changes), self.most);
         drop(kept);
         self.tell();
         Ok(())
@@ -305,10 +305,10 @@ impl Copies {
     /// [`Behind::Past`] where what follows `from` is no longer kept.
     pub fn since(&self, database: usize, from: u64, most: usize) -> Result<Vec<Copy>, Behind> {
         let writes = self.replay(database, from, most)?;
-        Ok(writes
+        writes
             .into_iter()
-            .map(|(number, write)| (number, write.into_rows()))
-            .collect())
+            .map(|(number, write)| Ok((number, write.rows()?)))
+            .collect()
     }
 
     pub(super) fn replay(
@@ -316,7 +316,7 @@ impl Copies {
         database: usize,
         from: u64,
         most: usize,
-    ) -> Result<Vec<(u64, Replay)>, Behind> {
+    ) -> Result<Vec<(u64, Stored)>, Behind> {
         let kept = self.kept(database);
         kept.window.take(from, kept.synced, most)
     }

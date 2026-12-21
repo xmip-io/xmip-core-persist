@@ -17,6 +17,7 @@ use super::copies::DATABASES;
 use super::error::StandbyError;
 use super::follow::LAST;
 use super::followers::Handed;
+use super::replay::{Replay, Stored};
 use super::succession::shipping;
 use super::{Follow, Shipped, StorageNode};
 use crate::Engine;
@@ -150,19 +151,13 @@ impl StorageNode {
                 .map_err(StandbyError::Behind)?;
             let at = u8::try_from(database).unwrap_or_default();
             for (number, changes) in copies {
-                let mut start = 0;
-                loop {
-                    let end = boundary(&changes, start, TURN);
-                    let page = (start != 0 || end != changes.len())
-                        .then_some((start as u64, changes.len() as u64));
-                    output
-                        .send(connection, at, number, page, changes.range(start..end))
-                        .map_err(StandbyError::Io)?;
-                    if end == changes.len() {
-                        break;
+                match changes {
+                    Stored::Memory(write) => emit(&mut output, connection, at, number, &write),
+                    Stored::File(file) => {
+                        output.forward(connection, &mut file.reader(), file.frames, file.bytes)
                     }
-                    start = end;
                 }
+                .map_err(StandbyError::Io)?;
                 *next = number + 1;
             }
         }
@@ -234,8 +229,46 @@ impl StorageNode {
     }
 }
 
+/// Produce exactly the same frames for file-backed and live replay.
+pub(super) fn encode(
+    target: &mut impl Write,
+    database: u8,
+    number: u64,
+    changes: &Replay,
+) -> std::io::Result<(u64, u64)> {
+    let mut output = output::Output::default();
+    emit(&mut output, target, database, number, changes)?;
+    output.complete(target)
+}
+
+fn emit(
+    output: &mut output::Output,
+    connection: &mut impl Write,
+    database: u8,
+    number: u64,
+    changes: &Replay,
+) -> std::io::Result<()> {
+    let mut start = 0;
+    loop {
+        let end = boundary(changes, start, TURN);
+        let page =
+            (start != 0 || end != changes.len()).then_some((start as u64, changes.len() as u64));
+        output.send(
+            connection,
+            database,
+            number,
+            page,
+            changes.range(start..end),
+        )?;
+        if end == changes.len() {
+            return Ok(());
+        }
+        start = end;
+    }
+}
+
 /// Never split a database entry. One large value travels by itself.
-fn boundary(changes: &super::replay::Replay, start: usize, limit: usize) -> usize {
+fn boundary(changes: &Replay, start: usize, limit: usize) -> usize {
     let mut size = 0;
     for (offset, (key, value)) in changes.range(start..changes.len()).enumerate() {
         size += key.len() + value.map_or(0, <[u8]>::len) + 21;

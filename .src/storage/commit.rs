@@ -420,9 +420,9 @@ impl<R: Engine> Writer<R> {
                 self.publish_batch(parent, children, None, now, batch)
             }
             Op::PublishInline(parent, children, records) => {
-                self.publish_inline(parent, children, &records, now, batch)
+                self.publish_inline(parent, children, records, now, batch)
             }
-            Op::TurnInline(turn, records) => self.turn_inline(*turn, &records, now, batch),
+            Op::TurnInline(turn, records) => self.turn_inline(*turn, records, now, batch),
             Op::Prepare(parent, index, child, chunk) => {
                 self.prepare(batch, parent, index, &child, &chunk)
             }

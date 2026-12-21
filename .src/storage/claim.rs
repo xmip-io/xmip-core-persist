@@ -186,7 +186,9 @@ pub(crate) fn hand_on<R: Engine>(
         hop::write(batch, hand_on.hop.as_ref(), message, Some(journey.value()));
     }
     written(store, batch, hand_on.result, &hand_on.queued)?;
-    for message in &hand_on.messages {
+    // Once staged, the encoded row owns what this turn needs. Drop the
+    // input Message before encoding the next child.
+    for message in hand_on.messages {
         if message.facts.created_by == "Debatch"
             && let (Some(parent), Some(stream)) =
                 (message.facts.previous_message, message.facts.stream)
@@ -194,7 +196,7 @@ pub(crate) fn hand_on<R: Engine>(
             let marker = super::commit::private_child(xcore::MessageId::new(parent), stream);
             super::commit::release_child(store, batch, marker)?;
         }
-        batch.record(MESSAGE, message.message.value(), message);
+        batch.record(MESSAGE, message.message.value(), &message);
     }
     for next in hand_on.next {
         written(store, batch, next, &hand_on.queued)?;

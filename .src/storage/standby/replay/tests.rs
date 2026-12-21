@@ -1,11 +1,10 @@
 //! Replay the exact bytes accepted by the engine, including index changes.
 use std::sync::Arc;
 
-use super::Replay;
+use super::{Replay, Stored};
 use crate::fixture::{Hooked, Hooks, Memory};
 use crate::storage::standby::{Behind, Copied, Copies, Shipped, shipped};
 use crate::{EncryptedStore, Engine};
-use codec::form::Form;
 use secret::{Held, KekName};
 
 #[test]
@@ -29,8 +28,8 @@ fn two_standbys_share_the_sealed_batch_until_the_last_reader_finishes() {
     let first = copies.replay(0, 1, 0).expect("one oversized write");
     let second = copies.replay(0, 1, 1).expect("second standby");
     assert_eq!(first.len(), 1);
-    let (Replay::Packed(a), Replay::Packed(b)) = (&first[0].1, &second[0].1) else {
-        panic!("sealed writes must keep their original buffers");
+    let (Stored::File(a), Stored::File(b)) = (&first[0].1, &second[0].1) else {
+        panic!("the oversized write should use one shared file");
     };
     assert!(Arc::ptr_eq(a, b));
     let stored = copies.since(0, 1, 0).expect("public rows");
@@ -44,12 +43,52 @@ fn two_standbys_share_the_sealed_batch_until_the_last_reader_finishes() {
         .apply(&[("message", vec![5], Some(vec![9]))])
         .expect("evict");
     assert!(matches!(copies.replay(0, 1, 1), Err(Behind::Past)));
-    let mut bytes = Vec::new();
-    shipped::write_copy(&mut bytes, 0, 1, None, second[0].1.range(0..4));
+    let mut reader = b.reader();
     assert_eq!(
-        Shipped::from_bytes(&bytes).expect("wire"),
-        Shipped::Copy(0, 1, stored[0].1.to_vec())
+        shipped::receive(&mut reader).expect("wire"),
+        Some(Shipped::Copy(0, 1, stored[0].1.to_vec()))
     );
+    let weak = Arc::downgrade(b);
+    drop(reader);
+    drop(second);
+    assert!(weak.upgrade().is_none());
+}
+
+#[test]
+fn the_exact_budget_keeps_the_same_rows_in_memory() {
+    let rows = Arc::from([(b"a".to_vec(), Some(b"one".to_vec()))]);
+    let write = Replay::Rows(Arc::clone(&rows));
+    let kept = Stored::retain(0, 1, write, 4, 4);
+    let Stored::Memory(Replay::Rows(shared)) = kept else {
+        panic!("a write that fits belongs in memory");
+    };
+    assert!(Arc::ptr_eq(&rows, &shared));
+}
+
+#[test]
+fn an_oversized_write_replays_the_same_frames_for_independent_readers() {
+    use std::io::Read as _;
+    let rows = Arc::from([
+        (b"a".to_vec(), Some(b"small".to_vec())),
+        (b"b".to_vec(), Some(vec![7; 4 * 1024 * 1024 + 1])),
+        (b"c".to_vec(), None),
+    ]);
+    let write = Replay::Rows(Arc::clone(&rows));
+    let mut expected = Vec::new();
+    let counts = super::super::ship::encode(&mut expected, 1, 42, &write).expect("frames");
+    let Stored::File(file) = Stored::retain(1, 42, write.clone(), write.bytes(), 512) else {
+        panic!("oversized write should use a file");
+    };
+    assert_eq!(file.frames, 3);
+    assert_eq!(counts, (file.frames, file.bytes));
+    let mut first = file.reader();
+    let mut prefix = [0; 31];
+    first.read_exact(&mut prefix).expect("prefix");
+    assert_eq!(prefix, expected[..prefix.len()]);
+    assert_eq!(file.rows().expect("second reader"), rows.as_ref());
+    let mut rest = Vec::new();
+    first.read_to_end(&mut rest).expect("remaining frames");
+    assert_eq!(rest, expected[prefix.len()..]);
 }
 
 #[test]

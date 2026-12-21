@@ -1,5 +1,7 @@
-//! One immutable database write. Keep the original buffers while any
-//! standby is sending it, even after it leaves the replay window.
+//! Share ordinary writes in memory and oversized writes by file handle.
+//! Readers keep their source alive even after it leaves the replay window.
+mod file;
+use file::Spill;
 #[cfg(test)]
 mod tests;
 
@@ -13,7 +15,37 @@ use crate::{BorrowedChange, Change, Sealed};
 struct Retained {
     number: u64,
     bytes: usize,
-    write: Replay,
+    write: Stored,
+}
+
+#[derive(Clone)]
+pub(super) enum Stored {
+    Memory(Replay),
+    File(Arc<Spill>),
+}
+
+impl Stored {
+    fn retain(database: usize, number: u64, write: Replay, bytes: usize, most: usize) -> Self {
+        // The engine has committed. A scratch failure must never turn a
+        // successful commit into a retry or create a gap in its history.
+        if bytes > most
+            && let Ok(db) = u8::try_from(database)
+            && let Some(file) = xcore::told::told(
+                Spill::save(db, number, &write),
+                "oversized replica write kept on disk",
+            )
+        {
+            return Self::File(Arc::new(file));
+        }
+        Self::Memory(write)
+    }
+
+    pub(super) fn rows(self) -> Result<Arc<[Change]>, Behind> {
+        match self {
+            Self::Memory(write) => Ok(write.into_rows()),
+            Self::File(file) => file.rows().map(Into::into).map_err(|_error| Behind::Past),
+        }
+    }
 }
 
 /// A contiguous sequence. Retain the newest write even if it alone exceeds the budget.
@@ -24,8 +56,9 @@ pub(super) struct Window {
 }
 
 impl Window {
-    pub(super) fn push(&mut self, number: u64, write: Replay, most: usize) {
+    pub(super) fn push(&mut self, database: usize, number: u64, write: Replay, most: usize) {
         let bytes = write.bytes();
+        let write = Stored::retain(database, number, write, bytes, most);
         self.bytes += bytes;
         self.writes.push_back(Retained {
             number,
@@ -40,7 +73,15 @@ impl Window {
     }
 
     pub(super) fn first(&self) -> Option<u64> {
-        self.writes.front().map(|entry| entry.number)
+        let entry = self.writes.front()?;
+        // A write larger than the window is always its sole occupant.
+        // An unreadable file requires a new whole copy on reconnect.
+        if let Stored::File(file) = &entry.write
+            && !file.available()
+        {
+            return None;
+        }
+        Some(entry.number)
     }
 
     pub(super) fn take(
@@ -48,7 +89,7 @@ impl Window {
         from: u64,
         synced: u64,
         most: usize,
-    ) -> Result<Vec<(u64, Replay)>, Behind> {
+    ) -> Result<Vec<(u64, Stored)>, Behind> {
         if from >= synced {
             return Ok(Vec::new());
         }

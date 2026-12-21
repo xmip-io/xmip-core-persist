@@ -88,17 +88,32 @@ impl Output {
         Ok(())
     }
 
-    pub(super) fn finish(
-        mut self,
+    pub(super) fn forward(
+        &mut self,
         connection: &mut impl Write,
-        handed: &Handed,
-    ) -> io::Result<bool> {
+        reader: &mut impl io::Read,
+        frames: u64,
+        bytes: u64,
+    ) -> io::Result<()> {
+        self.drain(connection)?;
+        io::copy(reader, connection)?;
+        self.frames += frames;
+        self.bytes = self.bytes.saturating_add(bytes);
+        Ok(())
+    }
+
+    pub(super) fn complete(mut self, connection: &mut impl Write) -> io::Result<(u64, u64)> {
+        self.drain(connection)?;
+        connection.flush()?;
+        Ok((self.frames, self.bytes))
+    }
+
+    pub(super) fn finish(self, connection: &mut impl Write, handed: &Handed) -> io::Result<bool> {
         if self.frames == 0 {
             return Ok(false);
         }
-        self.drain(connection)?;
-        connection.flush()?;
-        handed.wrote(self.frames, self.bytes);
+        let (frames, bytes) = self.complete(connection)?;
+        handed.wrote(frames, bytes);
         Ok(true)
     }
 }

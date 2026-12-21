@@ -34,6 +34,8 @@ authorize = { workspace = true }
 # to (ADR-0070), the schema's fingerprint, and a crossing record's
 # identifier, the digest of its key.
 codec = { workspace = true }
+# Anonymous encrypted spill files for oversized standby replay writes.
+file = { workspace = true }
 # The estate's one TCP connect, bounded, Nagle off, and the most a
 # connection is read for: how a node reaches a Storage node.
 net = { workspace = true }
