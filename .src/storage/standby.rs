@@ -72,6 +72,7 @@ mod error;
 mod finding;
 mod follow;
 mod followers;
+mod lent;
 mod position;
 mod proven;
 mod replay;
@@ -85,8 +86,8 @@ mod timings;
 pub use bootstrap::Bootstrap;
 pub use copied::Copied;
 pub use copies::{Behind, Copies, DATABASES};
-pub use delegated::{Delegated, Lent, Now};
 pub use followers::Follower;
+pub use lent::{Delegated, Lent, Now};
 pub use shipped::{Follow, Shipped, Standing, Succeeding};
 pub use timings::{BEAT, KEPT, SILENCE, Timings};
 

@@ -8,8 +8,11 @@ use super::super::instance::InstanceRecord;
 use super::super::membership::MemberRecord;
 use super::super::record::Claim;
 use super::super::secret::SecretEntry;
-use super::super::wire::Answer;
+use super::super::wire::{Answer, Request};
+use super::StorageClient;
 use crate::PersistError;
+use crate::storage::Durable;
+use crate::storage::{DeadEntry, JourneyRecord, KeptAudit, SecretRecord};
 
 /// A replay's result, kept by the Storage node.
 pub(super) fn replayed(answer: Answer) -> Result<super::super::Replayed, Answer> {
@@ -184,5 +187,58 @@ pub(super) fn records(answer: Answer) -> Result<Vec<u128>, Answer> {
     match answer {
         Answer::Records(records) => Ok(records),
         other => Err(other),
+    }
+}
+
+pub(super) fn dead_entry(answer: Answer) -> Result<DeadEntry, Answer> {
+    match answer {
+        Answer::Dead(dead) => Ok(dead),
+        other => Err(other),
+    }
+}
+
+pub(super) fn journey(answer: Answer) -> Result<Option<JourneyRecord>, Answer> {
+    match answer {
+        Answer::Journey(record) => Ok(record.map(|record| *record)),
+        other => Err(other),
+    }
+}
+
+pub(super) fn count(answer: Answer) -> Result<u32, Answer> {
+    match answer {
+        Answer::Count(count) => Ok(count),
+        other => Err(other),
+    }
+}
+
+pub(super) fn audit(answer: Answer) -> Result<Option<KeptAudit>, Answer> {
+    match answer {
+        Answer::Audit(entry) => Ok(entry.map(|entry| *entry)),
+        other => Err(other),
+    }
+}
+
+pub(super) fn secret(answer: Answer) -> Result<Option<SecretRecord>, Answer> {
+    match answer {
+        Answer::Secret(record) => Ok(record.map(|record| *record)),
+        other => Err(other),
+    }
+}
+
+impl StorageClient {
+    pub(super) fn request<T>(
+        &self,
+        request: &Request,
+        take: impl FnOnce(Answer) -> Result<T, Answer>,
+    ) -> Result<T, PersistError> {
+        expected(self.ask(request)?, take)
+    }
+
+    // Publication answers arrive only after the remote commit is durable.
+    pub(super) fn published(
+        &self,
+        request: &Request,
+    ) -> Result<(Vec<Claim>, Durable), PersistError> {
+        Ok((self.request(request, held)?, Durable::kept()))
     }
 }
