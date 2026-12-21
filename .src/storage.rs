@@ -295,6 +295,13 @@ pub trait XmipStorage: Send + Sync {
         })
     }
 
+    /// Advance one FIFO page and report whether this parent still waits.
+    /// # Errors
+    /// Unsupported Storage or a failed page release.
+    fn release_through(&self, _parent: MessageId) -> Result<bool, PersistError> {
+        self.release_children()
+    }
+
     /// Keep a private batch alive during validation and routing.
     /// # Errors
     /// Unsupported Storage, an expired batch or a failed write.

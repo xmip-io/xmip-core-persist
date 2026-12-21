@@ -46,6 +46,7 @@ pub(crate) enum Op {
     ),
     Seal(xcore::MessageId, u64),
     ReleasePage,
+    ReleaseThrough(xcore::MessageId),
     Maintenance,
     RenewRecords(xcore::MessageId),
     DiscardRecord(xcore::MessageId, xcore::StreamId),

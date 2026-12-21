@@ -138,6 +138,7 @@ impl Request {
             ),
             64 => Self::Seal(xcore::MessageId::new(cursor.u128_be()?), cursor.u64_be()?),
             65 => Self::ReleasePage,
+            66 => Self::ReleaseThrough(xcore::MessageId::new(cursor.u128_be()?)),
             60 => Self::RenewRecords(xcore::MessageId::new(cursor.u128_be()?)),
             59 => Self::DiscardRecord(
                 xcore::MessageId::new(cursor.u128_be()?),
@@ -367,6 +368,10 @@ impl Request {
                 out.byte(64);
                 out.u128_be(parent.value());
                 out.u64_be(*count);
+            }
+            Self::ReleaseThrough(parent) => {
+                out.byte(66);
+                out.u128_be(parent.value());
             }
             Self::ReleasePage => {
                 out.byte(65);

@@ -149,6 +149,11 @@ impl XmipStorage for StorageClient {
         expected(self.ask(&Request::ReleasePage)?, yes)
     }
 
+    /// Advance one FIFO page and report whether this parent still waits.
+    fn release_through(&self, parent: MessageId) -> Result<bool, PersistError> {
+        expected(self.ask(&Request::ReleaseThrough(parent))?, yes)
+    }
+
     fn renew_records(&self, parent: MessageId) -> Result<(), PersistError> {
         expected(self.ask(&Request::RenewRecords(parent))?, done)
     }

@@ -24,7 +24,7 @@ fn number(v: &[u8]) -> Result<u64, PersistError> {
         .map(u64::from_be_bytes)
         .map_err(|_size| malformed("bad publication cursor"))
 }
-fn owner(marker: &[u8]) -> Vec<u8> {
+pub(super) fn owner(marker: &[u8]) -> Vec<u8> {
     [b"of", marker].concat()
 }
 fn set(batch: &mut Batch<'_>, at: Vec<u8>, n: u64) {
@@ -124,6 +124,7 @@ impl<R: Engine> Writer<R> {
         );
         batch.put(PUBLICATION, pending, None);
         set(batch, sealed, count);
+        set(batch, key(b"released", parent), 0);
         Ok(Done::Written)
     }
 
@@ -194,7 +195,15 @@ impl<R: Engine> Writer<R> {
         &mut self,
         batch: &mut Batch<'_>,
         now: i128,
+        through: Option<MessageId>,
     ) -> Result<Done, PersistError> {
+        if let Some(target) = through
+            && batch
+                .read(&self.store, PUBLICATION, &key(b"released", target))?
+                .is_none()
+        {
+            return Ok(Done::Yes(false));
+        }
         let head = self.position_of(batch, HEAD)?;
         let Some(raw) = batch.read(&self.store, PUBLICATION, &queue(head))? else {
             return Ok(Done::Yes(false));
@@ -233,7 +242,7 @@ impl<R: Engine> Writer<R> {
         } else {
             set(batch, cursor, position);
         }
-        Ok(Done::Yes(true))
+        Ok(Done::Yes(through != Some(parent) || position < count))
     }
 }
 

@@ -425,10 +425,13 @@ impl<R: Engine> Writer<R> {
                 self.prepare(batch, parent, index, &child, &chunk)
             }
             Op::Seal(parent, count) => self.seal(batch, parent, count),
-            Op::ReleasePage | Op::Maintenance => self.release_page(batch, now),
+            Op::ReleasePage | Op::Maintenance => self.release_page(batch, now, None),
+            Op::ReleaseThrough(parent) => self.release_page(batch, now, Some(parent)),
             Op::RenewRecords(parent) => staging::renew(&self.store, batch, parent),
             Op::StageRecord(parent, chunk) => self.stage_record(batch, parent, &chunk, false),
-            Op::DiscardRecord(parent, stream) => self.discard_record(batch, parent, stream),
+            Op::DiscardRecord(parent, stream) => self
+                .discard_record(batch, parent, stream)
+                .map(|_| Done::Written),
             Op::PublishRecords(parent, children, streams) => {
                 self.publish_batch(parent, children, Some(streams), now, batch)
             }

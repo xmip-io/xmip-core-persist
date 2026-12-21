@@ -159,6 +159,11 @@ impl XmipStorage for Delegated {
         self.now()?.storage.release_children()
     }
 
+    /// Advance one FIFO page and report whether this parent still waits.
+    fn release_through(&self, parent: MessageId) -> Result<bool, PersistError> {
+        self.now()?.storage.release_through(parent)
+    }
+
     fn renew_records(&self, parent: MessageId) -> Result<(), PersistError> {
         self.now()?.storage.renew_records(parent)
     }

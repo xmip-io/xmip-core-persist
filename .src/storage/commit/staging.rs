@@ -122,6 +122,12 @@ pub(crate) fn release<R: Engine>(
     batch: &mut Batch<'_>,
     marker: Vec<u8>,
 ) -> Result<(), PersistError> {
+    if batch
+        .read(store, PUBLICATION, &super::spool::owner(&marker))?
+        .is_some()
+    {
+        return Err(malformed("child reserved for paged publication"));
+    }
     let record = get(store, batch, &marker)?;
     // Earlier writers stored only the digest.
     if record.len() != 32 {
@@ -191,15 +197,17 @@ impl<R: Engine> super::Writer<R> {
                         .map(u128::from_be_bytes)
                         .map_err(|_size| malformed("invalid staged identifier"))
                 };
-                self.discard_record(
+                if self.discard_record(
                     batch,
                     MessageId::new(id(&pair[..16])?),
                     xcore::StreamId::new(id(&pair[16..])?),
-                )?;
-                size -= 1;
-            } else {
-                index += 1;
+                )? {
+                    size -= 1;
+                    continue;
+                }
             }
+            // Sealed children still occupy their slot until their release page commits.
+            index += 1;
         }
         if index >= size {
             index = 0;

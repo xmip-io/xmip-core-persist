@@ -78,6 +78,7 @@ pub(crate) enum Request {
     Prepare(MessageId, u64, Box<Publication>, StreamChunk),
     Seal(MessageId, u64),
     ReleasePage,
+    ReleaseThrough(MessageId),
     RenewRecords(MessageId),
     DiscardRecord(MessageId, StreamId),
     ReadHeld(u128, u64, u32),

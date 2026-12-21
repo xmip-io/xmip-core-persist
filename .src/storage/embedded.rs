@@ -218,6 +218,11 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
         self.yes(Op::ReleasePage)
     }
 
+    /// Advance one FIFO page and report whether this parent still waits.
+    fn release_through(&self, parent: MessageId) -> Result<bool, PersistError> {
+        self.yes(Op::ReleaseThrough(parent))
+    }
+
     fn renew_records(&self, parent: MessageId) -> Result<(), PersistError> {
         self.committer.ahead(Op::RenewRecords(parent)).map(drop)
     }

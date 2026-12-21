@@ -135,11 +135,11 @@ impl<R: Engine> Writer<R> {
         batch: &mut Batch<'_>,
         parent: MessageId,
         stream: xcore::StreamId,
-    ) -> Result<Done, PersistError> {
+    ) -> Result<bool, PersistError> {
         let marker = private(parent, stream.value());
         if batch.read(&self.store, PUBLICATION, &marker)?.is_some() {
             if !self.cancel_prepared(batch, parent, &marker)? {
-                return Ok(Done::Written);
+                return Ok(false);
             }
             super::staging::release(&self.store, batch, marker)?;
             batch.put(super::STREAM, stream.value().to_be_bytes().to_vec(), None);
@@ -148,8 +148,9 @@ impl<R: Engine> Writer<R> {
                 super::super::stream::chunk_key(stream, 0),
                 None,
             );
+            return Ok(true);
         }
-        Ok(Done::Written)
+        Ok(false)
     }
 
     pub(super) fn publish_batch(

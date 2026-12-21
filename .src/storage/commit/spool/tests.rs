@@ -3,6 +3,81 @@ use crate::storage::{StreamChunk, XmipStorage};
 use xcore::{MessageId, StreamId};
 
 #[test]
+fn an_expired_private_child_behind_a_sealed_one_is_still_reclaimed() {
+    let (storage, clock) = node();
+    for id in 1..=2 {
+        let parent = MessageId::new(700 + id);
+        let mut child = publication(id..id + 1);
+        child.message.facts.stream = Some(id);
+        storage
+            .prepare_child(
+                parent,
+                0,
+                child,
+                StreamChunk {
+                    stream: StreamId::new(id),
+                    index: 0,
+                    bytes: vec![7],
+                },
+            )
+            .expect("prepared");
+    }
+    let sealed = MessageId::new(701);
+    storage.seal_children(sealed, 1).expect("sealed");
+    clock.pass(std::time::Duration::from_secs(600));
+    storage
+        .discard_record(sealed, StreamId::new(1))
+        .expect("late discard drives sweep");
+    assert!(
+        storage
+            .read_stream(StreamId::new(1))
+            .expect("protected")
+            .is_some()
+    );
+    assert!(
+        storage
+            .read_stream(StreamId::new(2))
+            .expect("abandoned")
+            .is_none()
+    );
+    assert!(storage.seal_children(MessageId::new(702), 1).is_err());
+    assert!(
+        storage
+            .release_children()
+            .expect("sealed group still works")
+    );
+}
+
+#[test]
+fn releasing_through_a_parent_leaves_later_groups_for_their_own_workers() {
+    let (storage, _) = node();
+    for id in 1..=3 {
+        let parent = MessageId::new(700 + id);
+        let mut child = publication(id..id + 1);
+        child.message.facts.stream = Some(id);
+        storage
+            .prepare_child(
+                parent,
+                0,
+                child,
+                StreamChunk {
+                    stream: StreamId::new(id),
+                    index: 0,
+                    bytes: vec![7],
+                },
+            )
+            .expect("prepared");
+        storage.seal_children(parent, 1).expect("sealed");
+    }
+    let second = MessageId::new(702);
+    assert!(storage.release_through(second).expect("first"));
+    assert!(!storage.release_through(second).expect("second"));
+    assert!(!storage.release_through(second).expect("retry"));
+    assert_eq!(storage.read_held(QUEUE, 0, 100).expect("released").count, 2);
+    assert!(storage.release_children().expect("third"));
+}
+
+#[test]
 fn the_decision_precedes_every_delivery_and_recovery_continues_at_the_next_child() {
     let (storage, clock) = node();
     let parent = MessageId::new(700);
@@ -24,6 +99,13 @@ fn the_decision_precedes_every_delivery_and_recovery_continues_at_the_next_child
         add(id).expect("prepared");
     }
     add(70).expect("retry");
+    let mut other = publication(80..81);
+    other.message.facts.stream = Some(1);
+    assert!(
+        storage
+            .publish_records(parent, vec![other], vec![1])
+            .is_err()
+    );
     assert!(storage.seal_children(parent, 71).is_err());
     assert!(!storage.release_children().expect("uncommitted"));
     assert_eq!(storage.read_held(QUEUE, 0, 100).expect("empty").count, 0);
