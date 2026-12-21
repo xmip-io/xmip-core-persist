@@ -52,7 +52,7 @@ impl StorageNode {
     /// `leaf`, a node's, never this node's own: where none presented it
     /// when last asked, each is asked again, where no round is under way
     /// and none ended within the silence, counted on its Clock
-    /// ([`AskedAgain`]). None where it is no Storage node listed, two
+    /// (`AskedAgain`). None where it is no Storage node listed, two
     /// present it, or none was asked again.
     #[must_use]
     pub fn listed_as(&self, leaf: &[u8]) -> Option<usize> {

@@ -27,7 +27,7 @@ impl<E: Engine> fmt::Debug for Copied<E> {
 }
 
 impl<E: Engine> Copied<E> {
-    /// `engine`, the database at `database` of [`DATABASES`], kept in
+    /// `engine`, the database at `database` of [`DATABASES`](super::DATABASES), kept in
     /// `copies`.
     pub fn new(engine: E, database: usize, copies: Arc<Copies>) -> Self {
         Self {

@@ -40,7 +40,7 @@ pub struct HandOn {
     /// Where the step leaves the claimed Message Failed, waiting in its
     /// queue for an operator: that queue and why, the Message entered in
     /// the queue's index of failed Messages and counted there, in this one
-    /// write ([`super::failed`]).
+    /// write (`super::failed`).
     pub failed: Option<Failure>,
     /// The queues whose index of failed Messages the claimed Message leaves:
     /// an operator's Retry or Dismiss of it.

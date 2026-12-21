@@ -49,7 +49,7 @@ impl DeadMessage {
 }
 
 /// The entry's fields, without the form's number
-/// [`DeadMessage::write_numbered`] writes before them.
+/// `DeadMessage::write_numbered` writes before them.
 impl Form for DeadMessage {
     fn write(&self, out: &mut Vec<u8>) {
         out.u128_be(self.queue);

@@ -19,21 +19,21 @@
 //! it to come back, since with no witness a primary cut off from them would
 //! serve on beside the one promoted, and automatic failover returns with a
 //! witness (the owner, 2026-11-08; ADR-0056, amendment 2026-11-08). **A
-//! primary stopped in order hands over** ([`succession`]; the owner,
+//! primary stopped in order hands over** (`succession`; the owner,
 //! 2026-11-23; ADR-0056, amendments 2026-11-23 and 2026-11-24): every write
 //! handed on, its stop drained, it names a standby holding every one its
 //! successor, which keeps the next epoch, says so, and is promoted at once,
 //! its stopped primary not asked once it acknowledged that epoch — waited
 //! for as long as the successor says it is keeping it still, so a slow disk
 //! lengthens the stop (amendment 2026-12-05); only a
-//! Storage node listed follows, by the certificate it proves ([`proven`]).
+//! Storage node listed follows, by the certificate it proves (`proven`).
 //! Each promotion raises the epoch, and a
 //! primary that finds one of a later epoch steps down; a node keeps the
 //! latest epoch it met, and a primary of an earlier one is not asked
 //! (`client`).
 //!
 //! **A standby copies the engines' writes, not the operations**
-//! ([`copies`]): each write as the primary's engine took it, a keyed hash
+//! (`copies`): each write as the primary's engine took it, a keyed hash
 //! and a sealed record, numbered in the order written, so what a standby
 //! holds is what its primary held, and claims are decided once, by the
 //! primary. It keeps the primary's data keys, each handed inside the
@@ -45,13 +45,13 @@
 //!
 //! **Asynchronous, so a standby can lack the last writes.** The primary
 //! answers before its standbys have a write, and hands one on only once it
-//! is synced ([`copies`]); a primary stopped in order hands on everything it
+//! is synced (`copies`); a primary stopped in order hands on everything it
 //! wrote first and keeps its positions again, so it follows its successor on
 //! from where it stopped. A killed writer reopens with no follower
 //! positions. Recover its synced Ledger in a fresh history and copy it to
 //! lagging peers. Permanent disk loss can still lose unreplicated writes.
 //! **A standby copied whole is copying,
-//! then catching up, then ready** ([`bootstrap`]; ADR-0056, amendment
+//! then catching up, then ready** (`bootstrap`; ADR-0056, amendment
 //! 2026-11-12): its primary's pages reflect the writes taken while it
 //! scanned in part, so it holds one state of its primary's only once it has
 //! replayed them as far as the primary said the copy reaches; until then it
@@ -62,7 +62,7 @@
 //! Each epoch is kept, durable, before a role is taken in it; a promotion
 //! whose epoch cannot be kept fails. What a failover loses and duplicates
 //! is the README's *What a failover loses*. What a primary hands each
-//! standby is counted, by the node its certificate names ([`followers`]).
+//! standby is counted, by the node its certificate names (`followers`).
 
 mod bootstrap;
 mod copied;

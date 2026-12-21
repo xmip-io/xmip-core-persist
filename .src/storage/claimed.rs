@@ -18,7 +18,7 @@ use super::record::{JourneyRecord, MessageRecord};
 use super::stream::StreamRecord;
 use crate::PersistError;
 
-/// What [`read`] found, each `None` where none is kept.
+/// What `read` found, each `None` where none is kept.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Claimed {
     /// The queue as read from the place asked, one entry at most.
