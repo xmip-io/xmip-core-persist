@@ -386,6 +386,17 @@ pub trait XmipStorage: Send + Sync {
             .collect()
     }
 
+    /// Acknowledge only the matching head and return the next pending Work
+    /// Process summary for this exact program location (Audit ID then TOML).
+    ///
+    /// # Errors
+    /// The delivery queue could not be read or advanced.
+    fn turn_summary(
+        &self,
+        location: &str,
+        delivered: Option<u128>,
+    ) -> Result<Option<Vec<u8>>, PersistError>;
+
     /// `queue`'s index of failed Messages ([`Failed`]), read as `read_held` reads a queue.
     ///
     /// # Errors

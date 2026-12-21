@@ -149,6 +149,7 @@ pub(crate) enum Request {
     WriteCrossings(Vec<super::CrossingRecord>),
     /// Every crossing record.
     ReadCrossings,
+    TurnSummary(String, Option<u128>),
 }
 
 impl Request {
@@ -180,6 +181,13 @@ impl Form for Request {
             Self::WriteChunk(chunk) => {
                 out.byte(1);
                 chunk.write(out);
+            }
+            Self::TurnSummary(location, delivered) => {
+                out.byte(70);
+                codec::field::text(out, location);
+                codec::field::optional(out, delivered.as_ref(), |out, id| {
+                    out.u128_be(*id);
+                });
             }
             Self::ReadChunk(stream, index) => {
                 out.byte(2);
@@ -276,6 +284,10 @@ impl Form for Request {
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         Ok(match cursor.byte()? {
             1 => Self::WriteChunk(StreamChunk::read(cursor)?),
+            70 => Self::TurnSummary(
+                codec::field::read_text(cursor)?,
+                codec::field::read_optional(cursor, Cursor::u128_be)?,
+            ),
             2 => Self::ReadChunk(StreamId::new(cursor.u128_be()?), cursor.u32_be()?),
             3 => Self::WriteMessage(MessageRecord::read(cursor)?),
             4 => Self::ReadMessage(MessageId::new(cursor.u128_be()?)),
@@ -392,6 +404,8 @@ mod tests {
             Request::Release(claim.clone()),
             Request::ReadChunk(StreamId::new(1), 2),
             Request::KeepAudit(64, 4096),
+            Request::TurnSummary(claim.holder.clone(), None),
+            Request::TurnSummary(claim.holder.clone(), Some(u128::MAX)),
             Request::ReadHeld(7, 2, 64),
             Request::ReadHead(7, 2),
             Request::ReadFailed(7, 2, 64),

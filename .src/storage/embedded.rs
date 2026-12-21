@@ -393,6 +393,19 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
         self.crossings_read()
     }
 
+    fn turn_summary(
+        &self,
+        location: &str,
+        delivered: Option<u128>,
+    ) -> Result<Option<Vec<u8>>, PersistError> {
+        use super::commit::{sequence, turn};
+        if let Some(id) = delivered {
+            self.yes(Op::Delivered(location.to_owned(), id))?;
+        }
+        let number = sequence(&self.runtime, &turn::head(location))?;
+        self.runtime.get(turn::OUTPUT, &turn::key(location, number))
+    }
+
     fn write_audit(&self, entry: &AuditEntry) -> Result<(), PersistError> {
         self.written(Op::Audit(Box::new(entry.clone())))
     }

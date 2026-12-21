@@ -43,7 +43,7 @@ mod kinds;
 mod moving;
 mod op;
 mod syncer;
-mod turn;
+pub(super) mod turn;
 mod waiting;
 
 use batch::again;
@@ -463,6 +463,7 @@ impl<R: Engine> Writer<R> {
                 batch.put(AUDIT, number.to_be_bytes().to_vec(), Some(entry.bytes()));
                 Ok(Done::Written)
             }
+            Op::Delivered(location, id) => self.delivered(&location, id, batch),
             Op::Kept(number) => {
                 let kept = match batch.read(&self.store, SEQUENCE, KEPT)? {
                     Some(bytes) => {

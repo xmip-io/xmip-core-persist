@@ -760,6 +760,14 @@ mod tests {
             self.beneath.write_audit(entry)
         }
 
+        fn turn_summary(
+            &self,
+            location: &str,
+            delivered: Option<u128>,
+        ) -> Result<Option<Vec<u8>>, PersistError> {
+            self.beneath.turn_summary(location, delivered)
+        }
+
         fn keep_audit(&self, most: u32, chunk: usize) -> Result<u32, PersistError> {
             self.beneath.keep_audit(most, chunk)
         }

@@ -356,6 +356,14 @@ impl XmipStorage for Delegated {
         self.now()?.storage.read_crossings()
     }
 
+    fn turn_summary(
+        &self,
+        location: &str,
+        delivered: Option<u128>,
+    ) -> Result<Option<Vec<u8>>, PersistError> {
+        self.now()?.storage.turn_summary(location, delivered)
+    }
+
     fn write_audit(&self, entry: &AuditEntry) -> Result<(), PersistError> {
         self.now()?.storage.write_audit(entry)
     }

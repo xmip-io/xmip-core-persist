@@ -60,6 +60,7 @@ pub(crate) enum Op {
     /// The keeper moved audit record `sequence`: forget it here, where the
     /// keeper has not moved past it already.
     Kept(u64),
+    Delivered(String, u128),
 }
 
 /// What a write decided.

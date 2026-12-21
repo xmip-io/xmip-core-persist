@@ -86,6 +86,7 @@ impl Request {
             Self::ReadMembers => ("read", "read_members"),
             Self::Standbys => ("read", "standbys"),
             Self::WriteCrossings(_) => ("write", "write_crossings"),
+            Self::TurnSummary(..) => ("write", "turn_summary"),
             Self::ReadCrossings => ("read", "read_crossings"),
         }
     }

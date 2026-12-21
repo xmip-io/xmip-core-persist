@@ -366,6 +366,17 @@ impl XmipStorage for StorageClient {
         expected(self.ask(&Request::ReadCrossings)?, crossings)
     }
 
+    fn turn_summary(
+        &self,
+        location: &str,
+        delivered: Option<u128>,
+    ) -> Result<Option<Vec<u8>>, PersistError> {
+        expected(
+            self.ask(&Request::TurnSummary(location.to_owned(), delivered))?,
+            super::expected::bytes,
+        )
+    }
+
     fn write_audit(&self, entry: &AuditEntry) -> Result<(), PersistError> {
         expected(self.ask(&Request::WriteAudit(entry.clone()))?, done)
     }

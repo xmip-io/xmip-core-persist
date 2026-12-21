@@ -161,6 +161,9 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
         Request::WriteCrossings(crossings) => {
             storage.write_crossings(&crossings).map(|()| Answer::Done)
         }
+        Request::TurnSummary(location, delivered) => storage
+            .turn_summary(&location, delivered)
+            .map(Answer::Bytes),
         Request::ReadCrossings => storage.read_crossings().map(Answer::Crossings),
         Request::ReadKeptAuditStream(id, stream) => storage
             .read_kept_audit_stream(id, stream)

@@ -118,6 +118,10 @@ fn the_summary_commits_once_with_the_turn_in_both_wire_forms() {
         assert_eq!(plain[0], if inline { 62 } else { 31 });
         assert_eq!(Request::from_bytes(&plain).expect("legacy").bytes(), plain);
         work.audit = vec![holding(7, 42).audit, holding(7, 43).audit];
+        let location = "xmip:///test/node/wp";
+        for entry in &mut work.audit {
+            entry.facts.location = Some(location.into());
+        }
         let request = wire(&work);
         assert_eq!(request[0], if inline { 69 } else { 68 });
         assert!(Request::from_bytes(&request[..request.len() - 1]).is_err());
@@ -137,6 +141,21 @@ fn the_summary_commits_once_with_the_turn_in_both_wire_forms() {
         // One original publication, two summaries, no record for the retry.
         assert_eq!(node.keep_audit(8, 4096).expect("kept"), 3);
         assert_eq!(node.keep_audit(8, 4096).expect("retry"), 0);
+        let read = |id| {
+            node.turn_summary(location, id)
+                .expect("output")
+                .map(|row| u128::from_be_bytes(*row.first_chunk().expect("id")))
+        };
+        assert!(
+            node.turn_summary("xmip:///other/node/wp", None)
+                .expect("another cluster")
+                .is_none()
+        );
+        assert_eq!(read(None), Some(42));
+        assert_eq!(read(Some(43)), Some(42));
+        assert_eq!(read(Some(42)), Some(43));
+        assert_eq!(read(Some(42)), Some(43));
+        assert_eq!(read(Some(43)), None);
         for id in [42, 43, 44] {
             let got = node.read_kept_audit(AuditId::new(id)).expect("read");
             assert_eq!(got.is_some(), id != 44);
