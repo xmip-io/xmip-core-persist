@@ -95,77 +95,128 @@ fn decode<T: Form>(bytes: &[u8]) -> io::Result<T> {
 }
 
 fn record(connection: &mut impl Read, limit: usize) -> io::Result<Option<Vec<u8>>> {
-    record_after(connection, limit, |_, _| 0)
+    Pages::open(connection, limit)?.map(Pages::rest).transpose()
 }
 
-/// Give the decoder the validated first page. It can consume a header there
-/// so the remaining bytes go straight into the final field's allocation.
-/// Offsets always count the full record, including that header.
-pub(in crate::storage) fn record_after(
-    connection: &mut impl Read,
-    limit: usize,
-    mut header: impl FnMut(&[u8], usize) -> usize,
-) -> io::Result<Option<Vec<u8>>> {
-    let Some(mut page) = net::frame::read(connection).map_err(failed)? else {
-        return Ok(None);
-    };
-    let bytes = if page.first() == Some(&PAGE) {
-        let number = |b: &[u8]| {
-            b.try_into()
-                .map(u32::from_be_bytes)
-                .map_err(|_size| invalid("invalid Storage page number"))
+/// A cursor bounded by one logical record. Validate each frame before
+/// handing out any of its bytes, even when a field crosses several frames.
+pub(in crate::storage) struct Pages<'a, R> {
+    connection: &'a mut R,
+    page: Vec<u8>,
+    at: usize,
+    total: usize,
+    left: usize,
+    width: usize,
+}
+
+fn number(bytes: &[u8]) -> io::Result<usize> {
+    let n = bytes
+        .try_into()
+        .map_err(|_size| invalid("invalid Storage page number"))?;
+    Ok(u32::from_be_bytes(n) as usize)
+}
+
+impl<'a, R: Read> Pages<'a, R> {
+    pub(in crate::storage) fn open(
+        connection: &'a mut R,
+        limit: usize,
+    ) -> io::Result<Option<Self>> {
+        let Some(page) = net::frame::read(connection).map_err(failed)? else {
+            return Ok(None);
         };
-        let total = number(
-            page.get(1..5)
-                .ok_or_else(|| invalid("short Storage page"))?,
-        )? as usize;
-        if total <= limit {
-            return Err(invalid("invalid multipart Storage length"));
+        let mut pages = Self {
+            connection,
+            total: page.len(),
+            left: page.len(),
+            page,
+            at: 0,
+            width: limit.min(WINDOW),
+        };
+        if pages.page.first() == Some(&PAGE) {
+            pages.total = number(
+                pages
+                    .page
+                    .get(1..5)
+                    .ok_or_else(|| invalid("short Storage page"))?,
+            )?;
+            if pages.total <= limit || pages.width <= HEADER {
+                return Err(invalid("invalid multipart Storage length"));
+            }
+            pages.left = pages.total;
+            pages.validate()?;
         }
-        let width = limit.min(WINDOW);
-        if width <= HEADER {
-            return Err(invalid("Storage frame too small for a page"));
+        Ok(Some(pages))
+    }
+
+    fn validate(&mut self) -> io::Result<()> {
+        let n = self.left.min(self.width - HEADER);
+        let page = &self.page;
+        if page.len() != HEADER + n
+            || page[0] != PAGE
+            || number(&page[1..5])? != self.total
+            || number(&page[5..9])? != self.total - self.left
+        {
+            return Err(invalid("invalid or out-of-order Storage page"));
         }
-        let mut bytes = Vec::new();
-        let mut offset = 0;
-        let mut skipped = 0;
-        loop {
-            let n = (total - offset).min(width - HEADER);
-            if page.len() != HEADER + n
-                || page[0] != PAGE
-                || number(&page[1..5])? as usize != total
-                || number(&page[5..9])? as usize != offset
-            {
-                return Err(invalid("invalid or out-of-order Storage page"));
-            }
-            let mut payload = &page[HEADER..];
-            if offset == 0 {
-                skipped = header(payload, total);
-                payload = payload
-                    .get(skipped..)
-                    .ok_or_else(|| invalid("invalid record header"))?;
-            }
-            append_page(&mut bytes, payload, total - skipped)?;
-            offset += n;
-            if offset == total {
-                break;
-            }
-            page = net::frame::read(connection)
+        self.at = HEADER;
+        Ok(())
+    }
+
+    fn ready(&mut self) -> io::Result<()> {
+        if self.left == 0 {
+            return Err(invalid("read past the end of a Storage record"));
+        }
+        if self.at == self.page.len() {
+            self.page = Vec::new();
+            self.page = net::frame::read(self.connection)
                 .map_err(failed)?
                 .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
+            self.validate()?;
         }
-        bytes
-    } else {
-        let skipped = header(&page, page.len());
-        if skipped > page.len() {
-            return Err(invalid("invalid record header"));
+        Ok(())
+    }
+
+    pub(in crate::storage) fn peek(&self) -> Option<u8> {
+        self.page.get(self.at).copied()
+    }
+
+    pub(in crate::storage) fn remaining(&self) -> usize {
+        self.left
+    }
+
+    pub(in crate::storage) fn byte(&mut self) -> io::Result<u8> {
+        self.ready()?;
+        let byte = self.page[self.at];
+        self.at += 1;
+        self.left -= 1;
+        Ok(byte)
+    }
+
+    pub(in crate::storage) fn take(&mut self, length: usize) -> io::Result<Vec<u8>> {
+        if length > self.left {
+            return Err(invalid("field exceeds Storage record"));
         }
-        if skipped != 0 {
-            page.drain(..skipped);
+        if length == self.left && length == self.page.len() - self.at && length >= self.at {
+            let mut field = std::mem::take(&mut self.page);
+            field.drain(..self.at);
+            self.at = 0;
+            self.left = 0;
+            return Ok(field);
         }
-        page
-    };
-    Ok(Some(bytes))
+        let mut field = Vec::new();
+        while field.len() < length {
+            self.ready()?;
+            let n = (length - field.len()).min(self.page.len() - self.at);
+            append_page(&mut field, &self.page[self.at..self.at + n], length)?;
+            self.at += n;
+            self.left -= n;
+        }
+        Ok(field)
+    }
+
+    pub(in crate::storage) fn rest(mut self) -> io::Result<Vec<u8>> {
+        self.take(self.left)
+    }
 }
 
 // Grow only as validated bytes arrive. A claimed length alone cannot

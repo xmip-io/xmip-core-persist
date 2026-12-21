@@ -71,9 +71,7 @@ impl Kept {
             return self.forget();
         }
         for (kind, key, value) in changes {
-            if keeps(kind) {
-                self.keep(place(kind, &key), value);
-            }
+            self.keep(place(kind, &key), value);
         }
         while self.bytes > most {
             let Some(first) = self.order.pop_front() else {
@@ -123,7 +121,7 @@ impl Kept {
 
 /// Whether the writer keeps records of `kind`: those a later batch decides
 /// a condition on.
-fn keeps(kind: &str) -> bool {
+pub(super) fn keeps(kind: &str) -> bool {
     let queue = |kinds: super::super::queue::Kinds| [kinds.entry, kinds.by, kinds.places];
     [
         CLAIM,

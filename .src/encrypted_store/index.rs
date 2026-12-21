@@ -50,6 +50,30 @@ impl<E: Engine> EncryptedStore<E> {
         on_io(|| self.engine.apply_sealed(sealed, false))
     }
 
+    /// Consume the writer's rows in order. Only candidates for its cache
+    /// survive sealing, and only a successful write returns them.
+    pub(crate) fn apply_owned_deferred<'a>(
+        &self,
+        changes: Vec<RecordChange<'a>>,
+        entries: Vec<IndexEntry>,
+        keeps: impl Fn(&str) -> bool,
+    ) -> Result<Vec<RecordChange<'a>>, PersistError> {
+        self.alive()?;
+        let mut sealed = super::Sealed::with_room(&changes, &entries);
+        let mut pending = Vec::new();
+        for change in changes {
+            self.seal_change(&mut sealed, &change)?;
+            if keeps(change.0) {
+                pending.push(change);
+            }
+        }
+        for entry in entries {
+            self.seal_entry(&mut sealed, &entry)?;
+        }
+        on_io(|| self.engine.apply_sealed(sealed, false))?;
+        Ok(pending)
+    }
+
     /// The records the index entries from `first` to `last` find, both
     /// included, each key after the index mark, in their order — or the
     /// reverse — up to `most`: one range of the engine, each authenticated.

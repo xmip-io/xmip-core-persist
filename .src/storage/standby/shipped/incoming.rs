@@ -1,8 +1,8 @@
-//! A single large value can own the receive buffer. All other frames
-//! use the same decoder as before, including keys spanning multiple pages.
+//! Decode large replica writes one counted field at a time. Nothing
+//! reaches the engine before the entire logical record has been checked.
 use std::io::{self, Read};
 
-use super::{Change, Cursor, Form, Shipped, database, field, read_change};
+use super::{Change, Cursor, Form, Shipped, database, read_change};
 use crate::storage::wire;
 
 struct Header {
@@ -45,37 +45,20 @@ pub(super) fn changes(cursor: &mut Cursor<'_>, tag: u8) -> codec::Result<Shipped
     Ok(header.finish(changes))
 }
 
-struct Single {
-    header: Header,
-    key: Vec<u8>,
-    consumed: usize,
+fn invalid(why: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, why)
 }
 
-impl Single {
-    fn read(first: &[u8], total: usize) -> Option<Self> {
-        let mut cursor = Cursor::new(first);
-        let tag @ (1 | 8) = cursor.byte().ok()? else {
-            return None;
-        };
-        let header = Header::read(&mut cursor, tag).ok()?;
-        if cursor.u32_be().ok()? != 1 {
-            return None;
+fn counted(pages: &mut wire::Pages<'_, impl Read>) -> io::Result<Vec<u8>> {
+    let mut prefix = [0; codec::varint::MAX_LENGTH];
+    for byte in &mut prefix {
+        *byte = pages.byte()?;
+        if *byte < 128 {
+            break;
         }
-        let key = field::read_counted(&mut cursor).ok()?;
-        if cursor.byte().ok()? != 1 {
-            return None;
-        }
-        let length = usize::try_from(cursor.varint().ok()?).ok()?;
-        let consumed = first.len() - cursor.remaining().len();
-        if consumed.checked_add(length)? != total {
-            return None;
-        }
-        Some(Self {
-            header,
-            key: key.to_vec(),
-            consumed,
-        })
     }
+    let (length, _) = codec::varint::decode(&prefix).map_err(invalid)?;
+    pages.take(usize::try_from(length).map_err(invalid)?)
 }
 
 pub(in crate::storage::standby) fn receive(
@@ -85,20 +68,33 @@ pub(in crate::storage::standby) fn receive(
 }
 
 fn read(connection: &mut impl Read, limit: usize, threshold: usize) -> io::Result<Option<Shipped>> {
-    let mut single = None;
-    let bytes = wire::record_after(connection, limit, |first, total| {
-        if total >= threshold {
-            single = Single::read(first, total);
-        }
-        single.as_ref().map_or(0, |item| item.consumed)
-    })?;
-    let Some(bytes) = bytes else { return Ok(None) };
-    if let Some(item) = single {
-        return Ok(Some(item.header.finish(vec![(item.key, Some(bytes))])));
+    let Some(mut pages) = wire::Pages::open(connection, limit)? else {
+        return Ok(None);
+    };
+    if pages.remaining() < threshold || !matches!(pages.peek(), Some(1 | 8)) {
+        return Shipped::from_bytes(&pages.rest()?)
+            .map(Some)
+            .map_err(invalid);
     }
-    Shipped::from_bytes(&bytes)
-        .map(Some)
-        .map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why.to_string()))
+    let tag = pages.byte()?;
+    // Database, sequence, optional page position and total, change count.
+    let position = if tag == 8 { 16 } else { 0 };
+    let fixed = pages.take(1 + 8 + position + 4)?;
+    let mut cursor = Cursor::new(&fixed);
+    let header = Header::read(&mut cursor, tag).map_err(invalid)?;
+    let count = cursor.u32_be().map_err(invalid)?;
+    let mut changes = Vec::new();
+    for _ in 0..count {
+        let key = counted(&mut pages)?;
+        let value = (pages.byte()? != 0)
+            .then(|| counted(&mut pages))
+            .transpose()?;
+        changes.push((key, value));
+    }
+    if pages.remaining() != 0 {
+        return Err(invalid("trailing bytes in replica write"));
+    }
+    Ok(Some(header.finish(changes)))
 }
 
 #[cfg(test)]
@@ -115,9 +111,6 @@ mod tests {
     #[test]
     fn one_value_uses_the_remaining_pages_and_stops_before_the_next_frame() {
         let large = Shipped::Part(1, 7, 2, 4, vec![(vec![5; 8], Some(vec![6; 500]))]);
-        let raw = large.bytes();
-        let item = Single::read(&raw[..55], raw.len()).expect("header fits the first page");
-        assert_eq!(item.consumed, raw.len() - 500);
         let mut input = frames(&large);
         let next = Shipped::Beat(13);
         input.extend(frames(&next));
@@ -139,10 +132,56 @@ mod tests {
 
         let mut raw = copy.bytes();
         raw.push(0);
-        assert!(Single::read(&raw, raw.len()).is_none());
         let mut malformed = Vec::new();
         wire::send_parts(&mut malformed, &[&raw], LIMIT).expect("frames");
         assert!(read(&mut malformed.as_slice(), LIMIT, 0).is_err());
+    }
+
+    #[test]
+    fn every_field_can_cross_pages_without_consuming_the_next_write() {
+        let write = Shipped::Part(
+            1,
+            7,
+            0,
+            4,
+            vec![
+                (vec![1; 141], Some(vec![2; 300])),
+                (vec![], None),
+                (vec![3; 200], Some(vec![])),
+                (vec![4], Some(vec![5; 155])),
+            ],
+        );
+        for limit in 10..=72 {
+            let mut input = Vec::new();
+            wire::send_parts(&mut input, &[&write.bytes()], limit).expect("pages");
+            let next = Shipped::Beat(12);
+            wire::send_parts(&mut input, &[&next.bytes()], limit).expect("beat");
+            let mut stream = input.as_slice();
+            for expected in [&write, &next] {
+                assert_eq!(
+                    read(&mut stream, limit, 0).expect("read").as_ref(),
+                    Some(expected)
+                );
+            }
+            assert_eq!(stream, b"");
+        }
+    }
+
+    #[test]
+    fn an_invalid_field_length_cannot_borrow_bytes_from_the_next_record() {
+        let copy = Shipped::Copy(0, 7, vec![(vec![], None)]);
+        for prefix in [vec![255; 10], vec![128], vec![127]] {
+            let mut raw = copy.bytes();
+            raw.truncate(raw.len() - 2);
+            raw.extend(prefix);
+            let mut bytes = Vec::new();
+            wire::send_parts(&mut bytes, &[&raw], LIMIT).expect("frame");
+            let next = Shipped::Beat(9);
+            bytes.extend(frames(&next));
+            let mut input = bytes.as_slice();
+            assert!(read(&mut input, LIMIT, 0).is_err());
+            assert_eq!(read(&mut input, LIMIT, 0).expect("next"), Some(next));
+        }
     }
 
     #[test]

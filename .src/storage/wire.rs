@@ -45,7 +45,7 @@ mod answer;
 mod late;
 mod operation;
 mod pages;
-pub(super) use pages::{WINDOW, ask, record_after, request, send_parts};
+pub(super) use pages::{Pages, WINDOW, ask, request, send_parts};
 
 pub(crate) use answer::Answer;
 

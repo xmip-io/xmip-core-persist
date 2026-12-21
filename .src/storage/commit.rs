@@ -292,6 +292,8 @@ impl<R: Engine> Writer<R> {
         } else {
             Durable::pending()
         };
+        // Use one cache policy for both sealing and installing this write.
+        let most = self.most.load(Ordering::Relaxed);
         let written = match settled {
             _ if empty => Ok(Vec::new()),
             Err(failed) => Err(failed),
@@ -299,15 +301,14 @@ impl<R: Engine> Writer<R> {
                 // Each head it moves known before it is readable: a read
                 // that finds one moved finds this batch (`moving`).
                 self.moving.entered(&moved, &durable);
-                self.written(&mut batch, now, &durable)
+                self.written(&mut batch, now, &durable, most)
             }
         };
         self.kept = batch.lent();
         let written = match written {
             Ok(changes) => {
                 // In the engine: what it wrote kept as it leaves it.
-                self.kept
-                    .written(changes, self.most.load(Ordering::Relaxed));
+                self.kept.written(changes, most);
                 // Readable now: every node waiting on a queue it moved woken.
                 self.watch.moved(&moved);
                 Ok(())
@@ -353,6 +354,7 @@ impl<R: Engine> Writer<R> {
         batch: &mut Batch<'_>,
         now: i128,
         durable: &Durable,
+        most: usize,
     ) -> Result<Vec<RecordChange<'static>>, PersistError> {
         self.under_way = Some(durable.clone());
         let made = (
@@ -361,8 +363,8 @@ impl<R: Engine> Writer<R> {
         );
         let kept = |kind, key: &[u8]| batch.before(&self.store, kind, key);
         let (changes, entries) = self.columns.written_over(made, row::nanos(now), kept)?;
-        self.store.apply_indexed_deferred(&changes, &entries)?;
-        Ok(changes)
+        self.store
+            .apply_owned_deferred(changes, entries, |kind| most != 0 && kept::keeps(kind))
     }
 
     fn stored(&self, batch: &Batch<'_>, claim: &Claim) -> Result<Option<Stored>, PersistError> {

@@ -62,10 +62,25 @@ fn what_no_batch_decides_on_again_is_not_kept() {
         super::super::STREAM,
     ];
     let changes = never.into_iter().map(|kind| written(kind, 1, Some(1)));
-    kept.written(changes.collect(), usize::MAX);
-    assert_eq!(kept.len(), 0);
+    let keys = Held::new(secret::fixture::Memory::default());
+    let name = KekName::new("storage").expect("name");
+    let store = EncryptedStore::open(Memory::default(), &keys, &name).expect("opened");
     let failed = written(failed::KINDS.places, 1, Some(2));
-    kept.written(vec![failed, written(origin::ORIGIN, 1, None)], usize::MAX);
+    let expected = vec![failed, written(origin::ORIGIN, 1, None)];
+    let rows = changes.chain(expected.clone()).collect();
+    let entries = vec![(vec![1], Some(7)), (vec![2], Some(8)), (vec![1], None)];
+    let pending = store
+        .apply_owned_deferred(rows, entries, keeps)
+        .expect("written");
+    assert_eq!(pending, expected);
+    for kind in never {
+        assert_eq!(store.get(kind, &[1]).expect("read"), Some(vec![1; 4]));
+    }
+    assert_eq!(
+        store.scan_index(&[1], &[2], 2, false).expect("scan"),
+        vec![8]
+    );
+    kept.written(pending, usize::MAX);
     assert_eq!(kept.len(), 2);
     kept.forget();
     assert_eq!((kept.len(), kept.bytes), (0, 0));

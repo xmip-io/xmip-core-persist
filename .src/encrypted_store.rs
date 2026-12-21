@@ -290,22 +290,37 @@ impl<E: Engine> EncryptedStore<E> {
     ) -> Result<Sealed, PersistError> {
         self.alive()?;
         let mut sealed = Sealed::with_room(changes, entries);
-        for (kind, key, value) in changes {
-            let place = place(kind, key);
-            let hashed = self.lookup.keyed_hash(&place);
-            let seal = value
-                .as_ref()
-                .map(|value| |_: &[u8], out: &mut Vec<u8>| self.seal_into(out, &place, value));
-            sealed.push(&[&hashed], seal.as_ref().map(|seal| seal as Seal<'_>))?;
+        for change in changes {
+            self.seal_change(&mut sealed, change)?;
         }
-        for (key, record) in entries {
-            let record = record.map(u128::to_be_bytes);
-            let seal = record.map(|record| {
-                move |key: &[u8], out: &mut Vec<u8>| self.seal_into(out, key, &record)
-            });
-            sealed.push(&[INDEX, key], seal.as_ref().map(|seal| seal as Seal<'_>))?;
+        for entry in entries {
+            self.seal_entry(&mut sealed, entry)?;
         }
         Ok(sealed)
+    }
+
+    fn seal_change(
+        &self,
+        sealed: &mut Sealed,
+        (kind, key, value): &RecordChange<'_>,
+    ) -> Result<(), PersistError> {
+        let place = place(kind, key);
+        let hashed = self.lookup.keyed_hash(&place);
+        let seal = value
+            .as_ref()
+            .map(|value| |_: &[u8], out: &mut Vec<u8>| self.seal_into(out, &place, value));
+        sealed.push(&[&hashed], seal.as_ref().map(|seal| seal as Seal<'_>))
+    }
+
+    fn seal_entry(
+        &self,
+        sealed: &mut Sealed,
+        (key, record): &IndexEntry,
+    ) -> Result<(), PersistError> {
+        let record = record.map(u128::to_be_bytes);
+        let seal = record
+            .map(|record| move |key: &[u8], out: &mut Vec<u8>| self.seal_into(out, key, &record));
+        sealed.push(&[INDEX, key], seal.as_ref().map(|seal| seal as Seal<'_>))
     }
 
     /// The engine beneath, as it is: what it holds is ciphertext.
