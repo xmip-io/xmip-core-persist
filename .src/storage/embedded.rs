@@ -100,6 +100,10 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
     /// Every wait on its queues refused from now on, `why`, the one under
     /// way among them: as a Storage node of several is the primary no more,
     /// so each node waiting asks the next at once (`super::watch`).
+    pub(super) fn maintain(&self) -> Result<(), PersistError> {
+        self.committer.ahead(Op::Maintenance).map(drop)
+    }
+
     pub(crate) fn refuse_waits(&self, why: &str) {
         self.watch.refuse(why);
     }
@@ -181,6 +185,23 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
         self.committer
             .ahead(Op::StageRecord(parent, chunk))
             .map(drop)
+    }
+
+    fn publish_inline(
+        &self,
+        parent: MessageId,
+        children: Vec<Publication>,
+        records: Vec<StreamChunk>,
+    ) -> Result<(Vec<Claim>, Durable), PersistError> {
+        self.held_ahead(Op::PublishInline(parent, children, records))
+    }
+
+    fn turn_inline(&self, turn: &Turn, records: Vec<StreamChunk>) -> Result<bool, PersistError> {
+        self.yes(Op::TurnInline(Box::new(turn.clone()), records))
+    }
+
+    fn renew_records(&self, parent: MessageId) -> Result<(), PersistError> {
+        self.committer.ahead(Op::RenewRecords(parent)).map(drop)
     }
 
     fn discard_record(&self, parent: MessageId, stream: StreamId) -> Result<(), PersistError> {

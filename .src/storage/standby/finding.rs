@@ -248,6 +248,10 @@ impl StorageNode {
         if later && !self.stopping() {
             self.told("stepped down: another Storage node is the primary of a later epoch");
             self.stand(Role::Finding);
+        } else if let Some(primary) = self.primary()
+            && let Err(error) = primary.maintain()
+        {
+            self.told(&format!("Storage maintenance failed: {error}"));
         }
     }
 

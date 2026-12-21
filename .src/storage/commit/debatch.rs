@@ -17,6 +17,7 @@ impl<R: Engine> Writer<R> {
         batch: &mut Batch<'_>,
         parent: MessageId,
         chunk: &crate::storage::StreamChunk,
+        inline: bool,
     ) -> Result<Done, PersistError> {
         use super::super::stream::chunk_key;
         use crate::storage::{StreamDigest, StreamRecord};
@@ -39,8 +40,9 @@ impl<R: Engine> Writer<R> {
                 reason: "expected a whole child record".into(),
             });
         }
-        if let Some(known) = batch.read(&self.store, PUBLICATION, &marker)?
-            && known == record.digest
+        if !inline
+            && let Some(known) = batch.read(&self.store, PUBLICATION, &marker)?
+            && known.starts_with(&record.digest)
         {
             return Ok(Done::Written);
         }
@@ -53,8 +55,79 @@ impl<R: Engine> Writer<R> {
         }
         batch.put(super::CHUNK, at, Some(chunk.bytes()));
         batch.put(super::STREAM, key.to_vec(), Some(record.bytes()));
-        batch.put(PUBLICATION, marker, Some(record.digest.to_vec()));
+        if inline {
+            // Consumed by publication or hand-on in this same atomic decision.
+            batch.put(PUBLICATION, marker, Some(record.digest.to_vec()));
+        } else {
+            super::staging::add(&self.store, batch, marker, record.digest.to_vec())?;
+        }
         Ok(Done::Written)
+    }
+
+    pub(super) fn publish_inline(
+        &mut self,
+        parent: MessageId,
+        children: Vec<Publication>,
+        records: &[crate::storage::StreamChunk],
+        now: i128,
+        batch: &mut Batch<'_>,
+    ) -> Result<Done, PersistError> {
+        use codec::form::Form;
+        let mut key = parent.value().to_be_bytes().to_vec();
+        key.push(1);
+        let retry = batch.read(&self.store, PUBLICATION, &key)?.is_some();
+        let mut ids = Vec::with_capacity(records.len());
+        for chunk in records {
+            if retry {
+                let at = super::super::stream::chunk_key(chunk.stream, 0);
+                if batch.read(&self.store, super::CHUNK, &at)? != Some(chunk.bytes()) {
+                    return Err(super::malformed("inline child changed on retry"));
+                }
+            } else {
+                self.stage_record(batch, parent, chunk, true)?;
+            }
+            ids.push(chunk.stream.value());
+        }
+        self.publish_batch(parent, children, Some(ids), now, batch)
+    }
+
+    pub(super) fn turn_inline(
+        &self,
+        turn: crate::storage::Turn,
+        records: &[crate::storage::StreamChunk],
+        now: i128,
+        batch: &mut Batch<'_>,
+    ) -> Result<Done, PersistError> {
+        let parents: std::collections::HashMap<_, _> = turn
+            .hand_on
+            .messages
+            .iter()
+            .filter(|message| message.facts.created_by == "Debatch")
+            .filter_map(|message| {
+                Some((
+                    message.facts.stream?,
+                    MessageId::new(message.facts.previous_message?),
+                ))
+            })
+            .collect();
+        let mut markers = Vec::with_capacity(records.len());
+        for chunk in records {
+            let stream = chunk.stream.value();
+            let parent = *parents
+                .get(&stream)
+                .ok_or_else(|| super::malformed("inline child has no parent in this turn"))?;
+            self.stage_record(batch, parent, chunk, true)?;
+            markers.push(private(parent, stream));
+        }
+        let accepted = super::super::instance::turn(&self.store, batch, turn, now)?;
+        if accepted {
+            for marker in markers {
+                if batch.read(&self.store, PUBLICATION, &marker)?.is_some() {
+                    return Err(super::malformed("turn did not take its inline children"));
+                }
+            }
+        }
+        Ok(Done::Yes(accepted))
     }
 
     pub(super) fn discard_record(
@@ -65,7 +138,7 @@ impl<R: Engine> Writer<R> {
     ) -> Result<Done, PersistError> {
         let marker = private(parent, stream.value());
         if batch.read(&self.store, PUBLICATION, &marker)?.is_some() {
-            batch.put(PUBLICATION, marker, None);
+            super::staging::release(&self.store, batch, marker)?;
             batch.put(super::STREAM, stream.value().to_be_bytes().to_vec(), None);
             batch.put(
                 super::CHUNK,
@@ -126,7 +199,7 @@ impl<R: Engine> Writer<R> {
                     if batch.read(&self.store, PUBLICATION, &marker)?.is_none() {
                         return Err(conflict("child Stream is not staged under this parent"));
                     }
-                    batch.put(PUBLICATION, marker, None);
+                    super::staging::release(&self.store, batch, marker)?;
                 }
             }
         }

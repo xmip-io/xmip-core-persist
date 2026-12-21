@@ -126,6 +126,25 @@ impl XmipStorage for Delegated {
         self.now()?.storage.stage_record(parent, chunk)
     }
 
+    fn publish_inline(
+        &self,
+        parent: MessageId,
+        children: Vec<Publication>,
+        records: Vec<StreamChunk>,
+    ) -> Result<(Vec<Claim>, Durable), PersistError> {
+        self.now()?
+            .storage
+            .publish_inline(parent, children, records)
+    }
+
+    fn turn_inline(&self, turn: &Turn, records: Vec<StreamChunk>) -> Result<bool, PersistError> {
+        self.now()?.storage.turn_inline(turn, records)
+    }
+
+    fn renew_records(&self, parent: MessageId) -> Result<(), PersistError> {
+        self.now()?.storage.renew_records(parent)
+    }
+
     fn discard_record(&self, parent: MessageId, stream: StreamId) -> Result<(), PersistError> {
         self.now()?.storage.discard_record(parent, stream)
     }

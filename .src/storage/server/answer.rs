@@ -115,6 +115,11 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
         Request::StageRecord(parent, chunk) => {
             storage.stage_record(parent, chunk).map(|()| Answer::Done)
         }
+        Request::PublishInline(parent, children, records) => storage
+            .publish_inline(parent, children, records)
+            .and_then(|(held, durable)| durable.wait().map(|()| Answer::Claims(held))),
+        Request::TurnInline(turn, records) => storage.turn_inline(&turn, records).map(Answer::Yes),
+        Request::RenewRecords(parent) => storage.renew_records(parent).map(|()| Answer::Done),
         Request::DiscardRecord(parent, stream) => storage
             .discard_record(parent, stream)
             .map(|()| Answer::Done),

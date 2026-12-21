@@ -70,6 +70,9 @@ pub(crate) enum Request {
     PublishBatch(MessageId, Vec<Publication>),
     PublishRecords(MessageId, Vec<Publication>, Vec<u128>),
     StageRecord(MessageId, StreamChunk),
+    PublishInline(MessageId, Vec<Publication>, Vec<StreamChunk>),
+    TurnInline(Box<Turn>, Vec<StreamChunk>),
+    RenewRecords(MessageId),
     DiscardRecord(MessageId, StreamId),
     ReadHeld(u128, u64, u32),
     ReadHeads(Vec<u128>, u32),
@@ -536,6 +539,16 @@ mod tests {
         ] {
             assert_eq!(Answer::from_bytes(&answer.bytes()).expect("read"), answer);
         }
+    }
+
+    #[test]
+    fn a_private_batch_renewal_names_its_parent_across_the_wire() {
+        let request = Request::RenewRecords(MessageId::new(42));
+        assert_eq!(request.operation(), ("write", "renew-records"));
+        assert_eq!(
+            Request::from_bytes(&request.bytes()).expect("read"),
+            request
+        );
     }
 
     #[test]

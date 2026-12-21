@@ -20,10 +20,18 @@ type Keys = Held<secret::fixture::Memory>;
 
 /// A writer over a store in `memory` its `hooks` steer, sealed under `keys`.
 fn writer(memory: &Arc<Memory>, hooks: &Arc<Hooks>, keys: &Keys) -> (Committer, Arc<Store>) {
+    writer_at(memory, hooks, keys, Arc::new(SystemClock))
+}
+
+fn writer_at(
+    memory: &Arc<Memory>,
+    hooks: &Arc<Hooks>,
+    keys: &Keys,
+    clock: Arc<dyn Clock>,
+) -> (Committer, Arc<Store>) {
     let kek = KekName::new("storage").expect("a name");
     let engine = Hooked::new(Arc::clone(memory), hooks);
     let store = Arc::new(EncryptedStore::open(engine, keys, &kek).expect("opened"));
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let columns = Arc::new(Columns::of(Database::Runtime));
     let epoch = Arc::new(AtomicU64::new(1));
     let watch = Arc::default();
@@ -31,6 +39,42 @@ fn writer(memory: &Arc<Memory>, hooks: &Arc<Hooks>, keys: &Keys) -> (Committer, 
     let committer = Committer::start(Arc::clone(&store), (clock, columns, epoch, watch), kept)
         .expect("the writer");
     (committer, store)
+}
+
+#[test]
+fn a_new_writer_reclaims_a_private_stream_after_its_worker_disappears() {
+    use crate::storage::StreamChunk;
+    use xcore::{MessageId, StreamId, clock::Stepped};
+    let (memory, hooks, keys) = (Arc::default(), Arc::default(), keys());
+    let clock = Arc::new(Stepped::at(1_000));
+    let parent = MessageId::new(77);
+    let stream = StreamId::new(123);
+    let key = stream.value().to_be_bytes();
+    {
+        let (before, _) = writer_at(&memory, &hooks, &keys, Arc::clone(&clock) as Arc<dyn Clock>);
+        before
+            .submit(Op::StageRecord(
+                parent,
+                StreamChunk {
+                    stream,
+                    index: 0,
+                    bytes: vec![42],
+                },
+            ))
+            .expect("durable child");
+    }
+    clock.pass(Duration::from_secs(301));
+    let (after, store) = writer_at(&memory, &hooks, &keys, clock);
+    assert!(store.get(super::STREAM, &key).expect("reopen").is_some());
+    after.submit(Op::Maintenance).expect("maintenance");
+    assert!(store.get(super::STREAM, &key).expect("expired").is_none());
+    assert!(
+        store
+            .get(super::CHUNK, &crate::storage::stream::chunk_key(stream, 0))
+            .expect("child")
+            .is_none()
+    );
+    assert!(after.submit(Op::RenewRecords(parent)).is_err());
 }
 
 fn claim(number: u128, token: u128) -> Op {

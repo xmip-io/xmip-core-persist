@@ -108,6 +108,32 @@ impl XmipStorage for StorageClient {
         expected(self.ask(&Request::StageRecord(parent, chunk))?, done)
     }
 
+    fn publish_inline(
+        &self,
+        parent: MessageId,
+        children: Vec<Publication>,
+        records: Vec<StreamChunk>,
+    ) -> Result<(Vec<Claim>, Durable), PersistError> {
+        Ok((
+            expected(
+                self.ask(&Request::PublishInline(parent, children, records))?,
+                held,
+            )?,
+            Durable::kept(),
+        ))
+    }
+
+    fn turn_inline(&self, turn: &Turn, records: Vec<StreamChunk>) -> Result<bool, PersistError> {
+        expected(
+            self.ask(&Request::TurnInline(Box::new(turn.clone()), records))?,
+            yes,
+        )
+    }
+
+    fn renew_records(&self, parent: MessageId) -> Result<(), PersistError> {
+        expected(self.ask(&Request::RenewRecords(parent))?, done)
+    }
+
     fn discard_record(&self, parent: MessageId, stream: StreamId) -> Result<(), PersistError> {
         expected(self.ask(&Request::DiscardRecord(parent, stream))?, done)
     }

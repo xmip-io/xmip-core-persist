@@ -34,7 +34,9 @@
 
 mod batch;
 mod debatch;
+mod staging;
 pub(crate) use debatch::private as private_child;
+pub(crate) use staging::release as release_child;
 mod kept;
 mod kinds;
 mod moving;
@@ -164,6 +166,7 @@ struct Writer<R> {
     /// nothing is durable with.
     last: Durable,
     /// The batch in the engine and not yet handed to the sync.
+    sweep_after: u64,
     under_way: Option<Durable>,
     /// Each sequence's head a batch under way moved ([`moving`]).
     moving: Arc<Moving>,
@@ -225,6 +228,7 @@ impl<R: Engine> Writer<R> {
             kept: Kept::default(),
             most,
             last: Durable::kept(),
+            sweep_after: 0,
             under_way: None,
             moving,
         })
@@ -246,6 +250,7 @@ impl<R: Engine> Writer<R> {
             // taken into the batch, or none of it.
             let next = self.next;
             let mut staged = batch.staged();
+            let inline_turn = matches!(&op, Op::TurnInline(..));
             let done = self.decide(op, now, &mut staged);
             let Batch {
                 written,
@@ -253,7 +258,7 @@ impl<R: Engine> Writer<R> {
                 laid,
                 ..
             } = staged;
-            if done.is_ok() {
+            if done.is_ok() && !(inline_turn && matches!(done, Ok(Done::Yes(false)))) {
                 batch.taken((written, changes, laid));
             } else {
                 self.next = next;
@@ -261,6 +266,13 @@ impl<R: Engine> Writer<R> {
             decided.push((reply, done));
         }
         // Each queue's first due found again, as the batch leaves it.
+        if batch.timestamp() >= self.sweep_after {
+            self.sweep_after = batch.timestamp().saturating_add(1_000_000_000);
+            let mut staged = batch.staged();
+            if told(self.sweep(&mut staged), "expired private Streams reclaimed").is_some() {
+                batch.taken((staged.written, staged.changes, staged.laid));
+            }
+        }
         let settled = super::due::settle(&self.store, &mut batch);
         // Each queue it puts a Message in, as it found them.
         let moved = watch::moved(&self.store, &batch);
@@ -404,7 +416,13 @@ impl<R: Engine> Writer<R> {
             Op::PublishBatch(parent, children) => {
                 self.publish_batch(parent, children, None, now, batch)
             }
-            Op::StageRecord(parent, chunk) => self.stage_record(batch, parent, &chunk),
+            Op::PublishInline(parent, children, records) => {
+                self.publish_inline(parent, children, &records, now, batch)
+            }
+            Op::TurnInline(turn, records) => self.turn_inline(*turn, &records, now, batch),
+            Op::Maintenance => Ok(Done::Written),
+            Op::RenewRecords(parent) => staging::renew(&self.store, batch, parent),
+            Op::StageRecord(parent, chunk) => self.stage_record(batch, parent, &chunk, false),
             Op::DiscardRecord(parent, stream) => self.discard_record(batch, parent, stream),
             Op::PublishRecords(parent, children, streams) => {
                 self.publish_batch(parent, children, Some(streams), now, batch)

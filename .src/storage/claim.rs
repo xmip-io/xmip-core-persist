@@ -192,7 +192,7 @@ pub(crate) fn hand_on<R: Engine>(
                 (message.facts.previous_message, message.facts.stream)
         {
             let marker = super::commit::private_child(xcore::MessageId::new(parent), stream);
-            batch.put(super::commit::PUBLICATION, marker, None);
+            super::commit::release_child(store, batch, marker)?;
         }
         batch.record(MESSAGE, message.message.value(), message);
     }

@@ -32,6 +32,14 @@ pub(crate) enum Op {
     PublishBatch(xcore::MessageId, Vec<Publication>),
     PublishRecords(xcore::MessageId, Vec<Publication>, Vec<u128>),
     StageRecord(xcore::MessageId, super::super::record::StreamChunk),
+    PublishInline(
+        xcore::MessageId,
+        Vec<Publication>,
+        Vec<super::super::record::StreamChunk>,
+    ),
+    TurnInline(Box<Turn>, Vec<super::super::record::StreamChunk>),
+    Maintenance,
+    RenewRecords(xcore::MessageId),
     DiscardRecord(xcore::MessageId, xcore::StreamId),
     /// An entry's Journeys written and the entry taken out, audited.
     Replay(Box<Replay>),

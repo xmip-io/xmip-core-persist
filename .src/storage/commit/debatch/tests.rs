@@ -6,6 +6,119 @@ use crate::fixture::crowd::{QUEUE, node, publication};
 use crate::storage::XmipStorage;
 
 #[test]
+fn abandoned_children_expire_in_pages_while_renewed_and_published_streams_survive() {
+    use crate::storage::StreamChunk;
+    use std::time::Duration;
+    use xcore::StreamId;
+    let (storage, clock) = node();
+    let abandoned = MessageId::new(88);
+    let live = MessageId::new(89);
+    let stage = |parent, id| {
+        storage
+            .stage_record(
+                parent,
+                StreamChunk {
+                    stream: StreamId::new(id),
+                    index: 0,
+                    bytes: vec![1],
+                },
+            )
+            .expect("stage");
+    };
+    for id in 1..=70 {
+        stage(abandoned, id);
+    }
+    stage(live, 100);
+    clock.pass(Duration::from_secs(240));
+    storage.renew_records(live).expect("renew");
+    clock.pass(Duration::from_secs(61));
+    storage.maintain().expect("first sweep");
+    assert!((1..=70).any(|id| {
+        storage
+            .read_stream(StreamId::new(id))
+            .expect("remaining")
+            .is_some()
+    }));
+    clock.pass(Duration::from_secs(2));
+    storage.maintain().expect("second sweep");
+    storage.renew_records(live).expect("still live");
+    for id in 1..=70 {
+        let stream = StreamId::new(id);
+        assert!(storage.read_stream(stream).expect("stream").is_none());
+        assert!(storage.read_chunk(stream, 0).expect("chunk").is_none());
+    }
+    assert!(storage.renew_records(abandoned).is_err());
+    let mut child = publication(1..2);
+    child.message.facts.stream = Some(1);
+    assert!(
+        storage
+            .publish_records(abandoned, vec![child.clone()], vec![1])
+            .is_err()
+    );
+    child.message.facts.stream = Some(100);
+    storage
+        .publish_records(live, vec![child], vec![100])
+        .expect("publish")
+        .1
+        .wait()
+        .expect("durable");
+    clock.pass(Duration::from_secs(600));
+    storage
+        .discard_record(live, StreamId::new(100))
+        .expect("late");
+    assert!(
+        storage
+            .read_chunk(StreamId::new(100), 0)
+            .expect("published")
+            .is_some()
+    );
+}
+
+#[test]
+fn inline_children_are_atomic_and_a_retry_checks_the_bytes() {
+    use crate::storage::StreamChunk;
+    use xcore::StreamId;
+    let (storage, _) = node();
+    let parent = MessageId::new(77);
+    let stream = StreamId::new(222);
+    let chunk = StreamChunk {
+        stream,
+        index: 0,
+        bytes: vec![1, 2],
+    };
+    let mut child = publication(1..2);
+    child.message.facts.stream = Some(222);
+    let mut changed = chunk.clone();
+    changed.bytes.push(3);
+    assert!(
+        storage
+            .publish_inline(
+                parent,
+                vec![child.clone(), child.clone()],
+                vec![chunk.clone(), changed.clone()]
+            )
+            .is_err()
+    );
+    assert!(storage.read_chunk(stream, 0).expect("rollback").is_none());
+    for _ in 0..2 {
+        storage
+            .publish_inline(parent, vec![child.clone()], vec![chunk.clone()])
+            .expect("publish")
+            .1
+            .wait()
+            .expect("durable");
+    }
+    assert!(
+        storage
+            .publish_inline(parent, vec![child], vec![changed])
+            .is_err()
+    );
+    assert_eq!(storage.read_chunk(stream, 0).expect("child"), Some(chunk));
+    assert!(storage.renew_records(parent).is_err());
+    assert_eq!(storage.keep_audit(10, 4096).expect("audit"), 1);
+}
+
+#[test]
 fn a_rejected_debatch_leaves_no_child_streams_and_a_retry_cannot_replace_them() {
     use crate::storage::StreamChunk;
     use xcore::StreamId;

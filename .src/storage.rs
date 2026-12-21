@@ -241,6 +241,38 @@ pub trait XmipStorage: Send + Sync {
         })
     }
 
+    /// Commit in-memory children alongside their Publications without private writes.
+    /// # Errors
+    /// Unsupported Storage or a rejected publication.
+    fn publish_inline(
+        &self,
+        _parent: MessageId,
+        _children: Vec<Publication>,
+        _records: Vec<StreamChunk>,
+    ) -> Result<(Vec<Claim>, Durable), PersistError> {
+        Err(PersistError::Failed {
+            reason: "inline publication unsupported".into(),
+        })
+    }
+
+    /// Commit in-memory children in the same decision as the Work Process turn.
+    /// # Errors
+    /// Unsupported Storage or a failed turn.
+    fn turn_inline(&self, _turn: &Turn, _records: Vec<StreamChunk>) -> Result<bool, PersistError> {
+        Err(PersistError::Failed {
+            reason: "inline turn unsupported".into(),
+        })
+    }
+
+    /// Keep a private batch alive during validation and routing.
+    /// # Errors
+    /// Unsupported Storage, an expired batch or a failed write.
+    fn renew_records(&self, _parent: MessageId) -> Result<(), PersistError> {
+        Err(PersistError::Failed {
+            reason: "this Storage cannot renew staged children".into(),
+        })
+    }
+
     /// Discard a private child. Published children are protected.
     /// # Errors
     /// Unsupported Storage or a failed write.
