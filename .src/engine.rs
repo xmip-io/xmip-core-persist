@@ -136,6 +136,43 @@ pub trait Engine: Send + Sync {
         reverse: bool,
     ) -> Result<Vec<Entry>, PersistError>;
 
+    /// A forward range for a standby copying the database. Stop after the
+    /// entry that reaches `target` key and value bytes, or after `most`
+    /// entries. A shorter nonempty prefix is valid. Engines without a
+    /// byte-aware iterator can safely return one entry at a time.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same read errors as [`Engine::scan`].
+    fn copy_page(
+        &self,
+        first: &[u8],
+        last: &[u8],
+        most: usize,
+        _target: usize,
+    ) -> Result<Vec<Entry>, PersistError> {
+        self.scan(first, last, most.min(1), false)
+    }
+
+    /// Keys alone in forward order for clearing a standby before a full copy.
+    /// The inclusive bounds and shorter prefix rule are those of [`Engine::copy_page`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the same read errors as [`Engine::scan`].
+    fn scan_keys(
+        &self,
+        first: &[u8],
+        last: &[u8],
+        most: usize,
+    ) -> Result<Vec<Vec<u8>>, PersistError> {
+        Ok(self
+            .scan(first, last, most.min(1), false)?
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect())
+    }
+
     /// One consistent view of the engine: every read made through it sees
     /// the records as they stood when it was taken, whatever is written
     /// meanwhile — an index entry and the record it finds always agree
@@ -266,6 +303,25 @@ macro_rules! beneath {
                 reverse: bool,
             ) -> Result<Vec<Entry>, PersistError> {
                 (**self).scan(first, last, most, reverse)
+            }
+
+            fn scan_keys(
+                &self,
+                first: &[u8],
+                last: &[u8],
+                most: usize,
+            ) -> Result<Vec<Vec<u8>>, PersistError> {
+                (**self).scan_keys(first, last, most)
+            }
+
+            fn copy_page(
+                &self,
+                first: &[u8],
+                last: &[u8],
+                most: usize,
+                target: usize,
+            ) -> Result<Vec<Entry>, PersistError> {
+                (**self).copy_page(first, last, most, target)
             }
 
             fn view(&self) -> Result<Box<dyn Reads + '_>, PersistError> {

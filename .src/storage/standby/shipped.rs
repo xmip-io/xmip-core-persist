@@ -246,6 +246,28 @@ fn copy_header(
     write_count(out, count);
 }
 
+fn entries_header(out: &mut Vec<u8>, database: u8, count: usize) {
+    out.byte(3);
+    out.byte(database);
+    write_count(out, count);
+}
+
+/// A large snapshot entry in the ordinary Entries format. Only its
+/// header and the two lengths are written into scratch.
+pub(super) fn entry<'a>(
+    scratch: &'a mut Vec<u8>,
+    database: u8,
+    (key, value): &'a Entry,
+) -> [&'a [u8]; 4] {
+    scratch.clear();
+    entries_header(scratch, database, 1);
+    scratch.varint(key.len() as u64);
+    let at = scratch.len();
+    scratch.varint(value.len() as u64);
+    let (header, length) = scratch.split_at(at);
+    [header, key, length, value]
+}
+
 /// Keep both counted fields borrowed when a single change fills a page.
 /// Only the framing, lengths and presence marker need scratch space.
 pub(super) fn single<'a>(
@@ -287,9 +309,7 @@ impl Form for Shipped {
                 }
             }
             Self::Entries(database, entries) => {
-                out.byte(3);
-                out.byte(*database);
-                write_count(out, entries.len());
+                entries_header(out, *database, entries.len());
                 for (key, value) in entries {
                     field::counted(out, key);
                     field::counted(out, value);

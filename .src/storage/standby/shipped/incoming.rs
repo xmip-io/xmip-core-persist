@@ -71,12 +71,32 @@ fn read(connection: &mut impl Read, limit: usize, threshold: usize) -> io::Resul
     let Some(mut pages) = wire::Pages::open(connection, limit)? else {
         return Ok(None);
     };
-    if pages.remaining() < threshold || !matches!(pages.peek(), Some(1 | 8)) {
+    if pages.remaining() < threshold || !matches!(pages.peek(), Some(1 | 3 | 8)) {
         return Shipped::from_bytes(&pages.rest()?)
             .map(Some)
             .map_err(invalid);
     }
     let tag = pages.byte()?;
+    let record = if tag == 3 {
+        let fixed = pages.take(5)?;
+        let mut cursor = Cursor::new(&fixed);
+        let db = database(&mut cursor).map_err(invalid)?;
+        let count = cursor.u32_be().map_err(invalid)?;
+        let mut entries = Vec::new();
+        for _ in 0..count {
+            entries.push((counted(&mut pages)?, counted(&mut pages)?));
+        }
+        Shipped::Entries(db, entries)
+    } else {
+        replica(&mut pages, tag)?
+    };
+    if pages.remaining() != 0 {
+        return Err(invalid("trailing bytes in replica record"));
+    }
+    Ok(Some(record))
+}
+
+fn replica(pages: &mut wire::Pages<'_, impl Read>, tag: u8) -> io::Result<Shipped> {
     // Database, sequence, optional page position and total, change count.
     let position = if tag == 8 { 16 } else { 0 };
     let fixed = pages.take(1 + 8 + position + 4)?;
@@ -85,16 +105,11 @@ fn read(connection: &mut impl Read, limit: usize, threshold: usize) -> io::Resul
     let count = cursor.u32_be().map_err(invalid)?;
     let mut changes = Vec::new();
     for _ in 0..count {
-        let key = counted(&mut pages)?;
-        let value = (pages.byte()? != 0)
-            .then(|| counted(&mut pages))
-            .transpose()?;
+        let key = counted(pages)?;
+        let value = (pages.byte()? != 0).then(|| counted(pages)).transpose()?;
         changes.push((key, value));
     }
-    if pages.remaining() != 0 {
-        return Err(invalid("trailing bytes in replica write"));
-    }
-    Ok(Some(header.finish(changes)))
+    Ok(header.finish(changes))
 }
 
 #[cfg(test)]
@@ -187,6 +202,7 @@ mod tests {
     #[test]
     fn ordinary_frames_and_keys_across_pages_still_decode() {
         for expected in [
+            Shipped::Entries(1, vec![(vec![3; 200], vec![4; 500]), (vec![], vec![])]),
             Shipped::Copy(0, 1, vec![(vec![3], Some(vec![4; 4]))]),
             Shipped::Copy(0, 2, vec![(vec![5; 200], Some(vec![6; 500]))]),
             Shipped::Copy(0, 3, vec![(vec![7], None), (vec![8], Some(vec![9; 100]))]),

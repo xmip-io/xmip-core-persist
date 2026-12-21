@@ -109,6 +109,25 @@ impl<E: Engine> Engine for Copied<E> {
         self.engine.scan(first, last, most, reverse)
     }
 
+    fn scan_keys(
+        &self,
+        first: &[u8],
+        last: &[u8],
+        most: usize,
+    ) -> Result<Vec<Vec<u8>>, PersistError> {
+        self.engine.scan_keys(first, last, most)
+    }
+
+    fn copy_page(
+        &self,
+        first: &[u8],
+        last: &[u8],
+        most: usize,
+        target: usize,
+    ) -> Result<Vec<Entry>, PersistError> {
+        self.engine.copy_page(first, last, most, target)
+    }
+
     fn view(&self) -> Result<Box<dyn crate::Reads + '_>, PersistError> {
         self.engine.view()
     }

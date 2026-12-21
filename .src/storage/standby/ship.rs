@@ -208,38 +208,13 @@ impl StorageNode {
                 if stopped() {
                     return Err(StandbyError::CutShort);
                 }
-                let page = engine.scan(&first, &LAST, PAGE, false)?;
+                let page = engine.copy_page(&first, &LAST, PAGE, TURN)?;
                 let Some((last, _)) = page.last() else {
                     break;
                 };
                 first = [last.as_slice(), &[0]].concat();
-                let entries: Vec<_> = page
-                    .into_iter()
-                    .filter(|(key, _)| !key.starts_with(OWN))
-                    .collect();
-                let mut part = Vec::new();
-                let mut size = 0;
-                for (key, value) in entries {
-                    let bytes = key.len() + value.len();
-                    if !part.is_empty() && size + bytes > TURN {
-                        handed.paged(
-                            part.len(),
-                            send(
-                                connection,
-                                &Shipped::Entries(number, std::mem::take(&mut part)),
-                            )?,
-                        );
-                        size = 0;
-                    }
-                    size += bytes;
-                    part.push((key, value));
-                }
-                if !part.is_empty() {
-                    handed.paged(
-                        part.len(),
-                        send(connection, &Shipped::Entries(number, part))?,
-                    );
-                }
+                let entries = page.into_iter().filter(|(key, _)| !key.starts_with(OWN));
+                output::snapshot(connection, number, entries, handed)?;
             }
             // The pages were read while writes went on, so they may reflect a
             // write in part. A write is numbered under the lock it is written

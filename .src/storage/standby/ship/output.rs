@@ -1,7 +1,52 @@
 //! Stream large replica values and coalesce small writes in their original order.
-use super::super::{followers::Handed, shipped};
-use crate::{BorrowedChange, storage::wire};
+use super::super::{Shipped, error::StandbyError, followers::Handed, shipped};
+use crate::{BorrowedChange, Entry, storage::wire};
 use std::io::{self, Write};
+
+/// Send large snapshot fields directly. Flush earlier small entries
+/// first and account for each frame only after it has been sent.
+pub(super) fn snapshot(
+    connection: &mut impl Write,
+    database: u8,
+    entries: impl Iterator<Item = Entry>,
+    handed: &Handed,
+) -> Result<(), StandbyError> {
+    let mut small = Vec::new();
+    let mut scratch = Vec::new();
+    let mut size = 0;
+    for entry in entries {
+        let bytes = entry.0.len().saturating_add(entry.1.len());
+        if bytes >= wire::WINDOW || size + bytes > super::TURN {
+            flush_entries(connection, database, std::mem::take(&mut small), handed)?;
+            size = 0;
+        }
+        if bytes >= wire::WINDOW {
+            let fields = shipped::entry(&mut scratch, database, &entry);
+            let written =
+                wire::send_parts(connection, &fields, net::MAX_BODY).map_err(StandbyError::Went)?;
+            connection.flush().map_err(StandbyError::Went)?;
+            handed.paged(1, written);
+        } else {
+            size += bytes;
+            small.push(entry);
+        }
+    }
+    flush_entries(connection, database, small, handed)
+}
+
+fn flush_entries(
+    connection: &mut impl Write,
+    database: u8,
+    entries: Vec<Entry>,
+    handed: &Handed,
+) -> Result<(), StandbyError> {
+    if !entries.is_empty() {
+        let count = entries.len();
+        let size = super::send(connection, &Shipped::Entries(database, entries))?;
+        handed.paged(count, size);
+    }
+    Ok(())
+}
 
 #[derive(Default)]
 pub(super) struct Output {
@@ -89,6 +134,26 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    #[test]
+    fn snapshot_entries_keep_their_order_across_a_large_value() {
+        let followers = Followers::default();
+        let handed = followers.began((None, "peer"), ([1; 3], None));
+        let mut connection = Connection::default();
+        let entries = vec![
+            (vec![1], vec![2]),
+            (vec![3; 130], vec![4; wire::WINDOW * 2 + 1]),
+            (vec![5], vec![]),
+        ];
+        snapshot(&mut connection, 1, entries.iter().cloned(), &handed).expect("sent");
+        assert!(connection.largest <= wire::WINDOW);
+        let mut input = connection.bytes.as_slice();
+        for entry in entries {
+            let received = shipped::receive(&mut input).expect("received");
+            assert_eq!(received, Some(Shipped::Entries(1, vec![entry])));
+        }
+        assert_eq!(input, b"");
     }
 
     #[test]

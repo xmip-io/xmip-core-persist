@@ -35,7 +35,7 @@ use super::position::position;
 use super::succession::Ended;
 use super::{EPOCH, Follow, Shipped, StorageNode};
 use crate::encrypted_store::{DATA_KEY, OWN};
-use crate::{Change, PersistError, borrowed};
+use crate::{BorrowedChange, PersistError, borrowed};
 
 /// How long a standby writes copies before it syncs them: a copy counts
 /// on a standby once synced, as a write does on its primary.
@@ -280,13 +280,12 @@ impl StorageNode {
                 });
             }
             Shipped::Entries(database, entries) => {
-                let changes: Vec<Change> = entries
-                    .into_iter()
+                let changes: Vec<BorrowedChange<'_>> = entries
+                    .iter()
                     .filter(|(key, _)| !key.starts_with(OWN))
-                    .map(|(key, value)| (key, Some(value)))
+                    .map(|(key, value)| (key.as_slice(), Some(value.as_slice())))
                     .collect();
                 let at = usize::from(database);
-                let changes = borrowed(&changes);
                 self.engines[at].apply_deferred(&changes)?;
                 taking.dirty[at] = true;
             }
@@ -356,18 +355,18 @@ impl StorageNode {
                         reason: "the wipe stopped: this Storage node is stopping".to_string(),
                     });
                 }
-                let page = engine.scan(&first, &LAST, PAGE, false)?;
-                let Some((last, _)) = page.last() else {
+                let page = engine.scan_keys(&first, &LAST, PAGE)?;
+                let Some(last) = page.last() else {
                     break;
                 };
                 first = [last.as_slice(), &[0]].concat();
-                let gone: Vec<Change> = page
-                    .into_iter()
-                    .filter(|(key, _)| !STANDING.contains(&key.as_slice()))
-                    .map(|(key, _)| (key, None))
+                let gone: Vec<BorrowedChange<'_>> = page
+                    .iter()
+                    .filter(|key| !STANDING.contains(&key.as_slice()))
+                    .map(|key| (key.as_slice(), None))
                     .collect();
                 if !gone.is_empty() {
-                    engine.apply_deferred(&borrowed(&gone))?;
+                    engine.apply_deferred(&gone)?;
                 }
             }
             let wrapped = self.keys.wrap(&self.kek, &DataKey::taken(key)?)?;
