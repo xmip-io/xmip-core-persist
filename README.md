@@ -622,11 +622,13 @@ claim performs no reads. Update Storage servers before clients using this packet
   says, what its node draws as *copies to* (ADR-0052 and ADR-0056,
   amendments 2026-11-13), and what every node shows of each standby, each
   change of who follows told to every wait on the primary (amendment
-  2026-11-22). A standby
-  syncs what it copied on each beat, and once ten milliseconds have passed
-  since its last sync on the node's Clock: `StorageNode::with_clock` takes
-  it, and its client and its primary, once promoted, tell time by it too;
-  `new` hands in `SystemClock` (ADR-0068, amendment 2026-11-15). What
+  2026-11-22). Each nonempty shipping turn ends with a beat that tells
+  the standby to sync the databases it changed. A full batch also triggers
+  a sync locally, including when following a primary that only sends idle
+  beats. A completed whole copy syncs at its replay boundary before the
+  standby reports ready. An orderly handover syncs before promotion.
+  No elapsed interval triggers a write flush. Idle beats and peer silence
+  detection remain separate from batch completion. What
   bounds its dealings with the others, `Timings`, and their defaults are
   `standby/timings.rs`.
 - **`database`** and **`schema`** — what each data domain's database is
@@ -731,6 +733,16 @@ nodes that cannot reach it store nothing, each publishing Done at
   its standing and at `<node>/storage`. It goes on catching up only from a
   primary of the epoch it was copied in, and is copied whole again from
   any other (`standby/tests/interrupted.rs`, `standby/tests/bootstrap.rs`).
+- **Writes during a whole copy.** Each database registers the next write
+  before its first page. When the ordinary replay window evicts a write
+  that the copy still needs, the primary keeps its original numbered frames
+  in encrypted temporary files for that connection. Oversized writes share
+  their existing file. Replay waits for every write in a segment to sync
+  and releases each segment after sending it. A disconnect drops the
+  remaining files. A scratch failure invalidates the copy without undoing
+  a committed write. The ordinary window still uses `[tuning] storage_kept`.
+  Allow temporary disk space for writes that accumulate faster than the
+  standby can take them. Recovery needs replay to outpace new writes.
 - **A standby waiting for its first whole copy is never promoted**
   (ADR-0056, amendment 2026-11-15). One holding no history's writes —
   started empty, or a former primary, which gave up its positions — is

@@ -17,14 +17,14 @@ use super::copies::DATABASES;
 use super::error::StandbyError;
 use super::follow::LAST;
 use super::followers::Handed;
-use super::replay::{Replay, Stored};
+use super::replay::{CatchUp, Replay, Stored};
 use super::succession::shipping;
 use super::{Follow, Shipped, StorageNode};
 use crate::Engine;
 use crate::encrypted_store::{DATA_KEY, OWN};
 
 /// The most bytes of copies one turn hands on of a database.
-const TURN: usize = 4 * 1024 * 1024;
+pub(super) const TURN: usize = 4 * 1024 * 1024;
 
 /// The most entries a page of a whole copy carries.
 const PAGE: usize = 256;
@@ -83,12 +83,13 @@ impl StorageNode {
                 met: asked.epoch,
             });
         }
+        let mut guards = std::array::from_fn(|_| None);
         let mut next = if self.copies.follows(asked.history, asked.next).is_ok() {
             asked.next
         } else {
             // Copied whole, it holds none of this history's writes yet.
             handed.reached([1; DATABASES]);
-            self.whole(connection, (epoch, handed, server))?
+            self.whole(connection, (epoch, handed, server), &mut guards)?
         };
         // A frame at once, so it is following before this node has a write
         // to hand it: until 2026-11-24 an idle primary handed a new follower
@@ -108,7 +109,12 @@ impl StorageNode {
             if !self.is_primary() {
                 return Err(StandbyError::SteppedDown(self.said()));
             }
-            let moved = self.turn(connection, &mut next, handed)?;
+            let moved = self.turn(connection, &mut next, handed, &mut guards)?;
+            // Signal the end of a nonempty replication turn immediately.
+            // The same frame already flushes a standby on an idle heartbeat.
+            if moved && !stopping {
+                send(connection, &Shipped::Beat(epoch))?;
+            }
             if stopping && !moved {
                 // The node stopped in order, not its server alone: it says
                 // so, and who succeeds it.
@@ -142,12 +148,13 @@ impl StorageNode {
         connection: &mut impl Write,
         next: &mut [u64; DATABASES],
         handed: &Handed,
+        guards: &mut [Option<CatchUp>; DATABASES],
     ) -> Result<bool, StandbyError> {
         let mut output = output::Output::default();
         for (database, next) in next.iter_mut().enumerate() {
             let copies = self
                 .copies
-                .replay(database, *next, TURN)
+                .shipping(database, *next, &mut guards[database])
                 .map_err(StandbyError::Behind)?;
             let at = u8::try_from(database).unwrap_or_default();
             for (number, changes) in copies {
@@ -181,6 +188,7 @@ impl StorageNode {
         &self,
         connection: &mut impl Write,
         (epoch, handed, server): (u64, &Handed, &AtomicBool),
+        guards: &mut [Option<CatchUp>; DATABASES],
     ) -> Result<[u64; DATABASES], StandbyError> {
         let stopped = || self.stopping() || server.load(Ordering::SeqCst);
         let mut keys = Vec::with_capacity(DATABASES);
@@ -197,7 +205,9 @@ impl StorageNode {
         let mut from = [1; DATABASES];
         for (database, engine) in self.engines.iter().enumerate() {
             let number = u8::try_from(database).unwrap_or_default();
-            from[database] = self.copies.next()[database];
+            let (start, guard) = self.copies.protect(database);
+            from[database] = start;
+            guards[database] = Some(guard);
             let mut first = Vec::new();
             loop {
                 if stopped() {

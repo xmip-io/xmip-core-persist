@@ -255,6 +255,7 @@ fn until(within: Duration, holds: impl Fn() -> bool) -> bool {
 
 mod admitted;
 mod bootstrap;
+mod catch_up;
 mod costs;
 mod due;
 mod election;

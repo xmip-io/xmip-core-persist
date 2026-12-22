@@ -69,6 +69,36 @@ fn a_standby_following_an_idle_primary_on_is_handed_a_frame_at_once() {
 }
 
 #[test]
+fn the_end_of_a_shipping_turn_syncs_a_small_write_before_the_idle_beat() {
+    let authority = Authority::new();
+    let (bound, listed) = listeners(2);
+    let pair = settled(
+        [&Own::new(), &Own::new()],
+        (bound, &listed),
+        (&authority, long()),
+        5,
+    );
+    let [(primary, _), (standby, _)] = &pair;
+    let before = primary.copies.next();
+    client(&listed, &authority)
+        .write_journey(&journey(1, b"one write"))
+        .expect("written");
+    let after = primary.copies.next();
+    assert_ne!(before, after);
+    assert!(
+        until(Duration::from_secs(2), || {
+            standby.copies.next() == after && (0..DATABASES).all(|db| standby.copies.all_synced(db))
+        }),
+        "{}",
+        standby.said()
+    );
+    for (node, server) in pair.into_iter().rev() {
+        node.stop();
+        server.stop();
+    }
+}
+
+#[test]
 fn a_successor_syncs_each_database_once_and_makes_one_durable_write_before_it_serves() {
     let authority = Authority::new();
     let (bound, listed) = listeners(2);

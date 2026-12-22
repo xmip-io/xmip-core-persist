@@ -4,9 +4,8 @@
 //! the writes taken meanwhile until it is caught up (`super::bootstrap`) —
 //! until the primary goes silent, declines, stops in order, saying who
 //! succeeds it (`super::succession`), or the node stops. What it took
-//! is synced on each beat, once [`SYNC`] has passed on the node's clock
-//! since it last synced, and at once where it caught it up, so it is ready
-//! as it takes the copy that does.
+//! is synced on a full batch, on each beat and when replay completes
+//! the whole copy. Only a synced standby can report that it is ready.
 //!
 //! **A stop ends it at once** (open problem 94): the stop shuts the socket
 //! it follows on ([`Followed`]), so a read waiting for the primary's next
@@ -19,11 +18,9 @@
 use std::net::{Shutdown, TcpStream};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use net::watched::Watched;
 use secret::DataKey;
-use xcore::clock::between;
 use xcore::lock::Locked;
 
 use super::super::server::WATCH;
@@ -36,10 +33,6 @@ use super::succession::Ended;
 use super::{EPOCH, Follow, Shipped, StorageNode};
 use crate::encrypted_store::{DATA_KEY, OWN};
 use crate::{BorrowedChange, PersistError, borrowed};
-
-/// How long a standby writes copies before it syncs them: a copy counts
-/// on a standby once synced, as a write does on its primary.
-pub(super) const SYNC: Duration = Duration::from_millis(10);
 
 /// The most entries a page of a whole copy's wipe removes at once.
 const PAGE: usize = 1024;
@@ -62,25 +55,14 @@ struct Whole {
 }
 
 /// What a standby taking its primary's frames holds between them.
+#[derive(Default)]
 pub(super) struct Taking {
     /// Each database written since its last sync.
     pub(super) dirty: [bool; DATABASES],
-    /// When it last synced, on the node's monotonic reading.
-    synced: i128,
+    /// Completed write payloads since the last durability boundary.
+    bytes: usize,
     whole: Option<Whole>,
     pages: Option<(u8, u64, u64, u64, Bootstrap)>,
-}
-
-impl Taking {
-    /// Before the first frame, at `now`: nothing written, nothing copied.
-    pub(super) fn new(now: i128) -> Self {
-        Self {
-            dirty: [false; DATABASES],
-            synced: now,
-            whole: None,
-            pages: None,
-        }
-    }
 }
 
 /// The socket a standby follows its primary on, while it does: what its
@@ -128,7 +110,7 @@ impl StorageNode {
     /// serves (open problem 141; until 2026-11-24 every database was synced
     /// again here).
     pub(super) fn follow(&self, address: &str) -> Ended {
-        let mut taking = Taking::new(self.clock.monotonic_nanos());
+        let mut taking = Taking::default();
         let followed = self.following(address, &mut taking);
         self.followed.hold(None);
         // Told apart from the node's own words (`StorageNode::told`).
@@ -221,7 +203,7 @@ impl StorageNode {
             Shipped::Beat(epoch) => {
                 self.keep_epoch(epoch)?;
                 self.synced(&mut taking.dirty)?;
-                taking.synced = self.clock.monotonic_nanos();
+                taking.bytes = 0;
             }
             Shipped::Part(database, number, first, total, changes) => {
                 let at = usize::from(database);
@@ -262,6 +244,9 @@ impl StorageNode {
             }
             Shipped::Copy(database, number, changes) => {
                 let at = usize::from(database);
+                taking.bytes = taking
+                    .bytes
+                    .saturating_add(super::replay::row_bytes(&changes));
                 self.copies
                     .copied(self.engines[at].as_ref(), (at, number), changes.into())?;
                 taking.dirty[at] = true;
@@ -286,6 +271,11 @@ impl StorageNode {
                     .map(|(key, value)| (key.as_slice(), Some(value.as_slice())))
                     .collect();
                 let at = usize::from(database);
+                for (key, value) in &changes {
+                    taking.bytes = taking
+                        .bytes
+                        .saturating_add(key.len() + value.map_or(0, <[u8]>::len));
+                }
                 self.engines[at].apply_deferred(&changes)?;
                 taking.dirty[at] = true;
             }
@@ -307,10 +297,11 @@ impl StorageNode {
         // until 2026-12-05 it waited for a frame past its span, which an
         // idle primary sends a beat later, and a standby caught up was said
         // ready a beat late, ten seconds under a ten-second beat.
-        let now = self.clock.monotonic_nanos();
-        if between(taking.synced, now) >= SYNC || self.replayed() {
+        // A busy primary need not be idle for a beat. Bound deferred data
+        // by the same batch size as shipping, even with an older primary.
+        if taking.bytes >= super::ship::TURN || self.replayed() {
             self.synced(&mut taking.dirty)?;
-            taking.synced = now;
+            taking.bytes = 0;
         }
         Ok(())
     }

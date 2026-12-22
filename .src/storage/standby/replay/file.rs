@@ -120,6 +120,35 @@ impl Spill {
     }
 }
 
+/// Several complete, consecutive writes in the existing encrypted frame format.
+/// Finish only between writes, so a segment can be handed on as a single unit.
+pub(super) struct Segment {
+    blocks: Blocks,
+    frames: u64,
+    bytes: u64,
+}
+
+impl Segment {
+    pub(super) fn new() -> io::Result<Self> {
+        Ok(Self {
+            blocks: Blocks::new()?,
+            frames: 0,
+            bytes: 0,
+        })
+    }
+
+    pub(super) fn append(&mut self, database: u8, number: u64, write: &Replay) -> io::Result<u64> {
+        let (frames, bytes) = ship::encode(&mut self.blocks, database, number, write)?;
+        self.frames += frames;
+        self.bytes += bytes;
+        Ok(self.bytes)
+    }
+
+    pub(super) fn finish(self) -> io::Result<Spill> {
+        Spill::finish(self.blocks, (self.frames, self.bytes))
+    }
+}
+
 /// Buffer at most one plaintext block. A flush between protocol frames
 /// does not end a block, so every block except the last has fixed width.
 struct Blocks {

@@ -1,22 +1,17 @@
-//! A standby syncing the copies it takes (`follow`): once `SYNC` has passed
-//! on the node's clock since it last synced, and never sooner; and the copy
-//! that catches up a whole copy at once, so it is ready as it takes it.
+//! Replica durability follows the data and the end of each batch.
 
 use super::bootstrap::whole;
 use super::*;
 use crate::storage::standby::Shipped;
-use crate::storage::standby::follow::{SYNC, Taking};
+use crate::storage::standby::follow::Taking;
 use xcore::Clock;
 use xcore::clock::Stepped;
-
-/// The least a stepped clock passes.
-const NANOSECOND: Duration = Duration::from_nanos(1);
 
 /// A Storage node listed alone, on a clock that moves only as it is
 /// stepped.
 fn stepped() -> (Arc<StorageNode>, Arc<Stepped>) {
-    let authority = Authority::new();
     let own = Own::new();
+    let authority = Authority::new();
     let keys = (
         Arc::clone(&own.keys),
         KekName::new("storage").expect("a name"),
@@ -50,8 +45,8 @@ fn synced(node: &StorageNode) -> usize {
 
 #[test]
 fn a_paged_write_cannot_promote_or_advance_part_way() {
-    let (node, clock) = stepped();
-    let mut taking = Taking::new(clock.monotonic_nanos());
+    let (node, _clock) = stepped();
+    let mut taking = Taking::default();
     let part = |index| {
         Shipped::Part(
             0,
@@ -76,29 +71,33 @@ fn a_paged_write_cannot_promote_or_advance_part_way() {
 }
 
 #[test]
-fn a_standby_syncs_its_copies_once_its_sync_span_passed_and_never_sooner() {
+fn a_completed_batch_syncs_without_waiting_for_time_to_pass() {
     let (node, clock) = stepped();
-    let mut taking = Taking::new(clock.monotonic_nanos());
+    let mut taking = Taking::default();
     node.take(copy(1), &mut taking).expect("taken");
-    assert_eq!(synced(&node), 0, "taken, not yet synced");
-    clock.pass(SYNC.saturating_sub(NANOSECOND));
+    clock.pass(Duration::from_secs(5));
     node.take(copy(2), &mut taking).expect("taken");
-    assert_eq!(synced(&node), 0, "a nanosecond short");
-    clock.pass(NANOSECOND);
-    node.take(copy(3), &mut taking).expect("taken");
-    assert_eq!(
-        synced(&node),
-        3,
-        "its span passed: every copy so far synced"
-    );
-    node.take(copy(4), &mut taking).expect("taken");
-    assert_eq!(synced(&node), 3, "counted again from that sync");
+    assert_eq!(synced(&node), 0, "time alone does not close the batch");
+    node.take(Shipped::Beat(1), &mut taking).expect("boundary");
+    assert_eq!(synced(&node), 2);
+    node.take(copy(3), &mut taking).expect("next batch");
+    assert_eq!(synced(&node), 2);
+}
+
+#[test]
+fn continuous_writes_sync_at_the_shipping_limit_without_a_beat() {
+    let (node, _clock) = stepped();
+    let mut taking = Taking::default();
+    let value = vec![1; crate::storage::standby::ship::TURN];
+    let frame = Shipped::Copy(0, 1, vec![(vec![1], Some(value))]);
+    node.take(frame, &mut taking).expect("full batch");
+    assert!(node.copies.all_synced(0));
 }
 
 #[test]
 fn the_copy_that_catches_up_a_whole_copy_is_synced_at_once_and_ready_then() {
-    let (node, clock) = stepped();
-    let mut taking = Taking::new(clock.monotonic_nanos());
+    let (node, _clock) = stepped();
+    let mut taking = Taking::default();
     // The primary took the runtime database's writes 1 and 2 while it
     // scanned: one state of it once they are replayed.
     let copied = [

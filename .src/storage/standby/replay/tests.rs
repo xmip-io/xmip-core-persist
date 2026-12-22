@@ -158,3 +158,66 @@ fn a_large_write_waits_for_its_own_turn_without_skipping_the_next_number() {
         assert_eq!(group[0].0, from);
     }
 }
+
+#[test]
+fn copying_readers_hold_evicted_writes_independently_and_wait_for_sync() {
+    let copies = Copies::new(1, [1; 3], 8);
+    let (_, first) = copies.protect(0);
+    let mut first = Some(first);
+    let mut other = Some(copies.protect(0).1);
+    let write = |n: u8, size: usize| {
+        copies
+            .written(
+                (0, false),
+                || Ok(true),
+                || vec![(vec![n], Some(vec![n; size]))],
+            )
+            .expect("commit");
+    };
+    write(1, 6);
+    write(2, 6);
+    write(3, 32);
+    write(4, 6);
+    assert!(
+        copies
+            .shipping(0, 1, &mut first)
+            .expect("deferred")
+            .is_empty()
+    );
+    assert!(matches!(copies.replay(0, 1, 8), Ok(empty) if empty.is_empty()));
+    copies.sync(0, &Memory::default()).expect("sync");
+    assert!(matches!(copies.replay(0, 1, 8), Err(Behind::Past)));
+    for cursor in [&mut first, &mut other] {
+        let group = copies.shipping(0, 1, cursor).expect("first segment");
+        let [(2, Stored::File(segment))] = &group[..] else {
+            panic!("two evicted writes");
+        };
+        let mut reader = segment.reader();
+        for n in 1..=2_u8 {
+            assert_eq!(
+                shipped::receive(&mut reader).expect("read"),
+                Some(Shipped::Copy(
+                    0,
+                    u64::from(n),
+                    vec![(vec![n], Some(vec![n; 6]))]
+                ))
+            );
+        }
+        let large = copies.shipping(0, 3, cursor).expect("oversized write");
+        assert!(matches!(large.as_slice(), [(3, Stored::File(_))]));
+        let tail = copies.shipping(0, 4, cursor).expect("live replay");
+        assert!(matches!(tail.as_slice(), [(4, Stored::Memory(_))]));
+        assert!(cursor.is_none());
+    }
+}
+
+#[test]
+fn a_new_history_invalidates_the_old_shipping_cursor() {
+    let copies = Copies::new(1, [1; 3], 8);
+    let mut guard = Some(copies.protect(0).1);
+    copies.restart(2, [1; 3]);
+    assert!(matches!(
+        copies.shipping(0, 1, &mut guard),
+        Err(Behind::Past)
+    ));
+}

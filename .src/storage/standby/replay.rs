@@ -1,5 +1,7 @@
 //! Share ordinary writes in memory and oversized writes by file handle.
 //! Readers keep their source alive even after it leaves the replay window.
+mod catch_up;
+pub(super) use catch_up::CatchUp;
 mod file;
 pub(super) use file::Spill;
 #[cfg(test)]
@@ -52,6 +54,7 @@ impl Stored {
 #[derive(Default)]
 pub(super) struct Window {
     writes: VecDeque<Retained>,
+    copying: Vec<catch_up::Follower>,
     bytes: usize,
 }
 
@@ -65,7 +68,13 @@ impl Window {
             Stored::File(file) => (most.saturating_add(1), Stored::File(file)),
         };
         if bytes > most {
-            self.writes.clear();
+            if self.copying.is_empty() {
+                self.writes.clear();
+            } else {
+                for entry in self.writes.drain(..) {
+                    catch_up::evicted(&mut self.copying, database, &entry);
+                }
+            }
             self.bytes = 0;
         }
         self.bytes += bytes;
@@ -77,6 +86,9 @@ impl Window {
         while self.bytes > most && self.writes.len() > 1 {
             if let Some(oldest) = self.writes.pop_front() {
                 self.bytes -= oldest.bytes;
+                if !self.copying.is_empty() {
+                    catch_up::evicted(&mut self.copying, database, &oldest);
+                }
             }
         }
     }
@@ -129,6 +141,12 @@ pub(super) enum Replay {
     Packed(Arc<Sealed>),
 }
 
+pub(super) fn row_bytes(rows: &[Change]) -> usize {
+    rows.iter()
+        .map(|(key, value)| key.len() + value.as_ref().map_or(0, Vec::len))
+        .sum()
+}
+
 impl Replay {
     pub(super) fn len(&self) -> usize {
         match self {
@@ -139,10 +157,7 @@ impl Replay {
 
     pub(super) fn bytes(&self) -> usize {
         match self {
-            Self::Rows(rows) => rows
-                .iter()
-                .map(|(key, value)| key.len() + value.as_ref().map_or(0, Vec::len))
-                .sum(),
+            Self::Rows(rows) => row_bytes(rows),
             Self::Packed(batch) => batch.bytes(),
         }
     }

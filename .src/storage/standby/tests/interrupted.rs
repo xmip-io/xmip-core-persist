@@ -13,17 +13,17 @@ use crate::{Change, Entry, borrowed};
 
 /// The write's first key, the first the runtime database keeps, on the
 /// copy's first page.
-const FIRST: &[u8] = b"\0\0first";
+pub(super) const FIRST: &[u8] = b"\0\0first";
 
 /// The write's other key, after every key the copy's first page holds.
-const LATER: &[u8] = b"\xfelater";
+pub(super) const LATER: &[u8] = b"\xfelater";
 
-fn change(key: &[u8], value: &[u8]) -> Change {
+pub(super) fn change(key: &[u8], value: &[u8]) -> Change {
     (key.to_vec(), Some(value.to_vec()))
 }
 
 /// Every entry `engine` keeps but a store's own: what a standby copies.
-fn copied(engine: &dyn Engine) -> Vec<Entry> {
+pub(super) fn copied(engine: &dyn Engine) -> Vec<Entry> {
     let everything = engine
         .scan(&[], &[0xff; 1024], usize::MAX, false)
         .expect("scanned");

@@ -18,7 +18,7 @@ pub const BEAT: Duration = Duration::from_millis(100);
 /// storage_silence` does not say.
 pub const SILENCE: Duration = Duration::from_secs(1);
 
-/// The most bytes of each database's writes a Storage node keeps for a
+/// The rolling budget in bytes for each database the node keeps for a
 /// standby behind it, where the node's `[tuning] storage_kept` does not say.
 pub const KEPT: usize = 64 * 1024 * 1024;
 

@@ -27,7 +27,7 @@ use xcore::lock::Locked;
 use xcore::wake::Revision;
 
 use super::position::position;
-use super::replay::{Replay, Stored, Window};
+use super::replay::{CatchUp, Replay, Stored, Window};
 use crate::encrypted_store::OWN;
 use crate::{Change, Engine, PersistError, borrowed};
 
@@ -72,8 +72,8 @@ pub struct Copies {
     /// standby following it, new when a node starts one of its own.
     history: Mutex<u128>,
     kept: [Mutex<Kept>; DATABASES],
-    /// The most bytes of writes each database keeps for a standby that is
-    /// behind; one further behind is copied whole again.
+    /// The rolling budget per database. A whole copy also keeps the
+    /// writes it still needs on disk until it reaches live replay.
     pub(super) most: usize,
     /// How many writes were kept, all databases together: what a standby's
     /// shipping waits on.
@@ -309,6 +309,23 @@ impl Copies {
             .into_iter()
             .map(|(number, write)| Ok((number, write.rows()?)))
             .collect()
+    }
+
+    /// Register the starting position before reading the first page.
+    pub(super) fn protect(&self, database: usize) -> (u64, CatchUp) {
+        let mut kept = self.kept(database);
+        let next = kept.next;
+        (next, kept.window.protect(next))
+    }
+
+    pub(super) fn shipping(
+        &self,
+        database: usize,
+        from: u64,
+        guard: &mut Option<CatchUp>,
+    ) -> Result<Vec<(u64, Stored)>, Behind> {
+        let kept = self.kept(database);
+        kept.window.shipping(guard, from, kept.synced, kept.next)
     }
 
     pub(super) fn replay(
