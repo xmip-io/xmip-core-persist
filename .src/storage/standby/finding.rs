@@ -1,5 +1,6 @@
 //! How the Storage nodes settle which is the primary (`super`): each asks
-//! every one listed what it is now, follows a primary that answers, and is
+//! every one listed what it is now and follows a primary that answers.
+//! A witnessed pair requires an independent grant. By default a node is
 //! promoted only where every one listed answered, none is a primary, and
 //! it is the one to be — and, the epoch it is promoted in kept, asked again,
 //! none holds that epoch or a later one. A primary that does not answer is
@@ -28,7 +29,7 @@ impl StorageNode {
     /// Settle, and keep settling, until stopped.
     pub(super) fn find(self: Arc<Self>) {
         while !self.stopping() {
-            if self.is_primary() {
+            if self.primary().is_some() {
                 self.keep_primary();
                 continue;
             }
@@ -80,10 +81,15 @@ impl StorageNode {
         }
         let latest = answered.iter().map(|a| a.standing.epoch).max();
         let next = latest.unwrap_or(0).max(epoch) + 1;
-        let promoted = self
-            .keep_epoch(next)
-            .and_then(|()| self.unrivalled(next, None))
-            .and_then(|()| self.promote(next));
+        // Never advance the local epoch for a refused witness claim. A
+        // partitioned follower must still be able to rejoin the live writer.
+        let promoted = if self.witness().is_some() {
+            self.promote(next)
+        } else {
+            self.keep_epoch(next)
+                .and_then(|()| self.unrivalled(next, None))
+                .and_then(|()| self.promote(next))
+        };
         if let Err(problem) = promoted {
             self.told(&format!("could not be promoted: {problem}"));
             self.rest(self.beat());
@@ -162,7 +168,11 @@ impl StorageNode {
     /// owner, 2026-11-08; ADR-0056, amendment 2026-11-08).
     fn promotes(&self, answered: &[Answered]) -> bool {
         let every = (0..self.listed.len()).all(|place| answered.iter().any(|a| a.place == place));
-        if !every || answered.iter().any(|a| a.standing.primary) {
+        // Only a ready, positioned replica of an established history may
+        // stand alone. Never elect a blank disk or a partial bootstrap.
+        let replica =
+            self.witness().is_some() && self.copies.history() != 0 && self.held().epoch != 0;
+        if (!every && !replica) || answered.iter().any(|a| a.standing.primary) {
             return false;
         }
         let Some(me) = answered.iter().find(|a| a.standing.process == self.process) else {
@@ -217,6 +227,9 @@ impl StorageNode {
                 ),
             });
         }
+        if let Some(witness) = self.witness() {
+            witness.acquire(self.process, self.silence())?;
+        }
         self.keep_epoch(epoch)?;
         if self.copies.history() == 0 {
             self.copies.restart(
@@ -236,12 +249,25 @@ impl StorageNode {
         primary.in_epoch(epoch);
         primary.keep_unwaited(self.timings.unwaited);
         primary.keep_written(self.timings.writer_kept);
+        if let Some(witness) = self.witness() {
+            witness.activate(epoch);
+        }
         self.take_up(Role::Primary(Arc::new(primary)), epoch)
     }
 
     /// While the primary: ask the others, each silence, and step down
     /// where one is the primary of a later epoch.
     fn keep_primary(&self) {
+        if let Some(witness) = self.witness() {
+            self.rest(self.silence());
+            if !self.stopping() && !witness.renew(self.silence()) {
+                witness.fence();
+                self.told("writer fenced: witness lease not renewed");
+                self.stand(Role::Finding);
+                self.drain_fenced();
+            }
+            return;
+        }
         self.rest(self.silence());
         // Woken by its stop: it asks nobody, a stop never waits on another.
         if self.stopping() {

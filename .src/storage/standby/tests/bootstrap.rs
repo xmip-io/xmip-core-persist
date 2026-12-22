@@ -106,6 +106,7 @@ fn a_whole_copy_is_copying_then_catching_up_then_ready_each_kept_across_a_restar
     let again = over(&own, &authority);
     assert_eq!(again.bootstrap(), catching_up);
     let asked = Follow {
+        witness: None,
         epoch: EPOCH,
         history: HISTORY,
         next: [5, 1, 1],

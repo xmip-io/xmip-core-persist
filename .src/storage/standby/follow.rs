@@ -167,7 +167,14 @@ impl StorageNode {
             if let Shipped::Stopped(epoch, next, successor) = frame {
                 return Ok(self.succeeding(&mut watched, (epoch, next, successor), taking));
             }
+            let receipt = self.witness().is_some() && matches!(frame, Shipped::Beat(_));
             self.take(frame, taking)?;
+            if receipt {
+                // take(Beat) has synced every dirty database, including its position.
+                std::io::Write::write_all(&mut watched, &[u8::from(self.bootstrap().is_ready())])
+                    .map_err(StandbyError::Io)?;
+                std::io::Write::flush(&mut watched).map_err(StandbyError::Io)?;
+            }
         }
         Ok(Ended::Lost)
     }
@@ -186,6 +193,7 @@ impl StorageNode {
             Bootstrap::CatchingUp { epoch: copied, .. } => copied == epoch,
         };
         Follow {
+            witness: self.witness_key(),
             epoch,
             history: if goes_on { self.copies.history() } else { 0 },
             next: self.copies.next(),

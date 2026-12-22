@@ -90,6 +90,7 @@ pub(super) fn asking_to_follow(address: &str, identity: &tls::Identity) -> tls::
     ));
     let mut connection = tls::client_with("127.0.0.1", tcp, config).expect("a session");
     let asked = Follow {
+        witness: None,
         epoch: 0,
         history: 0,
         next: [1; 3],

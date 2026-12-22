@@ -1,3 +1,5 @@
+//! The following describes the default mode. A configured witness instead
+//! arbitrates an exclusive writer and requires two durable copies (see witness).
 //! A Storage node among several, each keeping the databases itself: one
 //! is the primary, serving every operation, and the others are standbys,
 //! each copying the primary's writes behind it, in order (ADR-0056,
@@ -84,6 +86,7 @@ mod shipped;
 mod succession;
 pub use cadence::Cadence;
 mod timings;
+mod witness;
 
 pub use bootstrap::Bootstrap;
 pub use copied::Copied;
@@ -371,7 +374,7 @@ impl StorageNode {
     /// Whether it is the primary now.
     #[must_use]
     pub fn is_primary(&self) -> bool {
-        self.primary().is_some()
+        self.authorized() && self.primary().is_some()
     }
 
     /// Its place among the Storage nodes listed, from zero, found by the

@@ -42,11 +42,19 @@ impl StorageNode {
         (asked, place): (&Follow, usize),
         (standby, server): ((Option<&str>, &str), &AtomicBool),
     ) {
+        if asked.witness != self.witness_key() {
+            self.told("replication refused: witness settings differ");
+            return;
+        }
+        let epoch = self.held().epoch;
         let _shipping = shipping(self);
         let at = u32::try_from(place).ok();
         let handed = self.followers.began(standby, (asked.next, at));
         self.standbys_moved();
         let shipped = self.shipping(connection, (asked, place), (&handed, server));
+        if let Some(witness) = self.witness() {
+            witness.disconnected(epoch);
+        }
         self.followers.ended(&handed);
         self.standbys_moved();
         if let Err(reason) = shipped {
@@ -65,6 +73,27 @@ impl StorageNode {
         if let Some(primary) = self.primary() {
             primary.standbys_moved();
         }
+    }
+
+    fn checkpoint(
+        &self,
+        connection: &mut (impl Read + Write),
+        epoch: u64,
+        next: [u64; DATABASES],
+    ) -> Result<(), StandbyError> {
+        send(connection, &Shipped::Beat(epoch))?;
+        if let Some(witness) = self.witness() {
+            let mut receipt = [0];
+            connection
+                .read_exact(&mut receipt)
+                .map_err(StandbyError::Io)?;
+            match receipt[0] {
+                1 => witness.confirmed(epoch, next),
+                0 => witness.disconnected(epoch),
+                _ => return Err(StandbyError::CutShort),
+            }
+        }
+        Ok(())
     }
 
     fn shipping(
@@ -95,7 +124,7 @@ impl StorageNode {
         // to hand it: until 2026-11-24 an idle primary handed a new follower
         // its first beat a beat later, and its node said it ready that late
         // (open problem 140).
-        send(connection, &Shipped::Beat(epoch))?;
+        self.checkpoint(connection, epoch, next)?;
         loop {
             // What it waits on read first, then whether it stops: a stop
             // drains, then wakes it, so either it sees the stop or the wake
@@ -113,7 +142,7 @@ impl StorageNode {
             // Signal the end of a nonempty replication turn immediately.
             // The same frame already flushes a standby on an idle heartbeat.
             if moved && !stopping {
-                send(connection, &Shipped::Beat(epoch))?;
+                self.checkpoint(connection, epoch, next)?;
             }
             if stopping && !moved {
                 // The node stopped in order, not its server alone: it says
@@ -126,7 +155,7 @@ impl StorageNode {
             if !moved {
                 self.copies.wait(seen, self.beat());
                 if self.copies.count() == seen {
-                    send(connection, &Shipped::Beat(epoch))?;
+                    self.checkpoint(connection, epoch, next)?;
                 }
             }
         }

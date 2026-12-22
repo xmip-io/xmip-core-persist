@@ -79,6 +79,8 @@ impl Form for Standing {
 /// amendment 2026-11-24).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Follow {
+    /// Dedicated witness claim key, absent on the original protocol.
+    pub witness: Option<(u128, String)>,
     pub epoch: u64,
     pub history: u128,
     pub next: [u64; DATABASES],
@@ -91,6 +93,10 @@ impl Form for Follow {
         for next in self.next {
             out.u64_be(next);
         }
+        if let Some((set, address)) = &self.witness {
+            out.u128_be(*set);
+            field::text(out, address);
+        }
     }
 
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
@@ -98,6 +104,11 @@ impl Form for Follow {
             epoch: cursor.u64_be()?,
             history: cursor.u128_be()?,
             next: [cursor.u64_be()?, cursor.u64_be()?, cursor.u64_be()?],
+            witness: if cursor.is_empty() {
+                None
+            } else {
+                Some((cursor.u128_be()?, field::read_text(cursor)?))
+            },
         })
     }
 }

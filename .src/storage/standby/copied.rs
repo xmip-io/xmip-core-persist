@@ -81,6 +81,9 @@ impl<E: Engine> Engine for Copied<E> {
     }
 
     fn apply_deferred(&self, batch: &[BorrowedChange<'_>]) -> Result<(), PersistError> {
+        if self.copies.witness.get().is_some() {
+            return self.apply(batch);
+        }
         let write = || self.engine.apply_deferred(batch).map(|()| true);
         self.written(false, write, || owned(batch)).map(drop)
     }
@@ -95,6 +98,7 @@ impl<E: Engine> Engine for Copied<E> {
         source: &mut crate::PageSource<'_>,
         durable: bool,
     ) -> Result<(), PersistError> {
+        let durable = durable || self.copies.witness.get().is_some();
         self.copies
             .commit(self.database, durable, |number| {
                 let database = u8::try_from(self.database)
@@ -108,6 +112,7 @@ impl<E: Engine> Engine for Copied<E> {
     }
 
     fn apply_sealed(&self, mut batch: crate::Sealed, durable: bool) -> Result<(), PersistError> {
+        let durable = durable || self.copies.witness.get().is_some();
         self.copies
             .commit(self.database, durable, |_| {
                 batch.apply_to(&self.engine, durable)?;

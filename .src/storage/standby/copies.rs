@@ -80,6 +80,7 @@ pub struct Copies {
     told: Revision,
     /// Set once its Storage node's stop takes no write more ([`Copies::close`]).
     closed: AtomicBool,
+    pub(super) witness: std::sync::OnceLock<super::witness::Witness>,
 }
 
 impl fmt::Debug for Copies {
@@ -109,6 +110,7 @@ impl Copies {
             most,
             told: Revision::new(),
             closed: AtomicBool::new(false),
+            witness: std::sync::OnceLock::new(),
         }
     }
 
@@ -190,6 +192,8 @@ impl Copies {
         durable: bool,
         write: impl FnOnce(u64) -> Result<Option<Stored>, PersistError>,
     ) -> Result<bool, PersistError> {
+        let epoch = self.active_epoch();
+        self.confirm(epoch, None)?;
         let mut kept = self.kept(database);
         if self.closed.load(Ordering::SeqCst) {
             return Err(PersistError::Standby {
@@ -202,6 +206,7 @@ impl Copies {
         if !matches!(&changes, Stored::Memory(write) if write.len() == 0) {
             kept.keep(database, changes, self.most);
         }
+        let target = kept.next;
         let advanced = durable && kept.synced < kept.next;
         if durable {
             kept.synced = kept.next;
@@ -210,6 +215,7 @@ impl Copies {
         if advanced {
             self.tell();
         }
+        self.confirm(epoch, Some((database, target)))?;
         Ok(true)
     }
 

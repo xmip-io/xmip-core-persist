@@ -18,7 +18,8 @@ use crate::PersistError;
 /// when the operation ends.
 fn lending(node: Arc<StorageNode>) -> DropGuard<Arc<StorageNode>, fn(Arc<StorageNode>)> {
     let given_back: fn(Arc<StorageNode>) = |node| {
-        if node.lent.fetch_sub(1, Ordering::SeqCst) == 1 && node.stopping() {
+        if node.lent.fetch_sub(1, Ordering::SeqCst) == 1 && (node.stopping() || !node.authorized())
+        {
             node.notify_settled();
         }
     };
@@ -33,7 +34,7 @@ impl StorageNode {
         let held = self.held();
         Standing {
             process: self.process,
-            primary: matches!(held.role, Role::Primary(_)) && !self.stopping(),
+            primary: matches!(held.role, Role::Primary(_)) && !self.stopping() && self.authorized(),
             epoch: held.epoch,
             history: self.copies.history(),
             next: self.copies.next(),
@@ -89,6 +90,9 @@ impl StorageNode {
         if self.stopping() {
             drop(lending);
             self.settle_while_heard(|| !self.handed.load(Ordering::SeqCst));
+            return None;
+        }
+        if !self.authorized() {
             return None;
         }
         let primary = self.primary()?;
