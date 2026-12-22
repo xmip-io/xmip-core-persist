@@ -29,6 +29,8 @@ pub(super) enum Asked {
     Publish,
     Turn,
     HandOn,
+    Claim,
+    Renew,
     Other,
 }
 
@@ -41,6 +43,8 @@ impl Asked {
             }
             Request::Turn(_) => Self::Turn,
             Request::HandOn(_) => Self::HandOn,
+            Request::Claim(..) => Self::Claim,
+            Request::Renew(..) => Self::Renew,
             _ => Self::Other,
         }
     }
@@ -51,6 +55,7 @@ impl Asked {
 pub(super) struct Crossed {
     published: AtomicU64,
     taken: AtomicU64,
+    exchanges: AtomicU64,
 }
 
 impl Crossed {
@@ -60,6 +65,11 @@ impl Crossed {
             counter.fetch_add(1, Ordering::Relaxed);
         };
         match (asked, answer) {
+            // Separate control requests. Only an arbitration listener publishes
+            // these as witness activity. Even a denied lease is an exchange.
+            (Asked::Claim, Answer::Claim(_)) | (Asked::Renew, Answer::Claims(_)) => {
+                add(&self.exchanges);
+            }
             (Asked::Publish, Answer::Claims(_)) => add(&self.published),
             (Asked::Turn, Answer::Yes(true)) => {
                 add(&self.taken);
@@ -79,6 +89,8 @@ pub struct Peer {
     pub node: String,
     pub published: u64,
     pub taken: u64,
+    /// Answered claim and renewal requests, separate from payload counts.
+    pub exchanges: u64,
 }
 
 /// Every node's counter, by node, kept across its connections.
@@ -107,6 +119,7 @@ impl Peers {
                 node: node.clone(),
                 published: read(&crossed.published),
                 taken: read(&crossed.taken),
+                exchanges: read(&crossed.exchanges),
             })
             .collect()
     }
@@ -158,6 +171,7 @@ mod tests {
                 node: "edge-01".into(),
                 published: 2,
                 taken: 2,
+                exchanges: 0,
             }],
             "kept across its connections, by the node its certificate names"
         );
@@ -172,6 +186,10 @@ mod tests {
         let claimed = Request::Claim(claim(), 0);
         node.count(Asked::of(&claimed), &Answer::Claim(None));
         node.count(Asked::of(&claimed), &Answer::Claim(Some(claim())));
+        let renew = Request::Renew(vec![claim()], 0);
+        node.count(Asked::of(&renew), &Answer::Claims(vec![claim()]));
+        node.count(Asked::of(&renew), &Answer::Failed("offline".into()));
+        assert_eq!(peers.counted()[0].exchanges, 3);
         let released = Request::Release(claim());
         node.count(Asked::of(&released), &Answer::Yes(true));
         // A hand-on whose claim was no longer its holder's.
