@@ -78,7 +78,7 @@ impl StorageNode {
         loop {
             let heard = self.successor_heard.load(Ordering::SeqCst);
             let unheard = || self.successor_heard.load(Ordering::SeqCst) == heard;
-            self.settle_while(self.timings.silence, || holds() && unheard());
+            self.settle_while(self.silence(), || holds() && unheard());
             if !holds() || unheard() {
                 return;
             }

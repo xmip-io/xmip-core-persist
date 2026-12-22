@@ -134,7 +134,7 @@ impl StorageNode {
     /// the socket held for the stop to shut, which ends the read at once
     /// where the platform wakes it, Linux and macOS.
     fn following(&self, address: &str, taking: &mut Taking) -> Result<Ended, StandbyError> {
-        let mut connection = self.connect(address, self.timings.silence)?;
+        let mut connection = self.connect(address, self.silence())?;
         // Held before the stop is looked at, so a stop that shuts nothing
         // yet is seen before the first read.
         self.followed.hold(connection.sock.try_clone().ok());
@@ -145,7 +145,7 @@ impl StorageNode {
             .set_read_timeout(Some(WATCH))
             .map_err(StandbyError::Io)?;
         let mut watched = Watched {
-            silence: Some(self.timings.silence),
+            silence: Some(self.silence()),
             ..Watched::new(
                 &mut connection,
                 || self.stopping(),
@@ -154,7 +154,7 @@ impl StorageNode {
         };
         while !self.stopping() {
             let frame = super::shipped::receive(&mut watched)
-                .map_err(|e| StandbyError::Silent(self.timings.silence, e))?
+                .map_err(|e| StandbyError::Silent(self.silence(), e))?
                 .ok_or(StandbyError::Closed)?;
             // Handed its first frame, it is following: told, so its node
             // publishes it at once.

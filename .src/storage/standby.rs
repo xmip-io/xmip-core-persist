@@ -65,6 +65,7 @@
 //! standby is counted, by the node its certificate names (`followers`).
 
 mod bootstrap;
+mod cadence;
 mod copied;
 mod copies;
 mod delegated;
@@ -81,6 +82,7 @@ mod served;
 mod ship;
 mod shipped;
 mod succession;
+pub use cadence::Cadence;
 mod timings;
 
 pub use bootstrap::Bootstrap;
@@ -138,6 +140,7 @@ pub struct StorageNode {
     config: Arc<tls::ClientConfig>,
     reaching: Arc<StorageClient>,
     timings: Timings,
+    cadence: OnceLock<Mutex<cadence::Measured>>,
     /// What its standby's syncs, its primary's times and its own client's
     /// passing over are counted on.
     clock: Arc<dyn Clock>,
@@ -300,6 +303,7 @@ impl StorageNode {
             config: Arc::new(tls::alpn::offering(config, &[ALPN])),
             reaching: Arc::new(reaching),
             timings,
+            cadence: OnceLock::new(),
             clock,
             stopping: AtomicBool::new(false),
             followed: follow::Followed::default(),

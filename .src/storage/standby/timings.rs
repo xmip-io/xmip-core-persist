@@ -4,18 +4,12 @@
 
 use std::time::Duration;
 
-/// How often a primary says it is there to a standby it has nothing to
-/// hand, and its successor that it is keeping its epoch still as the
-/// primary stops in order (`succession`), where the node's `[tuning]
-/// storage_beat` does not say.
+/// Legacy fixed heartbeat for callers constructing explicit timings.
+/// The runtime uses [`super::Cadence`] when the setting is absent.
 pub const BEAT: Duration = Duration::from_millis(100);
 
-/// How long a Storage node waits to hear from another — the standing it
-/// asks for, its primary's next write or beat, its successor's word as it
-/// hands over — how often a primary asks the others what they are, and the
-/// least time between two rounds of asking them again for a node's
-/// certificate none presented (`proven`), where the node's `[tuning]
-/// storage_silence` does not say.
+/// Legacy fixed silence for callers constructing explicit timings.
+/// The runtime uses [`super::Cadence`] when the setting is absent.
 pub const SILENCE: Duration = Duration::from_secs(1);
 
 /// The rolling budget in bytes for each database the node keeps for a

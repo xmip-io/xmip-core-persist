@@ -124,7 +124,7 @@ impl StorageNode {
                 return Ok(());
             }
             if !moved {
-                self.copies.wait(seen, self.timings.beat);
+                self.copies.wait(seen, self.beat());
                 if self.copies.count() == seen {
                     send(connection, &Shipped::Beat(epoch))?;
                 }

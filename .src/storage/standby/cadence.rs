@@ -1,0 +1,136 @@
+//! Idle heartbeats and failure detection share the same peer measurements.
+use super::StorageNode;
+use std::sync::Mutex;
+use std::time::Duration;
+use xcore::clock::between;
+use xcore::lock::Locked;
+
+/// A missing setting follows measured Storage round trips independently.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Cadence {
+    /// Explicit idle heartbeat interval.
+    pub beat: Option<Duration>,
+    /// Explicit interval without a reply.
+    pub silence: Option<Duration>,
+}
+
+impl Cadence {
+    /// Initial heartbeat and silence before any peer has answered.
+    #[must_use]
+    pub fn initial(self, timeout: Duration) -> (Duration, Duration) {
+        self.intervals(timeout, Duration::ZERO)
+    }
+
+    fn intervals(self, timeout: Duration, slowest: Duration) -> (Duration, Duration) {
+        // Keep room for ten beats at startup. Even the slowest automatic
+        // sender beats twice within a cold listener's budget at equal timeout.
+        let budget = (timeout / 5 + slowest.saturating_mul(4))
+            .min(timeout)
+            .max(Duration::from_nanos(1));
+        let silence = self.silence.unwrap_or_else(|| {
+            self.beat
+                .map_or(budget, |beat| budget.max(beat.saturating_mul(10)))
+        });
+        let beat = self
+            .beat
+            .unwrap_or_else(|| (budget.min(silence) / 10).max(Duration::from_nanos(1)));
+        (beat, silence)
+    }
+}
+
+/// One smoothed estimate per listed peer. A fast peer cannot mask a slow one.
+pub(super) struct Measured {
+    policy: Cadence,
+    samples: Vec<Option<Duration>>,
+    intervals: (Duration, Duration),
+}
+
+impl Measured {
+    fn new(policy: Cadence, timeout: Duration, count: usize) -> Self {
+        Self {
+            policy,
+            samples: vec![None; count],
+            intervals: policy.initial(timeout),
+        }
+    }
+
+    fn record(&mut self, place: usize, elapsed: Duration, timeout: Duration) {
+        let sample = &mut self.samples[place];
+        *sample = Some(sample.map_or(elapsed, |old| old.saturating_sub(old / 4) + elapsed / 4));
+        let slowest = self
+            .samples
+            .iter()
+            .flatten()
+            .copied()
+            .max()
+            .unwrap_or_default();
+        self.intervals = self.policy.intervals(timeout, slowest);
+    }
+}
+
+impl StorageNode {
+    /// Install once before starting peer discovery. Explicit timings supplied
+    /// to the constructor continue to apply when no policy is installed.
+    pub fn configure_cadence(&self, policy: Cadence) {
+        self.cadence.get_or_init(|| {
+            Mutex::new(Measured::new(
+                policy,
+                self.timings.timeout,
+                self.listed.len(),
+            ))
+        });
+    }
+
+    pub(super) fn observed(&self, place: usize, started: i128) {
+        if let Some(state) = self.cadence.get() {
+            let elapsed = between(started, self.clock.monotonic_nanos());
+            state.locked().record(place, elapsed, self.timings.timeout);
+        }
+    }
+
+    pub(super) fn beat(&self) -> Duration {
+        self.cadence
+            .get()
+            .map_or(self.timings.beat, |state| state.locked().intervals.0)
+    }
+
+    pub(super) fn silence(&self) -> Duration {
+        self.cadence
+            .get()
+            .map_or(self.timings.silence, |state| state.locked().intervals.1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cadence, Measured};
+    use std::time::Duration;
+
+    #[test]
+    fn overrides_survive_slow_peer_samples() {
+        let ms = Duration::from_millis;
+        for (beat, silence, expected) in [
+            (Some(ms(100)), None, (ms(100), ms(3000))),
+            (None, Some(ms(1000)), (ms(100), ms(1000))),
+            (Some(ms(20)), Some(ms(700)), (ms(20), ms(700))),
+        ] {
+            let mut measured = Measured::new(Cadence { beat, silence }, ms(5000), 1);
+            measured.record(0, ms(500), ms(5000));
+            assert_eq!(measured.intervals, expected);
+        }
+    }
+
+    #[test]
+    fn slowest_peer_sets_both_intervals_and_recovers_gradually() {
+        let ms = Duration::from_millis;
+        let mut measured = Measured::new(Cadence::default(), ms(2500), 2);
+        assert_eq!(measured.intervals, (ms(50), ms(500)));
+        measured.record(1, ms(100), ms(2500));
+        measured.record(0, ms(10), ms(2500));
+        assert_eq!(measured.intervals, (ms(90), ms(900)));
+        measured.record(1, ms(20), ms(2500));
+        assert_eq!(measured.intervals, (ms(82), ms(820)));
+        measured.record(0, ms(2300), ms(2500));
+        assert_eq!(measured.intervals, (ms(250), ms(2500)));
+    }
+}

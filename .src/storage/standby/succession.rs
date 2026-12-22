@@ -218,7 +218,7 @@ impl StorageNode {
             .and_then(|place| self.listed.get(place))
             .map_or("its successor", String::as_str);
         let mut answering = Watched {
-            silence: Some(self.timings.silence),
+            silence: Some(self.silence()),
             ..Watched::new(connection, || false, || self.clock.monotonic_nanos())
         };
         let said = loop {
@@ -314,7 +314,7 @@ impl StorageNode {
         std::thread::scope(|scope| {
             let shared = &shared;
             let saying = move || {
-                while keeping.recv_timeout(self.timings.beat) == Err(RecvTimeoutError::Timeout) {
+                while keeping.recv_timeout(self.beat()) == Err(RecvTimeoutError::Timeout) {
                     // Answered, or its primary gone: nothing more to say.
                     let mut held = shared.locked();
                     let Some(to) = held.as_mut() else {
@@ -389,7 +389,7 @@ impl StorageNode {
         self.notify_settled();
         if let Err(problem) = promoted {
             self.told(&format!("could not succeed its primary: {problem}"));
-            self.rest(self.timings.beat);
+            self.rest(self.beat());
         }
     }
 }

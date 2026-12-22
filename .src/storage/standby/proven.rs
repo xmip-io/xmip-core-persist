@@ -57,7 +57,7 @@ impl StorageNode {
     #[must_use]
     pub fn listed_as(&self, leaf: &[u8]) -> Option<usize> {
         self.presenting(leaf).or_else(|| {
-            let within = (self.clock.as_ref(), self.timings.silence);
+            let within = (self.clock.as_ref(), self.silence());
             let asked = self.asked_again.round(within, || {
                 let _ = self.standings();
             });

@@ -57,7 +57,7 @@ impl StorageNode {
     /// at the most.
     fn held_while_succeeding(&self) {
         if self.succeeding.load(Ordering::SeqCst) {
-            self.settle_while(self.timings.silence, || {
+            self.settle_while(self.silence(), || {
                 self.succeeding.load(Ordering::SeqCst) && !self.is_primary()
             });
         }

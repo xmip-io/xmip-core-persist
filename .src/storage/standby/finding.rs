@@ -43,7 +43,7 @@ impl StorageNode {
                 let (address, epoch) = (primary.address.clone(), primary.standing.epoch);
                 if let Err(problem) = self.stand_by(&address, epoch) {
                     self.told(&format!("could not follow {address}: {problem}"));
-                    self.rest(self.timings.beat);
+                    self.rest(self.beat());
                     continue;
                 }
                 let place = primary.place;
@@ -56,7 +56,7 @@ impl StorageNode {
                     Ended::Succeeding(epoch, acknowledged) => {
                         self.succeed(epoch, acknowledged.then_some(place));
                     }
-                    Ended::Deferring => self.rest(self.timings.beat),
+                    Ended::Deferring => self.rest(self.beat()),
                     Ended::Lost => {}
                 }
                 continue;
@@ -64,7 +64,7 @@ impl StorageNode {
             if self.promoting(&answered, epoch) {
                 continue;
             }
-            self.rest(self.timings.beat);
+            self.rest(self.beat());
         }
     }
 
@@ -86,7 +86,7 @@ impl StorageNode {
             .and_then(|()| self.promote(next));
         if let Err(problem) = promoted {
             self.told(&format!("could not be promoted: {problem}"));
-            self.rest(self.timings.beat);
+            self.rest(self.beat());
         }
         true
     }
@@ -242,7 +242,7 @@ impl StorageNode {
     /// While the primary: ask the others, each silence, and step down
     /// where one is the primary of a later epoch.
     fn keep_primary(&self) {
-        self.rest(self.timings.silence);
+        self.rest(self.silence());
         // Woken by its stop: it asks nobody, a stop never waits on another.
         if self.stopping() {
             return;
@@ -314,12 +314,18 @@ impl StorageNode {
     /// of asking, and the settling once every one listed answers again,
     /// within the silence.
     fn ask_standing(&self, place: usize, address: &str) -> Result<Standing, StandbyError> {
-        let mut connection = self.connect(address, self.timings.silence)?;
+        let started = self.clock.monotonic_nanos();
+        let mut connection = self.connect(address, self.silence())?;
         wire::send(&mut connection, &Request::Standing).map_err(StandbyError::Io)?;
         let answered = wire::receive::<Answer>(&mut connection).map_err(StandbyError::Io)?;
         self.presented_on(place, &connection);
         match answered {
-            Some(Answer::Standing(standing)) => Ok(standing),
+            Some(Answer::Standing(standing)) => {
+                if standing.process != self.process {
+                    self.observed(place, started);
+                }
+                Ok(standing)
+            }
             other => Err(StandbyError::Answered(Box::new(other))),
         }
     }
