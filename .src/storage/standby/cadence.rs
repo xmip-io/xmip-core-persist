@@ -12,6 +12,8 @@ pub struct Cadence {
     pub beat: Option<Duration>,
     /// Explicit interval without a reply.
     pub silence: Option<Duration>,
+    /// Explicit renewal interval for a witnessed writer.
+    pub witness_renew: Option<Duration>,
 }
 
 impl Cadence {
@@ -19,6 +21,17 @@ impl Cadence {
     #[must_use]
     pub fn initial(self, timeout: Duration) -> (Duration, Duration) {
         self.intervals(timeout, Duration::ZERO)
+    }
+
+    fn renewal(self, silence: Duration, reply: Duration, timeout: Duration) -> Duration {
+        self.witness_renew
+            .filter(|d| !d.is_zero())
+            .unwrap_or_else(|| {
+                // Allow four witness round trips, with a floor from peer discovery.
+                (silence / 4)
+                    .max(reply.saturating_mul(4).min(timeout))
+                    .max(Duration::from_nanos(1))
+            })
     }
 
     fn intervals(self, timeout: Duration, slowest: Duration) -> (Duration, Duration) {
@@ -88,6 +101,17 @@ impl StorageNode {
         }
     }
 
+    pub(super) fn witness_renewal(&self, reply: Duration) -> Duration {
+        let (policy, silence) = self.cadence.get().map_or_else(
+            || (Cadence::default(), self.timings.silence),
+            |state| {
+                let state = state.locked();
+                (state.policy, state.intervals.1)
+            },
+        );
+        policy.renewal(silence, reply, self.timings.timeout)
+    }
+
     pub(super) fn beat(&self) -> Duration {
         self.cadence
             .get()
@@ -107,6 +131,18 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    fn renewal_tracks_peers_and_witness_unless_overridden() {
+        let ms = Duration::from_millis;
+        let mut policy = Cadence::default();
+        assert_eq!(policy.renewal(ms(2000), ms(0), ms(2000)), ms(500));
+        assert_eq!(policy.renewal(ms(800), ms(10), ms(2000)), ms(200));
+        assert_eq!(policy.renewal(ms(800), ms(150), ms(2000)), ms(600));
+        assert_eq!(policy.renewal(ms(800), ms(900), ms(2000)), ms(2000));
+        policy.witness_renew = Some(ms(700));
+        assert_eq!(policy.renewal(ms(800), ms(900), ms(2000)), ms(700));
+    }
+
+    #[test]
     fn overrides_survive_slow_peer_samples() {
         let ms = Duration::from_millis;
         for (beat, silence, expected) in [
@@ -114,7 +150,15 @@ mod tests {
             (None, Some(ms(1000)), (ms(100), ms(1000))),
             (Some(ms(20)), Some(ms(700)), (ms(20), ms(700))),
         ] {
-            let mut measured = Measured::new(Cadence { beat, silence }, ms(5000), 1);
+            let mut measured = Measured::new(
+                Cadence {
+                    beat,
+                    silence,
+                    ..Cadence::default()
+                },
+                ms(5000),
+                1,
+            );
             measured.record(0, ms(500), ms(5000));
             assert_eq!(measured.intervals, expected);
         }

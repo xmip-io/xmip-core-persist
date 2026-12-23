@@ -228,7 +228,7 @@ impl StorageNode {
             });
         }
         if let Some(witness) = self.witness() {
-            witness.acquire(self.process, self.silence())?;
+            witness.acquire(self)?;
         }
         self.keep_epoch(epoch)?;
         if self.copies.history() == 0 {
@@ -259,8 +259,8 @@ impl StorageNode {
     /// where one is the primary of a later epoch.
     fn keep_primary(&self) {
         if let Some(witness) = self.witness() {
-            self.rest(self.silence());
-            if !self.stopping() && !witness.renew(self.silence()) {
+            self.rest(witness.renew_after());
+            if !self.stopping() && !witness.renew(self) {
                 witness.fence();
                 self.told("writer fenced: witness lease not renewed");
                 self.stand(Role::Finding);

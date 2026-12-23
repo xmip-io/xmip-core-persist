@@ -21,9 +21,18 @@ pub(super) struct Witness {
 #[derive(Default)]
 struct State {
     grant: Option<(Claim, Instant)>,
+    renew_after: Duration,
+    round_trip: Duration,
     // Epoch and durable next numbers on the authenticated peer.
     replica: Option<(u64, [u64; DATABASES])>,
     active: Option<u64>,
+}
+
+impl State {
+    fn observed(&mut self, elapsed: Duration) {
+        // React immediately to a slow reply and recover gradually.
+        self.round_trip = elapsed.max(self.round_trip.saturating_sub(self.round_trip / 4));
+    }
 }
 
 fn refused(reason: &str) -> PersistError {
@@ -102,6 +111,15 @@ impl StorageNode {
 }
 
 impl Witness {
+    pub(super) fn renew_after(&self) -> Duration {
+        let state = self.state.locked();
+        state.grant.as_ref().map_or(Duration::ZERO, |(_, until)| {
+            state
+                .renew_after
+                .min(until.saturating_duration_since(Instant::now()))
+        })
+    }
+
     fn valid(&self) -> bool {
         self.state
             .locked()
@@ -112,9 +130,11 @@ impl Witness {
 
     // The local budget begins BEFORE asking, and ends halfway through the
     // remote term. A late reply cannot extend authority by the network delay.
-    pub(super) fn acquire(&self, process: u128, silence: Duration) -> Result<(), PersistError> {
+    pub(super) fn acquire(&self, node: &StorageNode) -> Result<(), PersistError> {
+        let process = node.process;
+        let interval = node.witness_renewal(self.state.locked().round_trip);
         let start = Instant::now();
-        let budget = silence.saturating_mul(3);
+        let budget = interval.saturating_mul(3);
         let token = u128::from_be_bytes(codec::random::array());
         let grant = self
             .client
@@ -125,10 +145,12 @@ impl Witness {
                 budget.saturating_mul(2),
             )?
             .ok_or_else(|| refused("the witness still holds another writer"))?;
+        let mut state = self.state.locked();
+        state.observed(start.elapsed());
         if start.elapsed() >= budget {
             return Err(refused("late witness grant"));
         }
-        let mut state = self.state.locked();
+        state.renew_after = interval;
         state.grant = Some((grant, start + budget));
         state.replica = None;
         state.active = None;
@@ -136,7 +158,8 @@ impl Witness {
         Ok(())
     }
 
-    pub(super) fn renew(&self, silence: Duration) -> bool {
+    pub(super) fn renew(&self, node: &StorageNode) -> bool {
+        let interval = node.witness_renewal(self.state.locked().round_trip);
         let Some((claim, until)) = self.state.locked().grant.clone() else {
             return false;
         };
@@ -144,19 +167,22 @@ impl Witness {
         if start >= until {
             return false;
         }
-        let budget = silence.saturating_mul(3);
+        let budget = interval.saturating_mul(3);
         let result = self
             .client
             .renew(std::slice::from_ref(&claim), budget.saturating_mul(2));
-        if Instant::now() >= until || start.elapsed() >= budget {
-            return false;
-        }
         match result {
             Ok(held) if held.len() == 1 => {
-                self.state.locked().grant = Some((claim, start + budget));
+                let mut state = self.state.locked();
+                state.observed(start.elapsed());
+                if Instant::now() >= until || start.elapsed() >= budget {
+                    return false;
+                }
+                state.renew_after = interval;
+                state.grant = Some((claim, start + budget));
                 true
             }
-            Err(_) => self.valid(),
+            Err(_) => start.elapsed() < budget && self.valid(),
             _ => false,
         }
     }
