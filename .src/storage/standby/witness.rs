@@ -236,6 +236,12 @@ impl Witness {
             {
                 return Ok(());
             }
+            // Before the engine write there is nothing to replicate. Let the
+            // caller retain the work instead of holding it through a timeout.
+            // After the write only the durable position can settle the outcome.
+            if target.is_none() {
+                return Err(refused("write refused before commit: no confirmed standby"));
+            }
             state = self.moved.waited_for(state, left).0;
         }
     }
