@@ -29,7 +29,7 @@ impl Request {
             Self::WriteJourney(_) => ("write", "write_journey"),
             Self::ReadJourney(_) => ("read", "read_journey"),
             // A claim asked ahead of its sync is a claim, admitted as one.
-            Self::Claim(..) | Self::ClaimAhead(..) => ("write", "claim"),
+            Self::Claim(..) | Self::ClaimAhead(..) | Self::Reserve(..) => ("write", "claim"),
             Self::ClaimRead(..) => ("write", "claim_read"),
             Self::Renew(..) => ("write", "renew"),
             Self::Release(_) => ("write", "release"),

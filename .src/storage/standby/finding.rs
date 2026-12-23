@@ -41,6 +41,9 @@ impl StorageNode {
                     && answer.standing.epoch >= epoch
             });
             if let Some(primary) = primary {
+                if let Some(witness) = self.witness() {
+                    witness.following();
+                }
                 let (address, epoch) = (primary.address.clone(), primary.standing.epoch);
                 if let Err(problem) = self.stand_by(&address, epoch) {
                     self.told(&format!("could not follow {address}: {problem}"));
@@ -341,7 +344,7 @@ impl StorageNode {
     /// within the silence.
     fn ask_standing(&self, place: usize, address: &str) -> Result<Standing, StandbyError> {
         let started = self.clock.monotonic_nanos();
-        let mut connection = self.connect(address, self.silence())?;
+        let mut connection = self.connect(address, self.probe_budget())?;
         wire::send(&mut connection, &Request::Standing).map_err(StandbyError::Io)?;
         let answered = wire::receive::<Answer>(&mut connection).map_err(StandbyError::Io)?;
         self.presented_on(place, &connection);

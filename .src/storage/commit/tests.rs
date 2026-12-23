@@ -100,11 +100,17 @@ fn a_request_asked_again_while_its_sync_is_held_is_not_answered_durable_before_i
     let (committer, _) = writer(&memory, &hooks, &keys);
     hooks.hold_syncs();
     let (taken, first) = committer.ahead(claim(1, 7)).expect("decided");
-    assert!(matches!(taken, Done::Claim(Some(_))), "taken");
+    assert!(
+        matches!(taken, Done::Claim(crate::storage::Reservation::Granted(_))),
+        "taken"
+    );
     assert!(hooks.wait_held(Duration::from_secs(10)), "its sync is held");
     // Asked again under its token: found written, nothing of its own.
     let (again, repeated) = committer.ahead(claim(1, 7)).expect("decided");
-    assert!(matches!(again, Done::Claim(Some(_))), "held, as asked");
+    assert!(
+        matches!(again, Done::Claim(crate::storage::Reservation::Granted(_))),
+        "held, as asked"
+    );
     assert_eq!(first.told(), None, "the first is not durable yet");
     assert_eq!(repeated.told(), None, "nor is what found it written");
     hooks.release_syncs();

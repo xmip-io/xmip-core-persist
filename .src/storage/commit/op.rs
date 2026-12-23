@@ -67,7 +67,7 @@ pub(crate) enum Op {
 /// What a write decided.
 pub(crate) enum Done {
     Written,
-    Claim(Option<Claim>),
+    Claim(super::super::Reservation),
     /// The claims a Publication's node holds of those it asked for.
     Claims(Vec<Claim>),
     Yes(bool),

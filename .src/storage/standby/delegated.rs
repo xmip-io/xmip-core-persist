@@ -1,8 +1,5 @@
-//! Xmip Storage as whatever a Storage node is now: each operation asked of
-//! the storage its standing answers with, decided as it is asked — its own
-//! databases while it is the primary; while it is a standby, a refusal to a
-//! node asking it (`StorageNode::served`), or the primary, reached over the
-//! wire, for its own work (`StorageNode::reaching`).
+//! Delegate each operation to the current primary. Local callers may reach
+//! it remotely. A standby refuses incoming requests from other nodes.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -215,6 +212,10 @@ impl XmipStorage for Delegated {
         self.now()?.storage.replay(replay)
     }
 
+    fn reserve(&self, claim: Claim, lease: Duration) -> Result<crate::storage::Reservation> {
+        self.now()?.storage.reserve(claim, lease)
+    }
+
     fn claim(
         &self,
         journey: JourneyId,
@@ -225,8 +226,7 @@ impl XmipStorage for Delegated {
         self.now()?.storage.claim(journey, holder, token, lease)
     }
 
-    /// Lent for its answer alone: its durability outlives the loan, and a
-    /// primary stopping syncs what its writer was handed before it lets go.
+    /// Durability outlives the loan. A stopping primary syncs before releasing it.
     fn claim_ahead(
         &self,
         journey: JourneyId,

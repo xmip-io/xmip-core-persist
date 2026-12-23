@@ -85,6 +85,7 @@ pub use act::{ActOutcome, ActRecord};
 pub use audit_entry::{AuditBody, AuditEntry};
 pub use audited::{Audited, KeptStream};
 pub use chain::{canonical_form, carried_streams, chain_digest};
+pub use claim::Reservation;
 pub use claimed::Claimed;
 pub use client::{Reached, StorageClient, statement};
 pub use crossing::CrossingRecord;
@@ -518,6 +519,16 @@ pub trait XmipStorage: Send + Sync {
         token: u128,
         lease: Duration,
     ) -> Result<Option<Claim>, PersistError>;
+
+    /// Reserve a witness key, returning a relative delay on contention.
+    /// Adapters without a clock estimate can still report a refusal.
+    ///
+    /// # Errors
+    /// The same storage failures as a conditional claim.
+    fn reserve(&self, asked: Claim, lease: Duration) -> Result<Reservation, PersistError> {
+        self.claim(asked.journey, &asked.holder, asked.token, lease)
+            .map(|grant| grant.map_or(Reservation::Busy(Duration::ZERO), Reservation::Granted))
+    }
 
     /// Batch a durable claim and dependent reads, retaining each operation's
     /// boundary. A subsequent read error stays beside the claim in `Taken`;

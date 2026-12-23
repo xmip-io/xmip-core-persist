@@ -264,6 +264,30 @@ mod tests {
     }
 
     #[test]
+    fn witness_remaining_time_follows_renewals_and_never_grants_at_the_boundary() {
+        use crate::storage::Reservation;
+        let (node, clock) = node();
+        let owner = node
+            .claim(JOURNEY_ID, &holder(0), 1, LEASE)
+            .expect("claim")
+            .expect("held");
+        let reserve = || {
+            node.reserve(Claim::asked(JOURNEY_ID, &holder(1), 2), LEASE)
+                .expect("decision")
+        };
+        let tick = Duration::from_nanos(1);
+        clock.pass(LEASE / 2);
+        assert_eq!(reserve(), Reservation::Busy(LEASE / 2 + tick));
+        let renewed = node.renew(&[owner], LEASE).expect("renew");
+        assert_eq!(renewed.len(), 1);
+        assert_eq!(reserve(), Reservation::Busy(LEASE + tick));
+        clock.pass(LEASE);
+        assert_eq!(reserve(), Reservation::Busy(tick));
+        clock.pass(tick);
+        assert_matches!(reserve(), Reservation::Granted(_));
+    }
+
+    #[test]
     fn a_lapsed_claim_is_taken_over_and_its_old_holder_can_neither_renew_nor_hand_on() {
         let (node, clock) = node();
         let old = node

@@ -34,6 +34,7 @@ pub(crate) enum Answer {
     Message(Option<Box<MessageRecord>>),
     Journey(Option<Box<JourneyRecord>>),
     Claim(Option<Claim>),
+    Remaining(u64),
     /// The claims a Publication's node holds.
     Claims(Vec<Claim>),
     Yes(bool),
@@ -219,6 +220,10 @@ impl Form for Answer {
                 out.byte(3);
                 write_optional(out, record.as_ref());
             }
+            Self::Remaining(nanos) => {
+                out.byte(40);
+                out.u64_be(*nanos);
+            }
             Self::Claim(claim) => {
                 out.byte(4);
                 write_optional(out, claim.as_ref());
@@ -306,6 +311,7 @@ impl Form for Answer {
             2 => Self::Message(read_optional(cursor)?),
             3 => Self::Journey(read_optional(cursor)?),
             4 => Self::Claim(read_optional(cursor)?),
+            40 => Self::Remaining(cursor.u64_be()?),
             5 => Self::Yes(cursor.byte()? != 0),
             6 => Self::Count(cursor.u32_be()?),
             7 => Self::Audit(read_optional(cursor)?),

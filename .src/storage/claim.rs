@@ -4,6 +4,7 @@
 //! ([`super::commit`]); what a claim is written as is here.
 
 use codec::form::Form;
+use std::time::Duration;
 
 use super::commit::{Batch, CLAIM, JOURNEY, MESSAGE};
 use super::hand_on::HandOn;
@@ -11,6 +12,24 @@ use super::hold::Hold;
 use super::record::{Claim, JourneyRecord, malformed};
 use super::{failed, hold, hop};
 use crate::{EncryptedStore, Engine, PersistError};
+
+/// A witness decision. Only a granted claim conveys authority.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reservation {
+    /// The caller holds this claim.
+    Granted(Claim),
+    /// Time left on the witness clock when refused. Zero means no estimate.
+    Busy(Duration),
+}
+
+impl Reservation {
+    pub(crate) fn into_claim(self) -> Option<Claim> {
+        match self {
+            Self::Granted(claim) => Some(claim),
+            Self::Busy(_) => None,
+        }
+    }
+}
 
 /// Where a claim stands: held, or ended one of two ways, each kept as it
 /// ended so a request asked again is answered for what was done.
@@ -81,24 +100,29 @@ pub(crate) fn fence(epoch: u64, before: Option<&Claim>) -> u64 {
 /// `claim` taken in `batch` until `until`, where its Message has no claim
 /// held at `now` — none, ended, or lapsed — or one held under its own token,
 /// a request asked again: the claim held, its fence the next for `epoch`,
-/// or `None` where another holds it (`runtime-model.md` section 3: *set the
+/// or the remaining duration where another holds it (`runtime-model.md` section 3: *set the
 /// owner where the owner is empty or lapsed*).
 pub(crate) fn take<R: Engine>(
     store: &EncryptedStore<R>,
     batch: &mut Batch<'_>,
     mut claim: Claim,
     (now, until, epoch): (i128, i128, u64),
-) -> Result<Option<Claim>, PersistError> {
+) -> Result<Reservation, PersistError> {
     match stored(store, batch, &claim)? {
         Some(stored)
             if stored.standing == Standing::Held && stored.claim.until_unix_nanos >= now =>
         {
-            let ours = stored.claim.token == claim.token;
-            Ok(ours.then_some(stored.claim))
+            if stored.claim.token == claim.token {
+                return Ok(Reservation::Granted(stored.claim));
+            }
+            // The expiry instant itself is still held. Never send the owner's token.
+            let left = stored.claim.until_unix_nanos.saturating_sub(now);
+            let nanos = u64::try_from(left).unwrap_or(u64::MAX).saturating_add(1);
+            Ok(Reservation::Busy(Duration::from_nanos(nanos)))
         }
         before => {
             claim.fence = fence(epoch, before.as_ref().map(|stored| &stored.claim));
-            Ok(Some(hold(batch, claim, until)))
+            Ok(Reservation::Granted(hold(batch, claim, until)))
         }
     }
 }

@@ -104,6 +104,15 @@ pub(super) fn done(answer: Answer) -> Result<(), Answer> {
     }
 }
 
+pub(super) fn reserved(answer: Answer) -> Result<crate::storage::Reservation, Answer> {
+    use crate::storage::Reservation;
+    match answer {
+        Answer::Claim(Some(grant)) => Ok(Reservation::Granted(grant)),
+        Answer::Remaining(nanos) => Ok(Reservation::Busy(std::time::Duration::from_nanos(nanos))),
+        other => Err(other),
+    }
+}
+
 pub(super) fn claimed(answer: Answer) -> Result<Option<Claim>, Answer> {
     match answer {
         Answer::Claim(claim) => Ok(claim),

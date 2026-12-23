@@ -7,6 +7,7 @@ use super::{
     Query, Replay, Replayed, STREAM, SecretEntry, SecretName, SecretRecord, StreamChunk, StreamId,
     StreamRecord, Turn, Waiter, XmipStorage, chunk_key, dead, due, nanos, row, watch,
 };
+use crate::storage::Reservation;
 use codec::form::Form;
 
 impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
@@ -19,8 +20,7 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
     }
 
     fn write_chunk(&self, chunk: &StreamChunk) -> Result<(), PersistError> {
-        // Straight to the engine, unsynced and needing no condition: the
-        // writer's next batch syncs it with whatever it writes.
+        // The next writer batch syncs this unconditional write.
         let key = chunk_key(chunk.stream, chunk.index);
         self.runtime
             .apply_deferred(&[(CHUNK, key, Some(chunk.bytes()))])
@@ -206,10 +206,12 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
         token: u128,
         lease: Duration,
     ) -> Result<Option<Claim>, PersistError> {
-        self.claimed(Op::Claim {
-            claim: Claim::asked(journey, holder, token),
-            lease_nanos: nanos(lease),
-        })
+        self.reserve(Claim::asked(journey, holder, token), lease)
+            .map(Reservation::into_claim)
+    }
+
+    fn reserve(&self, claim: Claim, lease: Duration) -> Result<Reservation, PersistError> {
+        self.reserved(claim, lease)
     }
 
     fn claim_ahead(
@@ -219,10 +221,9 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
         token: u128,
         lease: Duration,
     ) -> Result<(Option<Claim>, Durable), PersistError> {
-        self.claimed_ahead(Op::Claim {
-            claim: Claim::asked(journey, holder, token),
-            lease_nanos: nanos(lease),
-        })
+        let asked = Claim::asked(journey, holder, token);
+        let (decision, durable) = self.reserved_ahead(asked, lease)?;
+        Ok((decision.into_claim(), durable))
     }
 
     fn renew(&self, claims: &[Claim], lease: Duration) -> Result<Vec<Claim>, PersistError> {

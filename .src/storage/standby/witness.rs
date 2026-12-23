@@ -1,7 +1,7 @@
 //! Optional arbitration for a pair. The third node runs its own independent
 //! Xmip Storage endpoint. Its durable, conditional claims are already fenced
 //! and serialized across authenticated clients. No payload goes to it.
-use super::super::{Claim, StorageClient, XmipStorage};
+use super::super::{Claim, Reservation, StorageClient, XmipStorage};
 use super::{Copies, DATABASES, StorageNode};
 use crate::PersistError;
 use std::sync::{Condvar, Mutex};
@@ -22,6 +22,7 @@ pub(super) struct Witness {
 struct State {
     grant: Option<(Claim, Instant)>,
     renew_after: Duration,
+    retry: Option<Instant>,
     round_trip: Duration,
     // Epoch and durable next numbers on the authenticated peer.
     replica: Option<(u64, [u64; DATABASES])>,
@@ -97,6 +98,11 @@ impl StorageNode {
         }
     }
 
+    pub(super) fn probe_budget(&self) -> Duration {
+        self.witness()
+            .map_or_else(|| self.silence(), |w| w.probe_budget(self))
+    }
+
     pub(super) fn witness(&self) -> Option<&Witness> {
         self.copies.witness.get()
     }
@@ -128,23 +134,57 @@ impl Witness {
             .is_some_and(|(_, until)| Instant::now() < *until)
     }
 
+    // Give discovery the same time as the outstanding reservation. A live
+    // peer may answer sooner. A silent one cannot add another full silence.
+    fn probe_budget(&self, node: &StorageNode) -> Duration {
+        let silence = node.silence();
+        let retry = self.state.locked().retry;
+        retry.map_or(silence, |due| {
+            due.saturating_duration_since(Instant::now())
+                .max(node.beat())
+                .min(silence)
+        })
+    }
+
+    pub(super) fn following(&self) {
+        self.state.locked().retry = None;
+    }
+
+    fn await_retry(&self, node: &StorageNode) -> Result<(), PersistError> {
+        let retry = self.state.locked().retry.take();
+        if let Some(due) = retry {
+            if let Some(left) = due.checked_duration_since(Instant::now()) {
+                node.rest(left);
+            }
+            if node.stopping() {
+                return Err(refused("stopped before witness retry"));
+            }
+        }
+        Ok(())
+    }
+
     // The local budget begins BEFORE asking, and ends halfway through the
     // remote term. A late reply cannot extend authority by the network delay.
     pub(super) fn acquire(&self, node: &StorageNode) -> Result<(), PersistError> {
+        self.await_retry(node)?;
         let process = node.process;
         let interval = node.witness_renewal(self.state.locked().round_trip);
         let start = Instant::now();
         let budget = interval.saturating_mul(3);
         let token = u128::from_be_bytes(codec::random::array());
-        let grant = self
-            .client
-            .claim(
-                JourneyId::new(self.set),
-                &format!("storage/{process}"),
-                token,
-                budget.saturating_mul(2),
-            )?
-            .ok_or_else(|| refused("the witness still holds another writer"))?;
+        let asked = Claim::asked(
+            JourneyId::new(self.set),
+            &format!("storage/{process}"),
+            token,
+        );
+        let grant = match self.client.reserve(asked, budget.saturating_mul(2))? {
+            Reservation::Granted(grant) => grant,
+            Reservation::Busy(left) => {
+                let delay = node.witness_retry(left);
+                self.state.locked().retry = Instant::now().checked_add(delay);
+                return Err(refused("the witness still holds another writer"));
+            }
+        };
         let mut state = self.state.locked();
         state.observed(start.elapsed());
         if start.elapsed() >= budget {

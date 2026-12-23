@@ -17,18 +17,29 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
         self.committer.submit(op).map(drop)
     }
 
-    pub(super) fn claimed(&self, op: Op) -> Result<Option<Claim>, PersistError> {
-        let (claim, durable) = self.claimed_ahead(op)?;
+    pub(super) fn reserved(
+        &self,
+        claim: Claim,
+        lease: std::time::Duration,
+    ) -> Result<crate::storage::Reservation, PersistError> {
+        let (decision, durable) = self.reserved_ahead(claim, lease)?;
         durable.wait()?;
-        Ok(claim)
+        Ok(decision)
     }
 
-    /// A claim, answered before its batch is synced, and when it is
-    /// durable: what a send under it lets its far end see it by (ADR-0018,
-    /// amendment 2026-11-12).
-    pub(super) fn claimed_ahead(&self, op: Op) -> Result<(Option<Claim>, Durable), PersistError> {
+    /// One conditional decision for ordinary claims and witness grants.
+    /// Only callers that wait for durability may act on the decision.
+    pub(super) fn reserved_ahead(
+        &self,
+        claim: Claim,
+        lease: std::time::Duration,
+    ) -> Result<(crate::storage::Reservation, Durable), PersistError> {
+        let op = Op::Claim {
+            claim,
+            lease_nanos: super::nanos(lease),
+        };
         match self.committer.ahead(op)? {
-            (Done::Claim(claim), durable) => Ok((claim, durable)),
+            (Done::Claim(decision), durable) => Ok((decision, durable)),
             _ => Err(malformed("the writer answered no claim")),
         }
     }

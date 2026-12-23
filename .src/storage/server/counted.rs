@@ -43,7 +43,7 @@ impl Asked {
             }
             Request::Turn(_) => Self::Turn,
             Request::HandOn(_) => Self::HandOn,
-            Request::Claim(..) => Self::Claim,
+            Request::Claim(..) | Request::Reserve(..) => Self::Claim,
             Request::Renew(..) => Self::Renew,
             _ => Self::Other,
         }
@@ -67,7 +67,8 @@ impl Crossed {
         match (asked, answer) {
             // Separate control requests. Only an arbitration listener publishes
             // these as witness activity. Even a denied lease is an exchange.
-            (Asked::Claim, Answer::Claim(_)) | (Asked::Renew, Answer::Claims(_)) => {
+            (Asked::Claim, Answer::Claim(_) | Answer::Remaining(_))
+            | (Asked::Renew, Answer::Claims(_)) => {
                 add(&self.exchanges);
             }
             (Asked::Publish, Answer::Claims(_)) => add(&self.published),
@@ -189,7 +190,9 @@ mod tests {
         let renew = Request::Renew(vec![claim()], 0);
         node.count(Asked::of(&renew), &Answer::Claims(vec![claim()]));
         node.count(Asked::of(&renew), &Answer::Failed("offline".into()));
-        assert_eq!(peers.counted()[0].exchanges, 3);
+        let reserve = Asked::of(&Request::Reserve(claim(), 1));
+        node.count(reserve, &Answer::Remaining(1));
+        assert_eq!(peers.counted()[0].exchanges, 4);
         let released = Request::Release(claim());
         node.count(Asked::of(&released), &Answer::Yes(true));
         // A hand-on whose claim was no longer its holder's.

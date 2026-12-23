@@ -198,6 +198,11 @@ impl XmipStorage for StorageClient {
         self.request(&Request::ReadJourney(journey), super::expected::journey)
     }
 
+    fn reserve(&self, claim: Claim, lease: Duration) -> Result<crate::storage::Reservation> {
+        let nanos = crate::storage::row::span_nanos(lease);
+        self.request(&Request::Reserve(claim, nanos), super::expected::reserved)
+    }
+
     fn claim(
         &self,
         journey: JourneyId,

@@ -3,11 +3,11 @@
 
 use std::time::Duration;
 
-use super::super::XmipStorage;
 use super::super::durable::Durable;
 use super::super::record::Claim;
 use super::super::watch::Position;
 use super::super::wire::{Answer, Request};
+use super::super::{Reservation, XmipStorage, row::span_nanos};
 use super::waiters::{Waiters, Waiting};
 use crate::PersistError;
 
@@ -55,6 +55,14 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
         Request::ReadJourney(id) => storage
             .read_journey(id)
             .map(|record| Answer::Journey(record.map(Box::new))),
+        Request::Reserve(claim, lease) => {
+            storage
+                .reserve(claim, Duration::from_nanos(lease))
+                .map(|decision| match decision {
+                    Reservation::Granted(grant) => Answer::Claim(Some(grant)),
+                    Reservation::Busy(left) => Answer::Remaining(span_nanos(left)),
+                })
+        }
         Request::Claim(claim, lease) => storage
             .claim(
                 claim.journey,

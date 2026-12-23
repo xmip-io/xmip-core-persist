@@ -14,6 +14,8 @@ pub struct Cadence {
     pub silence: Option<Duration>,
     /// Explicit renewal interval for a witnessed writer.
     pub witness_renew: Option<Duration>,
+    /// Maximum delay before reconsidering a refused reservation.
+    pub witness_retry: Option<Duration>,
 }
 
 impl Cadence {
@@ -21,6 +23,14 @@ impl Cadence {
     #[must_use]
     pub fn initial(self, timeout: Duration) -> (Duration, Duration) {
         self.intervals(timeout, Duration::ZERO)
+    }
+
+    fn retry(self, remaining: Duration, silence: Duration) -> Duration {
+        let cap = self
+            .witness_retry
+            .filter(|d| !d.is_zero())
+            .unwrap_or(silence);
+        remaining.min(cap)
     }
 
     fn renewal(self, silence: Duration, reply: Duration, timeout: Duration) -> Duration {
@@ -101,14 +111,23 @@ impl StorageNode {
         }
     }
 
-    pub(super) fn witness_renewal(&self, reply: Duration) -> Duration {
-        let (policy, silence) = self.cadence.get().map_or_else(
+    fn witness_policy(&self) -> (Cadence, Duration) {
+        self.cadence.get().map_or_else(
             || (Cadence::default(), self.timings.silence),
             |state| {
                 let state = state.locked();
                 (state.policy, state.intervals.1)
             },
-        );
+        )
+    }
+
+    pub(super) fn witness_retry(&self, remaining: Duration) -> Duration {
+        let (policy, silence) = self.witness_policy();
+        policy.retry(remaining, silence)
+    }
+
+    pub(super) fn witness_renewal(&self, reply: Duration) -> Duration {
+        let (policy, silence) = self.witness_policy();
         policy.renewal(silence, reply, self.timings.timeout)
     }
 
@@ -129,6 +148,18 @@ impl StorageNode {
 mod tests {
     use super::{Cadence, Measured};
     use std::time::Duration;
+
+    #[test]
+    fn contention_wait_is_bounded_by_peer_silence_or_the_configured_limit() {
+        let ms = Duration::from_millis;
+        let mut policy = Cadence::default();
+        assert_eq!(policy.retry(ms(700), ms(2000)), ms(700));
+        assert_eq!(policy.retry(Duration::MAX, ms(800)), ms(800));
+        policy.witness_retry = Some(ms(500));
+        assert_eq!(policy.retry(ms(700), ms(2000)), ms(500));
+        assert_eq!(policy.retry(ms(20), ms(2000)), ms(20));
+        assert_eq!(policy.retry(ms(0), ms(2000)), ms(0));
+    }
 
     #[test]
     fn renewal_tracks_peers_and_witness_unless_overridden() {

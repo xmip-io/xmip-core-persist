@@ -61,6 +61,7 @@ pub(crate) enum Request {
     WriteJourney(JourneyRecord),
     ReadJourney(JourneyId),
     Claim(Claim, u64),
+    Reserve(Claim, u64),
     ClaimRead(u128, u64, Claim, u64, Option<u128>),
     Renew(Vec<Claim>, u64),
     Release(Claim),
@@ -215,8 +216,12 @@ impl Form for Request {
                 out.byte(6);
                 out.u128_be(id.value());
             }
-            Self::Claim(claim, lease) => {
-                out.byte(7);
+            Self::Claim(claim, lease) | Self::Reserve(claim, lease) => {
+                out.byte(if matches!(self, Self::Reserve(..)) {
+                    72
+                } else {
+                    7
+                });
                 claim.write(out);
                 out.u64_be(*lease);
             }
@@ -300,6 +305,7 @@ impl Form for Request {
             5 => Self::WriteJourney(JourneyRecord::read(cursor)?),
             6 => Self::ReadJourney(JourneyId::new(cursor.u128_be()?)),
             7 => Self::Claim(Claim::read(cursor)?, cursor.u64_be()?),
+            72 => Self::Reserve(Claim::read(cursor)?, cursor.u64_be()?),
             8 => Self::Renew(Vec::read(cursor)?, cursor.u64_be()?),
             9 => Self::Release(Claim::read(cursor)?),
             10 => Self::HandOn(HandOn::read(cursor)?),
@@ -406,6 +412,7 @@ mod tests {
         };
         let requests = [
             Request::claim(claim.clone(), Duration::from_secs(30)),
+            Request::Reserve(claim.clone(), u64::MAX),
             Request::renew(vec![claim.clone(), claim.clone()], Duration::from_secs(30)),
             Request::Release(claim.clone()),
             Request::ReadChunk(StreamId::new(1), 2),
@@ -472,6 +479,7 @@ mod tests {
         assert_eq!(receive::<Request>(&mut reading).expect("clean"), None);
         let answers = [
             Answer::Claim(Some(claim.clone())),
+            Answer::Remaining(u64::MAX),
             Answer::Claims(vec![claim]),
             Answer::Refused("rocksdb record".to_string(), "its tag".to_string()),
             Answer::Count(3),
