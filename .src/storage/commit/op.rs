@@ -16,6 +16,7 @@ pub(crate) enum Op {
         claim: Claim,
         lease_nanos: i128,
     },
+    Reserve(Claim, i128),
     Renew {
         claims: Vec<Claim>,
         lease_nanos: i128,

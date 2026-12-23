@@ -148,7 +148,7 @@ pub(crate) fn decide<R: Engine>(
     let until = now.saturating_add(i128::from(lease_nanos));
     let mut held = Vec::with_capacity(claims.len());
     for asked in claims {
-        held.extend(claim::take(store, batch, asked, (now, until, epoch))?.into_claim());
+        held.extend(claim::take(store, batch, asked, (now, until, epoch), None)?.into_claim());
     }
     batch.put(PUBLICATION, key.to_vec(), Some(digest.to_vec()));
     Ok(Decided::Now(held, Box::new(audit)))

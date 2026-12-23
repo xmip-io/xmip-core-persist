@@ -3,7 +3,10 @@
 //! *Work moves by claim*). Its writer decides each condition
 //! ([`super::commit`]); what a claim is written as is here.
 
+mod opening;
 use codec::form::Form;
+pub(super) use opening::Opening;
+use opening::Term;
 use std::time::Duration;
 
 use super::commit::{Batch, CLAIM, JOURNEY, MESSAGE};
@@ -49,11 +52,12 @@ pub(crate) enum Standing {
 pub(crate) struct Stored {
     pub(crate) claim: Claim,
     pub(crate) standing: Standing,
+    pub(super) term: Option<Term>,
 }
 
 impl Stored {
     pub(crate) fn bytes(&self) -> Vec<u8> {
-        stored_bytes(&self.claim, self.standing)
+        stored_bytes(&self.claim, self.standing, self.term)
     }
 
     pub(crate) fn from_bytes(bytes: &[u8]) -> Result<Self, PersistError> {
@@ -65,7 +69,12 @@ impl Stored {
             other => return Err(malformed(format!("a claim standing {other}"))),
         };
         let claim = Claim::read(&mut cursor)?;
-        Ok(Self { claim, standing })
+        let term = Term::read(&mut cursor)?;
+        Ok(Self {
+            claim,
+            standing,
+            term,
+        })
     }
 
     pub(crate) fn held_by(&self, claim: &Claim) -> bool {
@@ -107,53 +116,66 @@ pub(crate) fn take<R: Engine>(
     batch: &mut Batch<'_>,
     mut claim: Claim,
     (now, until, epoch): (i128, i128, u64),
+    opening: Option<&Opening>,
 ) -> Result<Reservation, PersistError> {
-    match stored(store, batch, &claim)? {
-        Some(stored)
-            if stored.standing == Standing::Held && stored.claim.until_unix_nanos >= now =>
-        {
-            if stored.claim.token == claim.token {
-                return Ok(Reservation::Granted(stored.claim));
+    let before = stored(store, batch, &claim)?;
+    if let Some(held) = &before
+        && held.standing == Standing::Held
+    {
+        let (deadline, current) = held.deadline(opening)?;
+        if deadline >= now {
+            if current && held.claim.token == claim.token {
+                return Ok(Reservation::Granted(held.claim.clone()));
             }
             // The expiry instant itself is still held. Never send the owner's token.
-            let left = stored.claim.until_unix_nanos.saturating_sub(now);
+            let left = deadline.saturating_sub(now);
             let nanos = u64::try_from(left).unwrap_or(u64::MAX).saturating_add(1);
-            Ok(Reservation::Busy(Duration::from_nanos(nanos)))
-        }
-        before => {
-            claim.fence = fence(epoch, before.as_ref().map(|stored| &stored.claim));
-            Ok(Reservation::Granted(hold(batch, claim, until)))
+            return Ok(Reservation::Busy(Duration::from_nanos(nanos)));
         }
     }
+    claim.fence = fence(epoch, before.as_ref().map(|stored| &stored.claim));
+    let term = opening.map(|session| session.term(now, until));
+    Ok(Reservation::Granted(kept(batch, claim, until, term)))
 }
 
 /// `claim` held until `until`, written in `batch`: written from it, never
 /// copied to be written (2026-11-20).
-pub(crate) fn hold(batch: &mut Batch<'_>, mut claim: Claim, until: i128) -> Claim {
+pub(crate) fn hold(batch: &mut Batch<'_>, claim: Claim, until: i128) -> Claim {
+    kept(batch, claim, until, None)
+}
+
+fn kept(batch: &mut Batch<'_>, mut claim: Claim, until: i128, term: Option<Term>) -> Claim {
     claim.until_unix_nanos = until;
-    let bytes = stored_bytes(&claim, Standing::Held);
+    let bytes = stored_bytes(&claim, Standing::Held, term);
     batch.put(CLAIM, key(&claim), Some(bytes));
     claim
 }
 
 /// `claim` as it is stored, standing as `standing` says ([`Stored`]): in
 /// the room it takes, never grown from one byte (2026-11-20).
-fn stored_bytes(claim: &Claim, standing: Standing) -> Vec<u8> {
+fn stored_bytes(claim: &Claim, standing: Standing, term: Option<Term>) -> Vec<u8> {
     let standing = match standing {
         Standing::Held => 0,
         Standing::Released => 1,
         Standing::HandedOn => 2,
     };
-    let mut out = Vec::with_capacity(1 + claim.capacity());
+    let mut out = Vec::with_capacity(1 + claim.capacity() + term.map_or(0, |_| 32));
     out.push(standing);
     claim.write(&mut out);
+    if let Some(term) = term {
+        term.write(&mut out);
+    }
     out
 }
 
 /// `claim` ended as `standing` says, its token kept, written in `batch`.
 pub(crate) fn end(batch: &mut Batch<'_>, claim: Claim, standing: Standing) {
     let key = key(&claim);
-    let stored = Stored { claim, standing };
+    let stored = Stored {
+        claim,
+        standing,
+        term: None,
+    };
     batch.put(CLAIM, key, Some(stored.bytes()));
 }
 

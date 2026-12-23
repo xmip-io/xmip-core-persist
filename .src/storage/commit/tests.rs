@@ -182,3 +182,70 @@ fn a_batch_that_panics_once_written_stops_the_node_and_tells_it_failed() {
     );
     assert!(store.get("claim", b"any").is_err(), "nothing read either");
 }
+
+#[test]
+fn witness_reopens_count_the_last_durable_term_from_each_new_clock() {
+    use crate::storage::Reservation::{Busy, Granted};
+    use xcore::clock::Stepped;
+
+    let (memory, hooks, keys) = (Arc::default(), Arc::default(), keys());
+    let clock = Arc::new(Stepped::at(1_000));
+    let open = || writer_at(&memory, &hooks, &keys, Arc::clone(&clock) as Arc<dyn Clock>).0;
+    let ask = |token| Op::Reserve(Claim::asked(JourneyId::new(17), "storage/42", token), 30);
+    let writer = open();
+    let Done::Claim(Granted(first)) = writer.submit(ask(1)).expect("grant") else {
+        panic!("no grant");
+    };
+    let renew = |lease_nanos| Op::Renew {
+        claims: vec![first.clone()],
+        lease_nanos,
+    };
+    for duration in [90, 15] {
+        assert!(matches!(writer.submit(renew(duration)), Ok(Done::Claims(c)) if c.len() == 1));
+    }
+    drop(writer);
+
+    for wall in [10_000, 1, 200_000] {
+        clock.set_wall(wall);
+        let reopened = open();
+        for token in [1, 2] {
+            assert!(matches!(
+                reopened.submit(ask(token)),
+                Ok(Done::Claim(Busy(left))) if left == Duration::from_nanos(91)
+            ));
+        }
+        assert!(matches!(reopened.submit(renew(900)), Ok(Done::Claims(c)) if c.is_empty()));
+        clock.pass(Duration::from_nanos(90));
+        assert!(matches!(
+            reopened.submit(ask(2)),
+            Ok(Done::Claim(Busy(left))) if left == Duration::from_nanos(1)
+        ));
+        if wall == 200_000 {
+            clock.pass(Duration::from_nanos(1));
+            assert!(matches!(
+                reopened.submit(ask(2)),
+                Ok(Done::Claim(Granted(next))) if next.fence > first.fence
+            ));
+        }
+    }
+}
+
+#[test]
+fn a_legacy_witness_deadline_alone_cannot_establish_safe_expiry() {
+    use xcore::clock::Stepped;
+    let (memory, hooks, keys) = (Arc::default(), Arc::default(), keys());
+    let clock = Arc::new(Stepped::at(1_000));
+    let journey = JourneyId::new(17);
+    let (writer, _) = writer_at(&memory, &hooks, &keys, Arc::clone(&clock) as Arc<dyn Clock>);
+    writer
+        .submit(Op::Claim {
+            claim: Claim::asked(journey, "storage/42", 1),
+            lease_nanos: 30,
+        })
+        .expect("legacy record");
+    drop(writer);
+    clock.set_wall(10_000);
+    let (again, _) = writer_at(&memory, &hooks, &keys, clock);
+    let attempt = Op::Reserve(Claim::asked(journey, "storage/43", 2), 30);
+    assert!(again.submit(attempt).is_err());
+}

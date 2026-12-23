@@ -68,7 +68,7 @@ use xcore::Clock;
 use xcore::spent::Spent;
 use xcore::told::told;
 
-use super::claim::{self, Standing, Stored, end, hold};
+use super::claim::{self, Standing, Stored, end};
 use super::columns::Columns;
 use super::dead::{self, Replayed};
 use super::durable::Durable;
@@ -150,6 +150,7 @@ impl Committer {
 struct Writer<R> {
     store: Arc<EncryptedStore<R>>,
     clock: Arc<dyn Clock>,
+    opening: claim::Opening,
     next: u64,
     columns: Arc<Columns>,
     /// Where each batch written is synced, while the next is decided; a
@@ -223,6 +224,7 @@ impl<R: Engine> Writer<R> {
             next: sequence(&store, NEXT)?,
             syncer: Syncer::start(Arc::clone(&store))?,
             store,
+            opening: claim::Opening::new(clock.unix_timestamp_nanos()),
             clock,
             columns,
             epoch,
@@ -380,32 +382,22 @@ impl<R: Engine> Writer<R> {
                 Ok(Done::Written)
             }
             Op::Claim { claim, lease_nanos } => {
+                let epoch = self.epoch.load(Ordering::Acquire);
                 let until = now.saturating_add(lease_nanos);
-                claim::take(
-                    &self.store,
-                    batch,
-                    claim,
-                    (now, until, self.epoch.load(Ordering::Acquire)),
-                )
-                .map(Done::Claim)
+                claim::take(&self.store, batch, claim, (now, until, epoch), None).map(Done::Claim)
+            }
+            Op::Reserve(claim, lease) => {
+                let epoch = self.epoch.load(Ordering::Acquire);
+                let times = (now, now.saturating_add(lease), epoch);
+                claim::take(&self.store, batch, claim, times, Some(&self.opening)).map(Done::Claim)
             }
             Op::Renew {
                 claims,
                 lease_nanos,
-            } => {
-                let mut held = Vec::with_capacity(claims.len());
-                for claim in claims {
-                    if let Some(stored) = self.stored(batch, &claim)?
-                        && stored.held_by(&claim)
-                    {
-                        // A later deadline — a retry's backoff — is kept.
-                        let until = now.saturating_add(lease_nanos);
-                        let until = until.max(stored.claim.until_unix_nanos);
-                        held.push(hold(batch, stored.claim, until));
-                    }
-                }
-                Ok(Done::Claims(held))
-            }
+            } => self
+                .opening
+                .renew(&self.store, batch, claims, now, lease_nanos)
+                .map(Done::Claims),
             Op::Release(claim) => match self.stored(batch, &claim)? {
                 Some(stored) if stored.held_by(&claim) => {
                     end(batch, stored.claim, Standing::Released);

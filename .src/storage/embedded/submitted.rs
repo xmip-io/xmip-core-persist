@@ -22,12 +22,13 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
         claim: Claim,
         lease: std::time::Duration,
     ) -> Result<crate::storage::Reservation, PersistError> {
-        let (decision, durable) = self.reserved_ahead(claim, lease)?;
-        durable.wait()?;
-        Ok(decision)
+        let op = Op::Reserve(claim, super::nanos(lease));
+        match self.committer.submit(op)? {
+            Done::Claim(decision) => Ok(decision),
+            _ => Err(malformed("the writer answered no reservation")),
+        }
     }
 
-    /// One conditional decision for ordinary claims and witness grants.
     /// Only callers that wait for durability may act on the decision.
     pub(super) fn reserved_ahead(
         &self,

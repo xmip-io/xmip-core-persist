@@ -382,6 +382,7 @@ mod tests {
         let stored = Stored {
             claim: claim(),
             standing: Standing::Held,
+            term: None,
         };
         let written = [
             (message.bytes(), message.capacity()),

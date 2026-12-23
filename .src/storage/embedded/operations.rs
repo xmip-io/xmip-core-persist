@@ -206,8 +206,10 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
         token: u128,
         lease: Duration,
     ) -> Result<Option<Claim>, PersistError> {
-        self.reserve(Claim::asked(journey, holder, token), lease)
-            .map(Reservation::into_claim)
+        let asked = Claim::asked(journey, holder, token);
+        let (decision, durable) = self.reserved_ahead(asked, lease)?;
+        durable.wait()?;
+        Ok(decision.into_claim())
     }
 
     fn reserve(&self, claim: Claim, lease: Duration) -> Result<Reservation, PersistError> {
