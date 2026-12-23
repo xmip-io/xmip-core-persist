@@ -111,6 +111,14 @@ impl StorageNode {
         self.witness().map(|w| (w.set, w.address.clone()))
     }
 
+    /// Test the same admission condition as an engine write, without writing.
+    /// A primary can serve reads before the first durable receipt reaches it.
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn standby_confirmed(&self, epoch: u64) -> bool {
+        self.copies.confirm(Some(epoch), None).is_ok()
+    }
+
     pub(super) fn authorized(&self) -> bool {
         self.witness().is_none_or(Witness::valid)
     }
