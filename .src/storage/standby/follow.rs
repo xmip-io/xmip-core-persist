@@ -15,6 +15,8 @@
 //! wipe of its own databases looks at the stop between its pages. Until
 //! 2026-11-22 a stop waited out both, and a standby the service manager
 //! stopped while it was copied whole was killed 90 s later.
+mod comparison;
+use comparison::Comparison;
 use std::net::{Shutdown, TcpStream};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -62,6 +64,7 @@ pub(super) struct Taking {
     /// Completed write payloads since the last durability boundary.
     bytes: usize,
     whole: Option<Whole>,
+    comparison: Option<Comparison>,
     pages: Option<(u8, u64, u64, u64, Bootstrap)>,
 }
 
@@ -91,7 +94,7 @@ impl Followed {
         if let Some(socket) = socket {
             #[expect(
                 clippy::let_underscore_must_use,
-                reason = "a socket its peer closed refuses a shutdown; the read on it ends either way"
+                reason = "the read ends even if the peer already closed the socket"
             )]
             let _ = socket.shutdown(Shutdown::Both);
         }
@@ -111,7 +114,15 @@ impl StorageNode {
     /// again here).
     pub(super) fn follow(&self, address: &str) -> Ended {
         let mut taking = Taking::default();
-        let followed = self.following(address, &mut taking);
+        let incremental = self.engines[0]
+            .read(DATA_KEY)
+            .is_ok_and(|key| key.is_some());
+        let mut followed = self.following(address, &mut taking, incremental);
+        // An older primary closes an unknown request before its first frame.
+        // Never switch protocols during a copy or bypass witness checks.
+        if incremental && followed.is_err() && !self.followed.heard() && !self.stopping() {
+            followed = self.following(address, &mut taking, false);
+        }
         self.followed.hold(None);
         // Told apart from the node's own words (`StorageNode::told`).
         xcore::told::told(
@@ -133,13 +144,19 @@ impl StorageNode {
     /// on a socket shut from another thread only when its peer closes — and
     /// the socket held for the stop to shut, which ends the read at once
     /// where the platform wakes it, Linux and macOS.
-    fn following(&self, address: &str, taking: &mut Taking) -> Result<Ended, StandbyError> {
+    fn following(
+        &self,
+        address: &str,
+        taking: &mut Taking,
+        incremental: bool,
+    ) -> Result<Ended, StandbyError> {
         let mut connection = self.connect(address, self.silence())?;
         // Held before the stop is looked at, so a stop that shuts nothing
         // yet is seen before the first read.
         self.followed.hold(connection.sock.try_clone().ok());
         let asked = self.asked();
-        wire::send(&mut connection, &Request::Follow(asked)).map_err(StandbyError::Io)?;
+        wire::send(&mut connection, &Request::Follow(asked, incremental))
+            .map_err(StandbyError::Io)?;
         connection
             .sock
             .set_read_timeout(Some(WATCH))
@@ -164,6 +181,15 @@ impl StorageNode {
             if taking.pages.is_some() && !matches!(frame, Shipped::Part(..)) {
                 return Err(StandbyError::CutShort);
             }
+            if let Shipped::Inventory(database, entries) = frame {
+                let comparison = taking.comparison.as_mut().ok_or(StandbyError::NoStart)?;
+                let needed = comparison.inventory(self, database, entries)?;
+                if !needed.is_empty() {
+                    std::io::Write::write_all(&mut watched, &needed).map_err(StandbyError::Io)?;
+                    std::io::Write::flush(&mut watched).map_err(StandbyError::Io)?;
+                }
+                continue;
+            }
             if let Shipped::Stopped(epoch, next, successor) = frame {
                 return Ok(self.succeeding(&mut watched, (epoch, next, successor), taking));
             }
@@ -180,7 +206,7 @@ impl StorageNode {
     }
 
     /// Where it asks to be followed from: where it is; or nowhere, so it is
-    /// copied whole, while it is copying, or while it catches up on a copy
+    /// requesting a fresh snapshot while copying, or catching up on a copy
     /// from the primary of another epoch than the one it follows now, whose
     /// writes from where it is need not be those its pages reflect. Its
     /// place among the Storage nodes listed is its primary's to work out,
@@ -207,7 +233,14 @@ impl StorageNode {
     /// Where the primary declines, a frame comes out of order or a write
     /// fails: it stops following then.
     pub(super) fn take(&self, frame: Shipped, taking: &mut Taking) -> Result<(), StandbyError> {
+        let incremental = matches!(frame, Shipped::Reconcile(..));
+        if taking.comparison.is_some()
+            && !matches!(frame, Shipped::Entries(..) | Shipped::Copied(..))
+        {
+            return Err(StandbyError::CutShort);
+        }
         match frame {
+            Shipped::Inventory(..) => return Err(StandbyError::NoStart),
             Shipped::Beat(epoch) => {
                 self.keep_epoch(epoch)?;
                 self.synced(&mut taking.dirty)?;
@@ -259,12 +292,13 @@ impl StorageNode {
                     .copied(self.engines[at].as_ref(), (at, number), changes.into())?;
                 taking.dirty[at] = true;
             }
-            Shipped::Whole(history, epoch, keys) => {
+            Shipped::Whole(history, epoch, keys) | Shipped::Reconcile(history, epoch, keys) => {
                 // Nothing held is any history's until the copy is whole, and
                 // the node is not promoted until it is ready (`Bootstrap`).
                 self.bootstrapped(Bootstrap::Copying, &[])?;
                 self.copies.restart(0, [1; DATABASES]);
-                self.wiped(&keys)?;
+                taking.comparison = incremental.then(Comparison::default);
+                self.prepare_snapshot(&keys, incremental)?;
                 self.keep_epoch(epoch)?;
                 taking.whole = Some(Whole {
                     history,
@@ -273,6 +307,9 @@ impl StorageNode {
                 });
             }
             Shipped::Entries(database, entries) => {
+                if let Some(comparison) = &mut taking.comparison {
+                    comparison.accept(database, &entries)?;
+                }
                 let changes: Vec<BorrowedChange<'_>> = entries
                     .iter()
                     .filter(|(key, _)| !key.starts_with(OWN))
@@ -288,10 +325,14 @@ impl StorageNode {
                 taking.dirty[at] = true;
             }
             Shipped::Copied(database, from, through) => {
+                if let Some(comparison) = &mut taking.comparison {
+                    comparison.finish(database)?;
+                }
                 let copying = taking.whole.as_mut().ok_or(StandbyError::NoStart)?;
                 copying.said[usize::from(database)] = Some((from, through));
                 if let Some(whole) = taking.whole.take_if(|w| w.said.iter().all(Option::is_some)) {
                     self.copied_whole(&whole)?;
+                    taking.comparison = None;
                     taking.dirty = [false; DATABASES];
                 }
             }
@@ -326,52 +367,6 @@ impl StorageNode {
             }
         }
         self.caught_up()
-    }
-
-    /// Every database emptied, but for the node's own standing ([`STANDING`]),
-    /// and given its primary's data key, wrapped under this node's own
-    /// key-encryption key, before a whole copy: page by page, each scan on
-    /// from the last key the one before removed, the stop looked at before
-    /// each. Until 2026-11-22 each page was scanned from the first key, so
-    /// a log-structured engine walked every key removed before it again, a
-    /// tombstone each until compacted.
-    ///
-    /// # Errors
-    ///
-    /// Where an engine fails, or the node stops: it is copying still, and
-    /// copied whole again at its next start (`Bootstrap::Copying`).
-    fn wiped(&self, keys: &[Vec<u8>]) -> Result<(), PersistError> {
-        if keys.len() != DATABASES {
-            return Err(PersistError::Failed {
-                reason: format!("a whole copy handed {} data keys", keys.len()),
-            });
-        }
-        for (engine, key) in self.engines.iter().zip(keys) {
-            let mut first = Vec::new();
-            loop {
-                if self.stopping() {
-                    return Err(PersistError::Failed {
-                        reason: "the wipe stopped: this Storage node is stopping".to_string(),
-                    });
-                }
-                let page = engine.scan_keys(&first, &LAST, PAGE)?;
-                let Some(last) = page.last() else {
-                    break;
-                };
-                first = [last.as_slice(), &[0]].concat();
-                let gone: Vec<BorrowedChange<'_>> = page
-                    .iter()
-                    .filter(|key| !STANDING.contains(&key.as_slice()))
-                    .map(|key| (key.as_slice(), None))
-                    .collect();
-                if !gone.is_empty() {
-                    engine.apply_deferred(&gone)?;
-                }
-            }
-            let wrapped = self.keys.wrap(&self.kek, &DataKey::taken(key)?)?;
-            engine.write(DATA_KEY, &wrapped)?;
-        }
-        Ok(())
     }
 
     /// Every page of a whole copy in: each database's position written,

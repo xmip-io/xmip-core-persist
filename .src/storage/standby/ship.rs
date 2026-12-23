@@ -27,7 +27,7 @@ use crate::encrypted_store::{DATA_KEY, OWN};
 pub(super) const TURN: usize = 4 * 1024 * 1024;
 
 /// The most entries a page of a whole copy carries.
-const PAGE: usize = 256;
+pub(super) const PAGE: usize = 256;
 
 impl StorageNode {
     /// Hand this node's writes to the standby that asked `asked` on
@@ -39,7 +39,7 @@ impl StorageNode {
     pub(crate) fn ship(
         &self,
         connection: &mut (impl Read + Write),
-        (asked, place): (&Follow, usize),
+        (asked, place, incremental): (&Follow, usize, bool),
         (standby, server): ((Option<&str>, &str), &AtomicBool),
     ) {
         if asked.witness != self.witness_key() {
@@ -51,7 +51,7 @@ impl StorageNode {
         let at = u32::try_from(place).ok();
         let handed = self.followers.began(standby, (asked.next, at));
         self.standbys_moved();
-        let shipped = self.shipping(connection, (asked, place), (&handed, server));
+        let shipped = self.shipping(connection, (asked, place, incremental), (&handed, server));
         if let Some(witness) = self.witness() {
             witness.disconnected(epoch);
         }
@@ -75,16 +75,27 @@ impl StorageNode {
         }
     }
 
+    // A socket poll is a chance to notice shutdown. Only the runtime
+    // silence budget should end a wait for a standby's reply.
+    fn replies(&self, connection: impl Read + Write, server: &AtomicBool) -> impl Read + Write {
+        let stopped = move || self.stopping() || server.load(Ordering::SeqCst);
+        net::watched::Watched {
+            silence: Some(self.silence()),
+            ..net::watched::Watched::new(connection, stopped, move || self.clock.monotonic_nanos())
+        }
+    }
+
     fn checkpoint(
         &self,
         connection: &mut (impl Read + Write),
+        server: &AtomicBool,
         epoch: u64,
         next: [u64; DATABASES],
     ) -> Result<(), StandbyError> {
         send(connection, &Shipped::Beat(epoch))?;
         if let Some(witness) = self.witness() {
             let mut receipt = [0];
-            connection
+            self.replies(connection, server)
                 .read_exact(&mut receipt)
                 .map_err(StandbyError::Io)?;
             match receipt[0] {
@@ -99,7 +110,7 @@ impl StorageNode {
     fn shipping(
         &self,
         connection: &mut (impl Read + Write),
-        (asked, place): (&Follow, usize),
+        (asked, place, incremental): (&Follow, usize, bool),
         (handed, server): (&Handed, &AtomicBool),
     ) -> Result<(), StandbyError> {
         let epoch = self.held().epoch;
@@ -118,13 +129,18 @@ impl StorageNode {
         } else {
             // Copied whole, it holds none of this history's writes yet.
             handed.reached([1; DATABASES]);
-            self.whole(connection, (epoch, handed, server), &mut guards)?
+            self.whole(
+                connection,
+                incremental,
+                (epoch, handed, server),
+                &mut guards,
+            )?
         };
         // A frame at once, so it is following before this node has a write
         // to hand it: until 2026-11-24 an idle primary handed a new follower
         // its first beat a beat later, and its node said it ready that late
         // (open problem 140).
-        self.checkpoint(connection, epoch, next)?;
+        self.checkpoint(connection, server, epoch, next)?;
         loop {
             // What it waits on read first, then whether it stops: a stop
             // drains, then wakes it, so either it sees the stop or the wake
@@ -142,7 +158,7 @@ impl StorageNode {
             // Signal the end of a nonempty replication turn immediately.
             // The same frame already flushes a standby on an idle heartbeat.
             if moved && !stopping {
-                self.checkpoint(connection, epoch, next)?;
+                self.checkpoint(connection, server, epoch, next)?;
             }
             if stopping && !moved {
                 // The node stopped in order, not its server alone: it says
@@ -155,7 +171,7 @@ impl StorageNode {
             if !moved {
                 self.copies.wait(seen, self.beat());
                 if self.copies.count() == seen {
-                    self.checkpoint(connection, epoch, next)?;
+                    self.checkpoint(connection, server, epoch, next)?;
                 }
             }
         }
@@ -215,7 +231,8 @@ impl StorageNode {
     /// stop lasted as long as the copy it was handing on.
     fn whole(
         &self,
-        connection: &mut impl Write,
+        connection: &mut (impl Read + Write),
+        incremental: bool,
         (epoch, handed, server): (u64, &Handed, &AtomicBool),
         guards: &mut [Option<CatchUp>; DATABASES],
     ) -> Result<[u64; DATABASES], StandbyError> {
@@ -230,7 +247,12 @@ impl StorageNode {
             keys.push(key.handed().to_vec());
         }
         let history = self.copies.history();
-        send(connection, &Shipped::Whole(history, epoch, keys))?;
+        let start = if incremental {
+            Shipped::Reconcile(history, epoch, keys)
+        } else {
+            Shipped::Whole(history, epoch, keys)
+        };
+        send(connection, &start)?;
         let mut from = [1; DATABASES];
         for (database, engine) in self.engines.iter().enumerate() {
             let number = u8::try_from(database).unwrap_or_default();
@@ -248,7 +270,16 @@ impl StorageNode {
                 };
                 first = [last.as_slice(), &[0]].concat();
                 let entries = page.into_iter().filter(|(key, _)| !key.starts_with(OWN));
-                output::snapshot(connection, number, entries, handed)?;
+                if incremental {
+                    let mut link = self.replies(&mut *connection, server);
+                    output::compare(&mut link, number, entries, handed)?;
+                } else {
+                    output::snapshot(connection, number, entries, handed)?;
+                }
+            }
+            if incremental {
+                let size = send(connection, &Shipped::Inventory(number, Vec::new()))?;
+                handed.paged(0, size);
             }
             // The pages were read while writes went on, so they may reflect a
             // write in part. A write is numbered under the lock it is written

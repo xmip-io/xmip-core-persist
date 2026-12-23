@@ -376,7 +376,7 @@ fn serve(
         // certificate it presents, never by what it says (open problem 135),
         // and only a node is looked for among those listed (open problem 160).
         let (asking, place) = match (&request, &serving.node) {
-            (Request::Follow(_), Some(node)) => {
+            (Request::Follow(..), Some(node)) => {
                 admitted::storage_node(&watched.guarded, node, *standing)
             }
             _ => (*standing, None),
@@ -388,7 +388,7 @@ fn serve(
             .find_map(|operation| plane::admit(who.as_deref(), asking, operation, RULES).err());
         if let Some(refused) = refused {
             let refused = match request {
-                Request::Follow(_) => admitted::refused_to_follow(&refused, *standing),
+                Request::Follow(..) => admitted::refused_to_follow(&refused, *standing),
                 _ => refused,
             };
             #[expect(
@@ -403,14 +403,18 @@ fn serve(
         let (answer, durable) = match request {
             Request::Standing => (Answer::Standing(serving.standing()), None),
             Request::Standbys => (Answer::Standbys(serving.standbys()), None),
-            Request::Follow(asked) => {
+            Request::Follow(asked, incremental) => {
                 if let (Some(node), Some(place)) = (&serving.node, place) {
                     // The standby is the node its certificate names; where it
                     // connected from is evidence (`standby::followers`).
                     let standby = admitted::node(who.as_deref(), *standing);
                     let at = peer.to_string();
                     let standby = (standby.as_deref(), at.as_str());
-                    node.ship(&mut watched.guarded, (&asked, place), (standby, stopping));
+                    node.ship(
+                        &mut watched.guarded,
+                        (&asked, place, incremental),
+                        (standby, stopping),
+                    );
                     return;
                 }
                 let only = "this Storage node is the only one: it hands its writes to none";

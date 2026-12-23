@@ -39,9 +39,9 @@ pub struct Follower {
     pub address: String,
     /// The writes handed it, each as the primary's engine took it.
     pub writes: u64,
-    /// The entries handed it in whole copies of the databases.
+    /// The snapshot entries transferred, excluding matching records.
     pub entries: u64,
-    /// The bytes of the frames that carried those writes and entries.
+    /// The bytes of writes, snapshot entries and comparison inventories.
     pub bytes: u64,
     /// How many writes the primary holds that it was not handed yet.
     pub behind: u64,

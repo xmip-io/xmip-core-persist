@@ -66,7 +66,7 @@ impl Request {
             Self::ReadFailed(..) => ("read", "read_failed"),
             Self::ReadDue(..) => ("read", "read_due"),
             Self::Standing => ("read", "standing"),
-            Self::Follow(_) => ("read", "follow"),
+            Self::Follow(..) => ("read", "follow"),
             Self::Turn(_) => ("write", "turn"),
             Self::ReadInstance(_) => ("read", "read_instance"),
             Self::ReadInstanceFor(..) => ("read", "read_instance_for"),

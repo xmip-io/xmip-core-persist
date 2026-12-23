@@ -101,7 +101,7 @@ pub(crate) enum Request {
     Standing,
     /// A standby asking to be handed the primary's writes from where it is;
     /// the connection carries them from then on, frame after frame.
-    Follow(Follow),
+    Follow(Follow, bool),
     /// A Work Process's turn handed on (`super::instance`).
     Turn(Box<Turn>),
     ReadInstance(u128),

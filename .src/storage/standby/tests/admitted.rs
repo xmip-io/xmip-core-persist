@@ -99,7 +99,7 @@ pub(super) fn asking_to_follow(address: &str, identity: &tls::Identity) -> tls::
         clippy::let_underscore_must_use,
         reason = "a handshake the node refused fails the send; what it answers says so"
     )]
-    let _ = wire::send(&mut connection, &Request::Follow(asked));
+    let _ = wire::send(&mut connection, &Request::Follow(asked, false));
     connection
 }
 

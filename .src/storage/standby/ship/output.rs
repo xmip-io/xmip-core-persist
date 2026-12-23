@@ -3,6 +3,38 @@ use super::super::{Shipped, error::StandbyError, followers::Handed, shipped};
 use crate::{BorrowedChange, Entry, storage::wire};
 use std::io::{self, Write};
 
+/// Ask for one byte per key. A page is held only until the response and
+/// its requested values have been sent. Large values use the snapshot stream.
+pub(super) fn compare(
+    connection: &mut (impl io::Read + Write),
+    database: u8,
+    entries: impl Iterator<Item = Entry>,
+    handed: &Handed,
+) -> Result<(), StandbyError> {
+    let page: Vec<_> = entries.collect();
+    if page.is_empty() {
+        return Ok(());
+    }
+    let inventory = page
+        .iter()
+        .map(|(key, value)| (key.clone(), codec::digest::sha256(value).to_vec()))
+        .collect();
+    let size = super::send(connection, &Shipped::Inventory(database, inventory))?;
+    handed.paged(0, size);
+    let mut needed = vec![0; page.len()];
+    connection
+        .read_exact(&mut needed)
+        .map_err(StandbyError::Io)?;
+    if needed.iter().any(|&byte| byte > 1) {
+        return Err(StandbyError::CutShort);
+    }
+    let missing = page
+        .into_iter()
+        .zip(needed)
+        .filter_map(|(entry, request)| (request == 1).then_some(entry));
+    snapshot(connection, database, missing, handed)
+}
+
 /// Send large snapshot fields directly. Flush earlier small entries
 /// first and account for each frame only after it has been sent.
 pub(super) fn snapshot(

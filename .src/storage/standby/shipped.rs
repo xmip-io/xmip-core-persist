@@ -126,6 +126,10 @@ pub enum Shipped {
     /// and each database's data key, handed inside the mutual TLS
     /// (`secret::DataKey::handed`).
     Whole(u128, u64, Vec<Vec<u8>>),
+    /// Preserve existing records until compared with the primary.
+    Reconcile(u128, u64, Vec<Vec<u8>>),
+    /// Ordered engine keys and sealed-value digests. Empty ends a database.
+    Inventory(u8, Vec<Entry>),
     /// Entries of a database copied whole, in the order of their keys.
     Entries(u8, Vec<Entry>),
     /// A database's pages all handed on: its copies follow from the write
@@ -310,8 +314,12 @@ impl Form for Shipped {
             Self::Copy(database, number, changes) => {
                 write_copy(out, *database, *number, None, fields(changes));
             }
-            Self::Whole(history, epoch, keys) => {
-                out.byte(2);
+            Self::Whole(history, epoch, keys) | Self::Reconcile(history, epoch, keys) => {
+                out.byte(if matches!(self, Self::Whole(..)) {
+                    2
+                } else {
+                    9
+                });
                 out.u128_be(*history);
                 out.u64_be(*epoch);
                 write_count(out, keys.len());
@@ -319,8 +327,13 @@ impl Form for Shipped {
                     field::counted(out, key);
                 }
             }
-            Self::Entries(database, entries) => {
-                entries_header(out, *database, entries.len());
+            Self::Entries(database, entries) | Self::Inventory(database, entries) => {
+                if matches!(self, Self::Inventory(..)) {
+                    out.byte(10).byte(*database);
+                    write_count(out, entries.len());
+                } else {
+                    entries_header(out, *database, entries.len());
+                }
                 for (key, value) in entries {
                     field::counted(out, key);
                     field::counted(out, value);
@@ -366,25 +379,7 @@ impl Form for Shipped {
         Ok(match cursor.byte()? {
             0 => Self::Beat(cursor.u64_be()?),
             tag @ (1 | 8) => incoming::changes(cursor, tag)?,
-            2 => {
-                let (history, epoch) = (cursor.u128_be()?, cursor.u64_be()?);
-                let keys = (0..cursor.u32_be()?)
-                    .map(|_| field::read_counted(cursor).map(<[u8]>::to_vec))
-                    .collect::<Result<_, _>>()?;
-                Self::Whole(history, epoch, keys)
-            }
-            3 => {
-                let database = database(cursor)?;
-                let entries = (0..cursor.u32_be()?)
-                    .map(|_| {
-                        Ok((
-                            field::read_counted(cursor)?.to_vec(),
-                            field::read_counted(cursor)?.to_vec(),
-                        ))
-                    })
-                    .collect::<codec::Result<_>>()?;
-                Self::Entries(database, entries)
-            }
+            tag @ (2 | 3 | 9 | 10) => incoming::snapshot(cursor, tag)?,
             4 => Self::Copied(database(cursor)?, cursor.u64_be()?, cursor.u64_be()?),
             5 => Self::Declined(field::read_text(cursor)?),
             6 => Self::Stopped(
@@ -432,6 +427,9 @@ mod tests {
                 vec![(b"k".to_vec(), Some(b"v".to_vec())), (b"g".to_vec(), None)],
             ),
             Shipped::Whole(7, 2, vec![vec![1; 32], vec![2; 32], vec![3; 32]]),
+            Shipped::Reconcile(7, 2, vec![vec![4; 32]; 3]),
+            Shipped::Inventory(1, vec![(b"key".to_vec(), vec![5; 32])]),
+            Shipped::Inventory(1, vec![]),
             Shipped::Entries(2, vec![(b"k".to_vec(), b"v".to_vec())]),
             Shipped::Copied(0, 12, 15),
             Shipped::Declined("a standby".to_string()),

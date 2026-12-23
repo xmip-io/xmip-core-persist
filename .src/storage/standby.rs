@@ -40,9 +40,9 @@
 //! holds is what its primary held, and claims are decided once, by the
 //! primary. It keeps the primary's data keys, each handed inside the
 //! mutual TLS between them and wrapped under its own key-encryption key.
-//! One that cannot take the writes on from where it is — it follows
-//! another history, or what it lacks is no longer kept — is copied whole
-//! first. A standby serves no operation: a node asking one is told it is a
+//! After replay eviction or a history change, returning peers compare
+//! sealed records and transfer differences. Initial and legacy copies
+//! take all entries. A node asking a standby is told it is a
 //! standby, and asks the next listed (`client`).
 //!
 //! **Asynchronous, so a standby can lack the last writes.** The primary

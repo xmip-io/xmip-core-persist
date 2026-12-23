@@ -56,7 +56,7 @@ impl Request {
                 cursor.u32_be()?,
             ),
             29 => Self::Standing,
-            30 => Self::Follow(Follow::read(cursor)?),
+            30 | 73 => Self::Follow(Follow::read(cursor)?, number == 73),
             31 => Self::Turn(Box::new(Turn::read_fields(cursor)?)),
             68 => Self::Turn(Box::new(Turn::read(cursor)?)),
             32 => Self::ReadInstance(cursor.u128_be()?),
@@ -200,8 +200,8 @@ impl Request {
             Self::Standing => {
                 out.byte(29);
             }
-            Self::Follow(follow) => {
-                out.byte(30);
+            Self::Follow(follow, incremental) => {
+                out.byte(if *incremental { 73 } else { 30 });
                 follow.write(out);
             }
             Self::Turn(turn) => turn.write_request(out, 31, 68),

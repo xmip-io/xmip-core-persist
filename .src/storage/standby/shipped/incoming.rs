@@ -45,6 +45,45 @@ pub(super) fn changes(cursor: &mut Cursor<'_>, tag: u8) -> codec::Result<Shipped
     Ok(header.finish(changes))
 }
 
+/// A full snapshot and an incremental inventory share the key and entry forms.
+pub(super) fn snapshot(cursor: &mut Cursor<'_>, tag: u8) -> codec::Result<Shipped> {
+    use codec::{CodecError, field};
+    Ok(match tag {
+        2 | 9 => {
+            let (history, epoch) = (cursor.u128_be()?, cursor.u64_be()?);
+            let keys = (0..cursor.u32_be()?)
+                .map(|_| field::read_counted(cursor).map(<[u8]>::to_vec))
+                .collect::<Result<_, _>>()?;
+            if tag == 2 {
+                Shipped::Whole(history, epoch, keys)
+            } else {
+                Shipped::Reconcile(history, epoch, keys)
+            }
+        }
+        3 | 10 => {
+            let database = database(cursor)?;
+            let count = cursor.u32_be()?;
+            if tag == 10 && count as usize > super::super::ship::PAGE {
+                return Err(CodecError::new("oversized replication inventory"));
+            }
+            let entries = (0..count)
+                .map(|_| {
+                    Ok((
+                        field::read_counted(cursor)?.to_vec(),
+                        field::read_counted(cursor)?.to_vec(),
+                    ))
+                })
+                .collect::<codec::Result<_>>()?;
+            if tag == 3 {
+                Shipped::Entries(database, entries)
+            } else {
+                Shipped::Inventory(database, entries)
+            }
+        }
+        _ => return Err(CodecError::new("unknown snapshot frame")),
+    })
+}
+
 fn invalid(why: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why)
 }

@@ -580,10 +580,10 @@ claim performs no reads. Update Storage servers before clients using this packet
   primary.
   `Copied` numbers every write an engine takes, in
   the order taken, into `Copies`, the writes kept for a standby behind; a
-  standby asks to follow (wire operation 30) and is handed them in order
+  standby asks to follow (wire operation 30 or 73) and is handed them in order
   once they are synced on the primary, never before (`Copies::since`, up
-  to how far each database is synced) (`Shipped`), or each database whole
-  first, synced before it is said whole, where it cannot take them on,
+  to how far each database is synced) (`Shipped`), or a snapshot of each
+  database first, synced before it is said whole, where replay cannot resume,
   with its data key handed inside the mutual TLS and wrapped under its own
   key-encryption key (ADR-0063, amendment 2026-10-22) — the standby
   copying — from when it stands by the primary, where it holds no
@@ -719,7 +719,21 @@ nodes that cannot reach it store nothing, each publishing Done at
   request again. A durable decision returns its existing claims
   (`Decided::Before`).
 
-- **A standby copied whole is never promoted until it is ready** (ADR-0056,
+- **Incremental recovery.** A returning standby offers operation 73.
+  If the connection fails before the first frame it retries operation 30
+  with the same certificate and witness settings. Initial and legacy
+  copies use the full snapshot. Retained replay takes precedence in both
+  protocols. After a history change or replay eviction the primary sends
+  frame 9 to start comparison and frame 10 for each bounded inventory.
+  Each entry carries the engine key and SHA-256 digest of the sealed value.
+  The standby replies with one byte per entry, 1 for a needed value and
+  0 for a match. Requested values use ordinary snapshot frames. An empty
+  inventory closes the range through the last key without a reply.
+  The replica verifies the requested values and deletes obsolete records,
+  preserving its own standing and locally wrapped data keys. Both sides
+  still scan the databases. Only different values cross the connection.
+  Comparison adds no journal or extra persistence to normal writes.
+- **A standby taking a snapshot is never promoted until it is ready** (ADR-0056,
   amendment 2026-11-12). The primary reads each database page by page
   while it writes on, so the pages reflect a write taken meanwhile in part
   — a batch whose keys fall on two pages, older on the one read before it
@@ -731,9 +745,9 @@ nodes that cannot reach it store nothing, each publishing Done at
   after the last page, started again, is still catching up and not
   promoted — the write in part never becomes the Ledger — and says so in
   its standing and at `<node>/storage`. It goes on catching up only from a
-  primary of the epoch it was copied in, and is copied whole again from
+  primary of the epoch it was copied in, and takes a new snapshot from
   any other (`standby/tests/interrupted.rs`, `standby/tests/bootstrap.rs`).
-- **Writes during a whole copy.** Each database registers the next write
+- **Writes during a snapshot.** Each database registers the next write
   before its first page. When the ordinary replay window evicts a write
   that the copy still needs, the primary keeps its original numbered frames
   in encrypted temporary files for that connection. Oversized writes share
@@ -750,7 +764,7 @@ nodes that cannot reach it store nothing, each publishing Done at
   primary's epoch: of that epoch and holding none of its Ledger, it is
   never taken for one holding it. A primary killed before the copy began
   is promoted again once both are back, even listed after the standby, and
-  the standby is copied whole from it — never the standby promoted and the
+  the standby takes its snapshot — never the standby promoted and the
   Ledger copied over from it (`standby/tests/uncopied.rs`).
 
 ## A record that fails its tag
