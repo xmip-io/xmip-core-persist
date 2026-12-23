@@ -23,7 +23,9 @@ fn an_expired_private_child_behind_a_sealed_one_is_still_reclaimed() {
             .expect("prepared");
     }
     let sealed = MessageId::new(701);
+    assert!(!storage.has_publication(sealed).expect("private"));
     storage.seal_children(sealed, 1).expect("sealed");
+    assert!(storage.has_publication(sealed).expect("sealed"));
     clock.pass(std::time::Duration::from_secs(600));
     storage
         .discard_record(sealed, StreamId::new(1))

@@ -125,6 +125,10 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
         self.yes(Op::ReleaseThrough(parent))
     }
 
+    fn has_publication(&self, parent: MessageId) -> Result<bool, PersistError> {
+        self.yes(Op::HasPublication(parent))
+    }
+
     fn renew_records(&self, parent: MessageId) -> Result<(), PersistError> {
         self.committer.ahead(Op::RenewRecords(parent)).map(drop)
     }

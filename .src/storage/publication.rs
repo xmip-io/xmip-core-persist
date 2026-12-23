@@ -359,6 +359,10 @@ mod tests {
         use crate::storage::XmipStorage;
         let (node, _) = node();
         let (first, _) = node.publish(claiming()).expect("published");
+        assert!(
+            node.has_publication(claiming().message.message)
+                .expect("published")
+        );
         let (again, _) = node.publish(claiming()).expect("asked again");
         assert_eq!(again, first, "the claims it holds, nothing written twice");
         assert_eq!(node.read_held(QUEUE, 0, 10).expect("read").count, 2);

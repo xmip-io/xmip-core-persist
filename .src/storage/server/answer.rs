@@ -128,6 +128,7 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
             .prepare_child(parent, index, *child, chunk)
             .map(|()| Answer::Done),
         Request::Seal(parent, count) => storage.seal_children(parent, count).map(|()| Answer::Done),
+        Request::HasPublication(id) => storage.has_publication(id).map(Answer::Yes),
         Request::ReleaseThrough(parent) => storage.release_through(parent).map(Answer::Yes),
         Request::ReleasePage => storage.release_children().map(Answer::Yes),
         Request::RenewRecords(parent) => storage.renew_records(parent).map(|()| Answer::Done),

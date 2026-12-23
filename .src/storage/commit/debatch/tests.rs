@@ -186,6 +186,7 @@ fn a_debatch_keeps_input_order_and_retries_without_repeating_audit_or_holds() {
     }
     let mut reversed = children.clone();
     reversed.reverse();
+    assert!(storage.has_publication(parent).expect("committed batch"));
     assert!(storage.publish_batch(parent, reversed).is_err());
     assert!(
         storage

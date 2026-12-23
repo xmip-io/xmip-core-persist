@@ -11,6 +11,12 @@ use super::super::publication::{self, Decided, Publication};
 use super::{Batch, Done, Op, PUBLICATION, Writer};
 use crate::{Engine, PersistError};
 
+pub(super) fn batch_key(parent: MessageId) -> Vec<u8> {
+    let mut key = parent.value().to_be_bytes().to_vec();
+    key.push(1);
+    key
+}
+
 impl<R: Engine> Writer<R> {
     pub(super) fn stage_record(
         &self,
@@ -73,8 +79,7 @@ impl<R: Engine> Writer<R> {
         batch: &mut Batch<'_>,
     ) -> Result<Done, PersistError> {
         use codec::form::Form;
-        let mut key = parent.value().to_be_bytes().to_vec();
-        key.push(1);
+        let key = batch_key(parent);
         let retry = batch.read(&self.store, PUBLICATION, &key)?.is_some();
         // Drop each input payload once its encoded record belongs to the
         // pending decision. Retain only the ordered identifiers.
@@ -175,8 +180,7 @@ impl<R: Engine> Writer<R> {
             return Err(conflict("no child Messages to publish"));
         }
         // A 17-byte key cannot alias a 16-byte single Publication key.
-        let mut key = parent.value().to_be_bytes().to_vec();
-        key.push(1);
+        let key = batch_key(parent);
         let mut ordered = Vec::with_capacity(children.len() * 16);
         let mut messages = HashSet::with_capacity(children.len());
         let mut journeys = HashSet::new();

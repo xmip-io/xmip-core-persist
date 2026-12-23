@@ -126,6 +126,10 @@ impl XmipStorage for Delegated {
         self.now()?.storage.release_through(parent)
     }
 
+    fn has_publication(&self, parent: MessageId) -> Result<bool> {
+        self.now()?.storage.has_publication(parent)
+    }
+
     fn renew_records(&self, parent: MessageId) -> Result<()> {
         self.now()?.storage.renew_records(parent)
     }

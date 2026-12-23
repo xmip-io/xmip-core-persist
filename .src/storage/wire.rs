@@ -56,6 +56,7 @@ pub(crate) enum Request {
     PrepareChunk(StreamChunk, Option<StreamRecord>),
     ReadChunk(StreamId, u32),
     WriteMessage(MessageRecord),
+    HasPublication(MessageId),
     ReadMessage(MessageId),
     WriteJourney(JourneyRecord),
     ReadJourney(JourneyId),
@@ -198,6 +199,10 @@ impl Form for Request {
                 out.byte(3);
                 message.write(out);
             }
+            Self::HasPublication(id) => {
+                out.byte(71);
+                out.u128_be(id.value());
+            }
             Self::ReadMessage(id) => {
                 out.byte(4);
                 out.u128_be(id.value());
@@ -290,6 +295,7 @@ impl Form for Request {
             ),
             2 => Self::ReadChunk(StreamId::new(cursor.u128_be()?), cursor.u32_be()?),
             3 => Self::WriteMessage(MessageRecord::read(cursor)?),
+            71 => Self::HasPublication(MessageId::new(cursor.u128_be()?)),
             4 => Self::ReadMessage(MessageId::new(cursor.u128_be()?)),
             5 => Self::WriteJourney(JourneyRecord::read(cursor)?),
             6 => Self::ReadJourney(JourneyId::new(cursor.u128_be()?)),
@@ -640,6 +646,7 @@ mod tests {
     #[test]
     fn an_instance_lookup_and_its_selected_record_cross_the_wire() {
         for request in [
+            Request::HasPublication(MessageId::new(77)),
             Request::ReadInstanceFor(vec![1, 2], 3),
             Request::ReadInstanceFor(vec![], 3),
             Request::ReadProcessPopulation(4, None),

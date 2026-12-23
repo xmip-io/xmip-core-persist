@@ -46,6 +46,7 @@ pub(crate) enum Op {
     ),
     Seal(xcore::MessageId, u64),
     ReleasePage,
+    HasPublication(xcore::MessageId),
     ReleaseThrough(xcore::MessageId),
     PrepareChunk(
         crate::storage::StreamChunk,

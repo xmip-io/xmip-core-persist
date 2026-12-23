@@ -431,6 +431,7 @@ impl<R: Engine> Writer<R> {
             Op::Seal(parent, count) => self.seal(batch, parent, count),
             Op::PrepareChunk(piece, end) => self.prepare_chunk(batch, &piece, end),
             Op::ReleasePage | Op::Maintenance => self.release_page(batch, now, None),
+            Op::HasPublication(id) => self.has_publication(batch, id),
             Op::ReleaseThrough(parent) => self.release_page(batch, now, Some(parent)),
             Op::RenewRecords(parent) => staging::renew(&self.store, batch, parent),
             Op::StageRecord(parent, chunk) => self.stage_record(batch, parent, &chunk, false),

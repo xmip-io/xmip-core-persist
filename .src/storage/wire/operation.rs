@@ -24,6 +24,7 @@ impl Request {
             Self::WriteChunk(_) => ("write", "write_chunk"),
             Self::ReadChunk(..) => ("read", "read_chunk"),
             Self::WriteMessage(_) => ("write", "write_message"),
+            Self::HasPublication(_) => ("read", "has_publication"),
             Self::ReadMessage(_) => ("read", "read_message"),
             Self::WriteJourney(_) => ("write", "write_journey"),
             Self::ReadJourney(_) => ("read", "read_journey"),

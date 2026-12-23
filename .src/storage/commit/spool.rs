@@ -32,6 +32,21 @@ fn set(batch: &mut Batch<'_>, at: Vec<u8>, n: u64) {
 }
 
 impl<R: Engine> Writer<R> {
+    // Order recovery behind earlier writes, including a lost publish reply.
+    // Private staging rows alone never authorize removing the input.
+    pub(super) fn has_publication(
+        &self,
+        batch: &Batch<'_>,
+        parent: MessageId,
+    ) -> Result<Done, PersistError> {
+        let exists = |at: &[u8]| batch.inspect(&self.store, PUBLICATION, at, |_| ());
+        Ok(Done::Yes(
+            exists(&parent.value().to_be_bytes())?.is_some()
+                || exists(&super::debatch::batch_key(parent))?.is_some()
+                || self.position_of(batch, &key(b"sealed", parent))? > 0,
+        ))
+    }
+
     fn position_of(&self, batch: &Batch<'_>, at: &[u8]) -> Result<u64, PersistError> {
         batch
             .read(&self.store, PUBLICATION, at)?

@@ -127,6 +127,10 @@ impl XmipStorage for StorageClient {
         self.request(&Request::ReleaseThrough(parent), yes)
     }
 
+    fn has_publication(&self, parent: MessageId) -> Result<bool> {
+        self.request(&Request::HasPublication(parent), yes)
+    }
+
     fn renew_records(&self, parent: MessageId) -> Result<()> {
         self.request(&Request::RenewRecords(parent), done)
     }

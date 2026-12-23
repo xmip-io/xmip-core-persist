@@ -315,6 +315,16 @@ pub trait XmipStorage: Send + Sync {
         self.release_children()
     }
 
+    /// Has Storage committed this input Message or sealed its entire Debatch?
+    ///
+    /// # Errors
+    /// An unavailable decision must leave the input claimed for a later retry.
+    fn has_publication(&self, _message: MessageId) -> Result<bool, PersistError> {
+        Err(PersistError::Failed {
+            reason: "publication lookup unsupported".into(),
+        })
+    }
+
     /// Keep a private batch alive during validation and routing.
     /// # Errors
     /// Unsupported Storage, an expired batch or a failed write.
