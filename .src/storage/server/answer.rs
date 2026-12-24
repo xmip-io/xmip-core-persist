@@ -89,6 +89,9 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
         Request::ReadInstance(id) => storage
             .read_instance(id)
             .map(|record| Answer::Instance(record.map(Box::new))),
+        Request::ReadTurn(keys, journey) => storage
+            .read_turn(&keys, journey)
+            .map(|turn| Answer::TurnRead(Box::new(turn))),
         Request::ReadInstanceFor(keys, fallback) => storage
             .read_instance_for(&keys, fallback)
             .map(|(id, record)| Answer::InstanceFor(id, record.map(Box::new))),

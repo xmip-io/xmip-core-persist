@@ -54,6 +54,13 @@ impl Request {
             Self::ReadCrossings => {
                 out.byte(50);
             }
+            Self::ReadTurn(keys, journey) => {
+                out.byte(74);
+                field::many(out, keys, |out, key| {
+                    out.u128_be(*key);
+                });
+                out.u128_be(*journey);
+            }
             Self::ReadInstanceFor(keys, fallback) => {
                 out.byte(51);
                 out.u32_be(u32::try_from(keys.len()).unwrap_or(u32::MAX));

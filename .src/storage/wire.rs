@@ -107,6 +107,7 @@ pub(crate) enum Request {
     ReadInstance(u128),
     ReadInstanceKey(u128),
     ReadInstanceFor(Vec<u128>, u128),
+    ReadTurn(Vec<u128>, u128),
     ReadProcessPopulation(u128, Option<u64>),
     IndexProcessLife(Vec<super::LifeIndex>, Option<u128>),
     /// A secret set (`super::secret`).
@@ -653,8 +654,17 @@ mod tests {
 
     #[test]
     fn an_instance_lookup_and_its_selected_record_cross_the_wire() {
+        assert_eq!(
+            Request::ReadTurn(vec![1], 3).operations(),
+            [
+                Some(("read", "read_heads")),
+                Some(("read", "read_instance_for")),
+                None
+            ]
+        );
         for request in [
             Request::HasPublication(MessageId::new(77)),
+            Request::ReadTurn(vec![1, 2], 3),
             Request::ReadInstanceFor(vec![1, 2], 3),
             Request::ReadInstanceFor(vec![], 3),
             Request::ReadProcessPopulation(4, None),
@@ -683,6 +693,12 @@ mod tests {
             updated_unix_nanos: 7,
         };
         for answer in [
+            Answer::TurnRead(Box::new(super::super::TurnRead::Ready(
+                2,
+                Some(record.clone()),
+                vec![3],
+            ))),
+            Answer::TurnRead(Box::new(super::super::TurnRead::Behind { queue: 4, at: 5 })),
             Answer::InstanceFor(3, None),
             Answer::InstanceFor(2, Some(Box::new(record))),
             Answer::ProcessPopulation(None),

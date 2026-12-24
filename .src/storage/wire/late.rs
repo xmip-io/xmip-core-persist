@@ -94,6 +94,10 @@ impl Request {
             48 => Self::ReadHop(cursor.u128_be()?),
             49 => Self::WriteCrossings(Vec::read(cursor)?),
             50 => Self::ReadCrossings,
+            74 => Self::ReadTurn(
+                field::read_many(cursor, Cursor::u128_be)?,
+                cursor.u128_be()?,
+            ),
             51 => {
                 let keys = (0..cursor.u32_be()?)
                     .map(|_| cursor.u128_be())

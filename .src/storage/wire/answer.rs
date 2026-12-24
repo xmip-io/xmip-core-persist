@@ -96,6 +96,7 @@ pub(crate) enum Answer {
     Crossings(Vec<CrossingRecord>),
     InstanceFor(u128, Option<Box<InstanceRecord>>),
     Heads(Vec<HeldQueue>),
+    TurnRead(Box<super::super::TurnRead>),
     Taken(Option<Box<super::super::Taken>>),
     ProcessPopulation(Option<Box<super::super::ProcessPopulation>>),
 }
@@ -170,6 +171,10 @@ impl Answer {
                 out.byte(36);
                 out.u128_be(*id);
                 write_optional(out, record.as_ref());
+            }
+            Self::TurnRead(turn) => {
+                out.byte(41);
+                turn.write(out);
             }
             Self::Heads(heads) => {
                 out.byte(37);
@@ -355,6 +360,7 @@ impl Form for Answer {
             34 => Self::Hop(read_optional(cursor)?),
             35 => Self::Crossings(Vec::read(cursor)?),
             36 => Self::InstanceFor(cursor.u128_be()?, read_optional(cursor)?),
+            41 => Self::TurnRead(Box::new(super::super::TurnRead::read(cursor)?)),
             37 => Self::Heads(Vec::read(cursor)?),
             38 => Self::Taken(read_optional(cursor)?),
             39 => Self::ProcessPopulation(read_optional(cursor)?),

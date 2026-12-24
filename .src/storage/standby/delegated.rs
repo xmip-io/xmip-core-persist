@@ -279,6 +279,10 @@ impl XmipStorage for Delegated {
         self.now()?.storage.read_process_population(definition, day)
     }
 
+    fn read_turn(&self, keys: &[u128], journey: u128) -> Result<crate::storage::TurnRead> {
+        self.now()?.storage.read_turn(keys, journey)
+    }
+
     fn read_instance_for(
         &self,
         correlations: &[u128],

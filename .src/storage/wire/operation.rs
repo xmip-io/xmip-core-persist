@@ -5,9 +5,14 @@
 use super::Request;
 
 impl Request {
-    /// Authorize every primitive before a batched claim can mutate Storage.
+    /// Authorize every primitive in a combined request before doing any work.
     pub(crate) fn operations(&self) -> [Option<(&'static str, &'static str)>; 3] {
         match self {
+            Self::ReadTurn(..) => [
+                Some(("read", "read_heads")),
+                Some(("read", "read_instance_for")),
+                None,
+            ],
             Self::ClaimRead(.., instance) => [
                 Some(("write", "claim")),
                 Some(("read", "read_claimed")),
@@ -69,6 +74,7 @@ impl Request {
             Self::Follow(..) => ("read", "follow"),
             Self::Turn(_) => ("write", "turn"),
             Self::ReadInstance(_) => ("read", "read_instance"),
+            Self::ReadTurn(..) => ("read", "read_turn"),
             Self::ReadInstanceFor(..) => ("read", "read_instance_for"),
             Self::ReadProcessPopulation(..) => ("read", "read_process_population"),
             Self::IndexProcessLife(..) => ("write", "index_process_life"),

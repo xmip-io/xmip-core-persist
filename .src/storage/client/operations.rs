@@ -273,6 +273,16 @@ impl XmipStorage for StorageClient {
         self.request(&Request::ReadHop(hop), kept_hop)
     }
 
+    fn read_turn(&self, keys: &[u128], journey: u128) -> Result<crate::storage::TurnRead> {
+        super::expected::expected(
+            self.ask(&Request::ReadTurn(keys.to_vec(), journey))?,
+            |answer| match answer {
+                super::Answer::TurnRead(turn) => Ok(*turn),
+                other => Err(other),
+            },
+        )
+    }
+
     fn read_instance_for(
         &self,
         correlations: &[u128],

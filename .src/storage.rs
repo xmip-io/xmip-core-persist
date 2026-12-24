@@ -78,6 +78,7 @@ mod server;
 pub mod standby;
 mod stream;
 mod taken;
+mod turn_read;
 mod watch;
 mod wire;
 
@@ -116,6 +117,7 @@ pub use server::{ALPN, HOLD, LISTENER, Peer, StorageServer};
 pub use standby::{Standing, StorageNode};
 pub use stream::{ChunkReader, Chunked, DIGEST, StreamDigest, StreamRecord};
 pub use taken::{ReadWork, ReadWorkError, Taken};
+pub use turn_read::TurnRead;
 pub use watch::{Moved, Position, UNWAITED, Waiter, Watched};
 
 use std::sync::Arc;
@@ -133,6 +135,16 @@ use crate::PersistError;
 /// so a record that fails its authentication tag reaches the caller as
 /// [`PersistError::Refused`], to be audited (ADR-0062, ADR-0063).
 pub trait XmipStorage: Send + Sync {
+    /// Resolve an unsequenced arrival after checking its Resume reservations
+    /// on the same Storage node. The turn still commits under its claim and
+    /// Instance version check.
+    ///
+    /// # Errors
+    /// A reservation, its durability barrier or the Instance could not be read.
+    fn read_turn(&self, keys: &[u128], journey: u128) -> Result<TurnRead, PersistError> {
+        turn_read::resolve(self, keys, journey)
+    }
+
     /// Write a Stream chunk, replacing one of the same Stream and number:
     /// in order with every other write, and **durable with the next
     /// durable write, not on return** — on the embedded Storage node its
