@@ -43,6 +43,11 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
         &self.audit
     }
 
+    /// Install the Ledger policy once, before admitting any Receive work.
+    pub fn configure_receipts(&self, policy: super::super::ReceiptPolicy) {
+        self.committer.receipts.get_or_init(|| policy);
+    }
+
     /// At most `most` bytes of the records it wrote kept by its writer, the
     /// first kept let go of first past it: its `[tuning]
     /// storage_writer_kept`.

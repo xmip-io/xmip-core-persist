@@ -14,23 +14,23 @@ impl<R: Engine> Writer<R> {
     ) -> Result<Done, PersistError> {
         let key = [b"receive/v1/".as_slice(), &source].concat();
         let id = asked.message().value().to_be_bytes();
-        let receipt = match batch.read(&self.store, PUBLICATION, &key)? {
-            Some(original) => {
-                if original.len() != 48 || original[..32] != digest {
-                    return Err(PersistError::Failed {
-                        reason: "Receive source content changed or receipt invalid".into(),
-                    });
-                }
-                // On reconnect require the same durability boundary even when
-                // the surviving primary already holds the receipt locally.
-                if original[32..] != id {
-                    batch.put(PUBLICATION, key, Some(original));
-                    return Ok(Done::Written);
-                }
-                // A wire retry of the original request needs its outstanding claims.
-                original
+        let receipt = if let Some(original) = batch.read(&self.store, PUBLICATION, &key)? {
+            if original.len() != 48 || original[..32] != digest {
+                return Err(PersistError::Failed {
+                    reason: "Receive source content changed or receipt invalid".into(),
+                });
             }
-            None => [digest.as_slice(), &id].concat(),
+            // On reconnect require the same durability boundary even when
+            // the surviving primary already holds the receipt locally.
+            if original[32..] != id {
+                batch.put(PUBLICATION, key, Some(original));
+                return Ok(Done::Written);
+            }
+            // A wire retry of the original request needs its outstanding claims.
+            original
+        } else {
+            self.reserve_receipt(batch, source)?;
+            [digest.as_slice(), &id].concat()
         };
         let op = match asked {
             SourceWrite::One(one) => Op::Publish(one),

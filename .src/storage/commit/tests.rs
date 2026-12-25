@@ -1,6 +1,8 @@
 //! The writer attacked where the disk is: a sync held while a request is
 //! asked again, a sync that fails, and a batch that panics once written.
 
+mod receipts;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::time::Duration;

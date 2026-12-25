@@ -2,6 +2,24 @@
 use super::{Publication, StreamChunk};
 use xcore::MessageId;
 
+/// Admission and minimum replay protection for one Ledger.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReceiptPolicy {
+    /// Maximum number of indexed source records.
+    pub limit: usize,
+    /// Absent means receipts never expire.
+    pub window: Option<std::time::Duration>,
+}
+
+impl ReceiptPolicy {
+    /// One million entries use 88 MB for the two fixed-width values per
+    /// receipt, before keys, database overhead and encryption.
+    pub const DEFAULT: Self = Self {
+        limit: 1_000_000,
+        window: None,
+    };
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SourceWrite {
     /// One routed or unmatched Message.

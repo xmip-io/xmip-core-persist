@@ -252,6 +252,9 @@ impl StorageNode {
         primary.in_epoch(epoch);
         primary.keep_unwaited(self.timings.unwaited);
         primary.keep_written(self.timings.writer_kept);
+        if let Some(policy) = self.receipts.get() {
+            primary.configure_receipts(*policy);
+        }
         if let Some(witness) = self.witness() {
             witness.activate(epoch);
             primary.require_replica(Arc::clone(&self.copies), epoch);

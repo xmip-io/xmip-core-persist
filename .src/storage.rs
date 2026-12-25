@@ -68,7 +68,7 @@ mod membership;
 mod monotonic_clock;
 mod origin;
 mod source;
-pub use source::SourceWrite;
+pub use source::{ReceiptPolicy, SourceWrite};
 mod publication;
 mod query;
 mod queue;

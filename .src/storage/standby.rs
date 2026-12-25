@@ -143,6 +143,7 @@ pub struct StorageNode {
     config: Arc<tls::ClientConfig>,
     reaching: Arc<StorageClient>,
     timings: Timings,
+    receipts: OnceLock<super::ReceiptPolicy>,
     cadence: OnceLock<Mutex<cadence::Measured>>,
     /// What its standby's syncs, its primary's times and its own client's
     /// passing over are counted on.
@@ -213,6 +214,11 @@ impl std::fmt::Debug for StorageNode {
 }
 
 impl StorageNode {
+    /// Apply this Ledger policy on every promotion, including the first.
+    pub fn configure_receipts(&self, policy: super::ReceiptPolicy) {
+        self.receipts.get_or_init(|| policy);
+    }
+
     /// A Storage node over `engines` — runtime, administration, audit —
     /// sealed under `kek` in `keys`, one of the Storage nodes `listed`,
     /// presenting `identity` to the others and to a primary it asks for
@@ -306,6 +312,7 @@ impl StorageNode {
             config: Arc::new(tls::alpn::offering(config, &[ALPN])),
             reaching: Arc::new(reaching),
             timings,
+            receipts: OnceLock::new(),
             cadence: OnceLock::new(),
             clock,
             stopping: AtomicBool::new(false),

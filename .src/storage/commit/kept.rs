@@ -66,7 +66,10 @@ impl Kept {
     // The writer is exclusive until the whole transaction succeeds.
     // Evict immediately, including when a single value exceeds the budget.
     pub(super) fn consumed(&mut self, (kind, key, value): RecordChange<'static>, most: usize) {
-        if most != 0 && keeps(kind) {
+        // The counter changes on every new identified input. Keep only
+        // that hot row from the publication table within the existing budget.
+        let counter = kind == super::PUBLICATION && key == super::retention::STATE;
+        if most != 0 && (counter || keeps(kind)) {
             self.keep(place(kind, &key), value);
             self.trim(most);
         }

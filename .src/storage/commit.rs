@@ -42,6 +42,7 @@ mod kept;
 mod kinds;
 mod moving;
 mod op;
+mod retention;
 mod source;
 mod syncer;
 pub(super) mod turn;
@@ -84,6 +85,7 @@ const GROUP: usize = 1024;
 
 /// The one writer, and the writes waiting for its next batch.
 pub(crate) struct Committer {
+    pub(super) receipts: Arc<std::sync::OnceLock<super::ReceiptPolicy>>,
     waiting: Waiting,
     pub(super) admission: Option<(Arc<super::standby::Copies>, u64)>,
     /// Each sequence's head a batch under way moved, with when it is
@@ -109,6 +111,7 @@ impl Committer {
         let moving = Arc::new(Moving::default());
         let writer = Writer::start(store, told, (most, Arc::clone(&moving)))?;
         Ok(Self {
+            receipts: Arc::clone(&writer.receipts),
             waiting: Waiting::new(Box::new(writer)),
             admission: None,
             moving,
@@ -156,6 +159,7 @@ impl Committer {
 }
 
 struct Writer<R> {
+    receipts: Arc<std::sync::OnceLock<super::ReceiptPolicy>>,
     store: Arc<EncryptedStore<R>>,
     clock: Arc<dyn Clock>,
     opening: claim::Opening,
@@ -229,6 +233,7 @@ impl<R: Engine> Writer<R> {
         R: 'static,
     {
         Ok(Self {
+            receipts: Arc::default(),
             next: sequence(&store, NEXT)?,
             syncer: Syncer::start(Arc::clone(&store))?,
             store,
@@ -258,6 +263,12 @@ impl<R: Engine> Writer<R> {
         let mut batch = Batch::over(row::nanos(now), std::mem::take(&mut self.kept));
         let mut decided = Vec::with_capacity(group.len());
         for (op, reply) in group {
+            if matches!(op, Op::PublishSource(..) | Op::Maintenance)
+                && let Err(why) = self.expire_receipt(&mut batch)
+            {
+                decided.push((reply, Err(why)));
+                continue;
+            }
             // Each operation decided on a stage of its own: all of it
             // taken into the batch, or none of it.
             let next = self.next;
