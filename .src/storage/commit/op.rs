@@ -30,6 +30,7 @@ pub(crate) enum Op {
     /// A Message, its Journeys, the ones held, its Dead Message Queue entry
     /// and its audit record, in one batch, once by its Message.
     Publish(Box<Publication>),
+    PublishSource([u8; 32], [u8; 32], Box<crate::storage::SourceWrite>),
     PublishBatch(xcore::MessageId, Vec<Publication>),
     PublishRecords(xcore::MessageId, Vec<Publication>, Vec<u128>),
     StageRecord(xcore::MessageId, super::super::record::StreamChunk),

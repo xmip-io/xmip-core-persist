@@ -75,6 +75,21 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
         self.held_ahead(Op::Publish(Box::new(publication)))
     }
 
+    fn publish_source(
+        &self,
+        source: [u8; 32],
+        digest: [u8; 32],
+        publication: crate::storage::SourceWrite,
+    ) -> Result<(Option<Vec<Claim>>, Durable), PersistError> {
+        use crate::storage::commit::Done;
+        let op = Op::PublishSource(source, digest, Box::new(publication));
+        match self.committer.ahead(op)? {
+            (Done::Claims(held), durable) => Ok((Some(held), durable)),
+            (Done::Written, durable) => Ok((None, durable)),
+            _ => Err(crate::storage::record::malformed("missing source receipt")),
+        }
+    }
+
     fn publish_batch(
         &self,
         parent: MessageId,

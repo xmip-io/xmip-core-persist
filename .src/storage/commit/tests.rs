@@ -142,6 +142,56 @@ fn a_publication_asked_again_says_what_its_own_batch_worked_and_is_durable_with_
 }
 
 #[test]
+fn racing_receivers_publish_a_record_only_once() {
+    let (memory, hooks, keys) = (Arc::default(), Arc::default(), keys());
+    let (committer, _) = writer(&memory, &hooks, &keys);
+    let ready = std::sync::Barrier::new(8);
+    std::thread::scope(|scope| {
+        let contenders: Vec<_> = (1..=8)
+            .map(|id| {
+                let ready = &ready;
+                let committer = &committer;
+                scope.spawn(move || {
+                    let mut publication = crate::fixture::crowd::publication(1..2);
+                    publication.message.message = xcore::MessageId::new(id);
+                    let op = Op::PublishSource([9; 32], [1; 32], Box::new(publication.into()));
+                    ready.wait();
+                    match committer.submit(op).expect("accepted") {
+                        Done::Claims(_) => 1,
+                        Done::Written => 0,
+                        _ => panic!("unexpected Receive decision"),
+                    }
+                })
+            })
+            .collect();
+        let winners: u32 = contenders
+            .into_iter()
+            .map(|t| t.join().expect("receiver"))
+            .sum();
+        assert_eq!(winners, 1);
+    });
+}
+
+#[test]
+fn source_receipts_survive_reopen_and_distinguish_retries_from_conflicts() {
+    let (memory, hooks, keys) = (Arc::default(), Arc::default(), keys());
+    let ask = |id, hash| {
+        let mut publication = crate::fixture::crowd::publication(1..2);
+        publication.message.message = xcore::MessageId::new(id);
+        Op::PublishSource([9; 32], [hash; 32], Box::new(publication.into()))
+    };
+    {
+        let (committer, _) = writer(&memory, &hooks, &keys);
+        assert!(matches!(committer.submit(ask(1, 1)), Ok(Done::Claims(_))));
+        assert!(matches!(committer.submit(ask(1, 1)), Ok(Done::Claims(_))));
+    }
+    let (committer, _) = writer(&memory, &hooks, &keys);
+    assert!(matches!(committer.submit(ask(2, 1)), Ok(Done::Written)));
+    assert!(committer.submit(ask(3, 2)).is_err());
+    assert!(matches!(committer.submit(ask(4, 1)), Ok(Done::Written)));
+}
+
+#[test]
 fn a_sync_that_fails_stops_every_read_and_write_until_reopened_from_its_log() {
     let (memory, hooks, keys) = (Arc::default(), Arc::default(), keys());
     let (committer, store) = writer(&memory, &hooks, &keys);

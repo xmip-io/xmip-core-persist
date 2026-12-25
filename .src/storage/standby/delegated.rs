@@ -73,6 +73,17 @@ impl XmipStorage for Delegated {
         self.now()?.storage.publish(publication)
     }
 
+    fn publish_source(
+        &self,
+        source: [u8; 32],
+        digest: [u8; 32],
+        publication: crate::storage::SourceWrite,
+    ) -> Result<(Option<Vec<Claim>>, Durable)> {
+        self.now()?
+            .storage
+            .publish_source(source, digest, publication)
+    }
+
     fn publish_batch(
         &self,
         parent: MessageId,

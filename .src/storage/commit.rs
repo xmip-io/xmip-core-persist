@@ -42,6 +42,7 @@ mod kept;
 mod kinds;
 mod moving;
 mod op;
+mod source;
 mod syncer;
 pub(super) mod turn;
 mod waiting;
@@ -449,6 +450,9 @@ impl<R: Engine> Writer<R> {
                 .map(|_| Done::Written),
             Op::PublishRecords(parent, children, streams) => {
                 self.publish_batch(parent, children, Some(streams), now, batch)
+            }
+            Op::PublishSource(source, digest, asked) => {
+                self.receive_once(batch, now, source, digest, *asked)
             }
             Op::Publish(asked) => match publication::decide(
                 &self.store,

@@ -45,7 +45,7 @@ impl Request {
             Self::WriteAdministration(_) => ("write", "write_administration"),
             Self::ReadAdministration(..) => ("read", "read_administration"),
             Self::RemoveAdministration(..) => ("write", "remove_administration"),
-            Self::Publish(_) => ("write", "publish"),
+            Self::Publish(_) | Self::PublishSource(..) => ("write", "publish"),
             Self::StageRecord(..) => ("write", "stage-record"),
             Self::PublishInline(..) => ("write", "publish-inline"),
             Self::TurnInline(..) => ("write", "turn-inline"),

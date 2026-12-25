@@ -67,6 +67,8 @@ mod lifecycle;
 mod membership;
 mod monotonic_clock;
 mod origin;
+mod source;
+pub use source::SourceWrite;
 mod publication;
 mod query;
 mod queue;
@@ -240,6 +242,22 @@ pub trait XmipStorage: Send + Sync {
     /// When it cannot be written, or its Message was published before as
     /// another Publication; nothing of it is written then.
     fn publish(&self, publication: Publication) -> Result<(Vec<Claim>, Durable), PersistError>;
+
+    /// Commit the source receipt with this Publication. None means a different
+    /// attempt already published the same input. Wait for durability either way.
+    ///
+    /// # Errors
+    /// Unsupported stores, a changed payload or a failed commit leave the input unacknowledged.
+    fn publish_source(
+        &self,
+        _source: [u8; 32],
+        _digest: [u8; 32],
+        _publication: SourceWrite,
+    ) -> Result<(Option<Vec<Claim>>, Durable), PersistError> {
+        Err(PersistError::Failed {
+            reason: "atomic source receipts unsupported".into(),
+        })
+    }
 
     /// Publish all validated children of one parent in input order (ADR-0031).
     /// Retry with the same parent and ordered Publications. As with a single

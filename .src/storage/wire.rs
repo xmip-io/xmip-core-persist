@@ -45,6 +45,7 @@ mod answer;
 mod late;
 mod operation;
 mod pages;
+mod source;
 pub(super) use pages::{Pages, WINDOW, ask, request, send_parts};
 
 pub(crate) use answer::Answer;
@@ -73,6 +74,7 @@ pub(crate) enum Request {
     ReadAdministration(AdministrationKind, u128),
     RemoveAdministration(AdministrationKind, u128),
     Publish(Box<Publication>),
+    PublishSource([u8; 32], [u8; 32], Box<crate::storage::SourceWrite>),
     PublishBatch(MessageId, Vec<Publication>),
     PublishRecords(MessageId, Vec<Publication>, Vec<u128>),
     StageRecord(MessageId, StreamChunk),
@@ -262,6 +264,9 @@ impl Form for Request {
                 kind.write(out);
                 out.u128_be(*id);
             }
+            Self::PublishSource(source, digest, publication) => {
+                source::write(out, source, digest, publication);
+            }
             Self::Publish(publication) => {
                 out.byte(17);
                 publication.write(out);
@@ -301,6 +306,7 @@ impl Form for Request {
             ),
             2 => Self::ReadChunk(StreamId::new(cursor.u128_be()?), cursor.u32_be()?),
             3 => Self::WriteMessage(MessageRecord::read(cursor)?),
+            tag @ 75..=78 => source::read(tag, cursor)?,
             71 => Self::HasPublication(MessageId::new(cursor.u128_be()?)),
             4 => Self::ReadMessage(MessageId::new(cursor.u128_be()?)),
             5 => Self::WriteJourney(JourneyRecord::read(cursor)?),

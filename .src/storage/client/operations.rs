@@ -78,6 +78,22 @@ impl XmipStorage for StorageClient {
         self.published(&Request::Publish(Box::new(publication)))
     }
 
+    fn publish_source(
+        &self,
+        source: [u8; 32],
+        digest: [u8; 32],
+        publication: crate::storage::SourceWrite,
+    ) -> Result<(Option<Vec<Claim>>, Durable)> {
+        use super::super::wire::Answer;
+        let request = Request::PublishSource(source, digest, Box::new(publication));
+        let answer = self.request(&request, |a| match a {
+            Answer::Done => Ok(None),
+            Answer::Claims(claims) => Ok(Some(claims)),
+            other => Err(other),
+        })?;
+        Ok((answer, Durable::kept()))
+    }
+
     fn publish_batch(
         &self,
         parent: MessageId,
