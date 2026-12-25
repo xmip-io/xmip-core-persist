@@ -6,7 +6,7 @@ use xcore::clock::Stepped;
 fn ask(source: u8, id: u128) -> Op {
     let mut publication = crate::fixture::crowd::publication(1..2);
     publication.message.message = xcore::MessageId::new(id);
-    Op::PublishSource([source; 32], [1; 32], Box::new(publication.into()))
+    Op::PublishSource([source; 32], [1; 32], None, Box::new(publication.into()))
 }
 
 #[test]
@@ -80,7 +80,12 @@ fn an_incomplete_seal_consumes_no_slot_and_racing_sources_share_the_limit() {
     let incomplete = crate::storage::SourceWrite::Seal(xcore::MessageId::new(1), 2);
     assert!(
         writer
-            .submit(Op::PublishSource([0; 32], [1; 32], Box::new(incomplete)))
+            .submit(Op::PublishSource(
+                [0; 32],
+                [1; 32],
+                None,
+                Box::new(incomplete)
+            ))
             .is_err()
     );
     let ready = std::sync::Barrier::new(8);

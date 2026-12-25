@@ -47,12 +47,7 @@ impl<R: Engine> Writer<R> {
         Ok(Queue { head, next })
     }
 
-    pub(super) fn reserve_receipt(
-        &self,
-        batch: &mut Batch<'_>,
-        source: [u8; 32],
-    ) -> Result<(), PersistError> {
-        let mut queue = self.receipt_queue(batch)?;
+    fn admit(&self, queue: &Queue) -> Result<(), PersistError> {
         let limit = self.receipt_policy().limit;
         if queue.next - queue.head >= limit as u64 {
             return Err(PersistError::Failed {
@@ -62,6 +57,32 @@ impl<R: Engine> Writer<R> {
                 ),
             });
         }
+        Ok(())
+    }
+
+    /// Check the counter before storing the first chunk. Only a full Ledger
+    /// needs a receipt lookup here. Publication still makes the final decision.
+    pub(super) fn check_input(
+        &self,
+        batch: &Batch<'_>,
+        source: &[u8; 32],
+    ) -> Result<(), PersistError> {
+        if let Err(full) = self.admit(&self.receipt_queue(batch)?) {
+            let key = [b"receive/v1/".as_slice(), source].concat();
+            if batch.read(&self.store, PUBLICATION, &key)?.is_none() {
+                return Err(full);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn reserve_receipt(
+        &self,
+        batch: &mut Batch<'_>,
+        source: [u8; 32],
+    ) -> Result<(), PersistError> {
+        let mut queue = self.receipt_queue(batch)?;
+        self.admit(&queue)?;
         let entry = [batch.timestamp().to_be_bytes().as_slice(), &source].concat();
         batch.put(PUBLICATION, slot(queue.next), Some(entry));
         queue.next = queue

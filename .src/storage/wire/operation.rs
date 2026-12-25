@@ -51,6 +51,7 @@ impl Request {
             Self::TurnInline(..) => ("write", "turn-inline"),
             Self::Prepare(..) => ("write", "prepare-child"),
             Self::Seal(..) => ("write", "seal-batch"),
+            Self::ReceiveInput(_) => ("write", "receive-input"),
             Self::PrepareChunk(_, _) => ("write", "prepare-chunk"),
             Self::ReleaseThrough(_) => ("write", "release-through"),
             Self::ReleasePage => ("write", "release-page"),

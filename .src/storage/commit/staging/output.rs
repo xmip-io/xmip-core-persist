@@ -9,9 +9,14 @@ use codec::form::Form;
 use xcore::StreamId;
 
 const SUFFIX: &[u8] = b"prepare-chunk";
+const INPUT: &[u8] = b"receive-input";
+
+fn input_key(stream: StreamId) -> Vec<u8> {
+    [stream.value().to_be_bytes().as_slice(), INPUT].concat()
+}
 
 pub(super) fn is_output(key: &[u8]) -> bool {
-    key.len() == 16 + SUFFIX.len() && key.ends_with(SUFFIX)
+    key.len() == 16 + SUFFIX.len() && (key.ends_with(SUFFIX) || key.ends_with(INPUT))
 }
 
 struct Progress {
@@ -44,19 +49,90 @@ impl Progress {
 }
 
 impl<R: Engine> Writer<R> {
+    pub(in crate::storage::commit) fn receive_input(
+        &self,
+        batch: &mut Batch<'_>,
+        input: crate::storage::ReceiveInput,
+    ) -> Result<Done, PersistError> {
+        use crate::storage::ReceiveInput;
+        match input {
+            ReceiveInput::Append(piece, end, source) => {
+                if piece.index == 0
+                    && let Some(key) = source
+                {
+                    self.check_input(batch, &key)?;
+                }
+                self.prepare_chunk(batch, &piece, end, true)?;
+                Ok(Done::Yes(false))
+            }
+            ReceiveInput::Discard(id) => {
+                let marker = input_key(id);
+                if batch.read(&self.store, PUBLICATION, &marker)?.is_none() {
+                    return Ok(Done::Yes(false));
+                }
+                let mut budget = super::PAGE;
+                let removed = self.clean_output(batch, &marker, &mut budget, true)?;
+                Ok(Done::Yes(!removed))
+            }
+        }
+    }
+
+    /// Only the first successful Publication may release this private Stream.
+    pub(in crate::storage::commit) fn commit_input(
+        &self,
+        batch: &mut Batch<'_>,
+        stream: StreamId,
+        digest: [u8; 32],
+    ) -> Result<(), PersistError> {
+        let marker = input_key(stream);
+        let state = Progress::read(&get(&self.store, batch, &marker)?)?;
+        let bytes = batch
+            .read(&self.store, STREAM, &stream.value().to_be_bytes())?
+            .ok_or_else(|| malformed("missing Receive Stream"))?;
+        let record = StreamRecord::from_bytes(&bytes)?;
+        if state.cleaning
+            || record.digest != digest
+            || record.chunks != state.chunks
+            || record.length != state.length
+        {
+            return Err(malformed("incomplete or conflicting Receive Stream"));
+        }
+        release(&self.store, batch, marker)
+    }
+
     pub(in crate::storage::commit) fn prepare_chunk(
         &self,
         batch: &mut Batch<'_>,
         piece: &StreamChunk,
         end: Option<StreamRecord>,
+        receiving: bool,
     ) -> Result<Done, PersistError> {
         let id = piece.stream.value().to_be_bytes();
-        let marker = [id.as_slice(), SUFFIX].concat();
+        let marker = if receiving {
+            input_key(piece.stream)
+        } else {
+            [id.as_slice(), SUFFIX].concat()
+        };
         let existing = batch.read(&self.store, PUBLICATION, &marker)?;
         let at = chunk_key(piece.stream, piece.index);
         let mut state = if let Some(value) = &existing {
-            Progress::read(value)?
+            let prior = Progress::read(value)?;
+            if prior.cleaning {
+                return Err(malformed("expired private Stream"));
+            }
+            prior
         } else {
+            if piece.index != 0 && receiving {
+                return Err(malformed("missing Receive start"));
+            }
+            Progress {
+                at: batch.timestamp(),
+                length: 0,
+                chunks: 0,
+                cleaning: false,
+            }
+        };
+        if existing.is_none() || receiving {
             if let Some(saved) = batch.read(&self.store, STREAM, &id)? {
                 let prior = StreamRecord::from_bytes(&saved)?;
                 if end.is_some_and(|record| {
@@ -71,18 +147,13 @@ impl<R: Engine> Writer<R> {
                 }
                 return Err(malformed("preparation Stream already complete"));
             }
-            if piece.index != 0 || end.is_some() || batch.read(&self.store, CHUNK, &at)?.is_some() {
+            if existing.is_none()
+                && (piece.index != 0
+                    || (!receiving && end.is_some())
+                    || batch.read(&self.store, CHUNK, &at)?.is_some())
+            {
                 return Err(malformed("missing or conflicting preparation start"));
             }
-            Progress {
-                at: batch.timestamp(),
-                length: 0,
-                chunks: 0,
-                cleaning: false,
-            }
-        };
-        if state.cleaning {
-            return Err(malformed("expired preparation Stream"));
         }
         if piece.index != state.chunks {
             if end.is_none()
@@ -110,8 +181,10 @@ impl<R: Engine> Writer<R> {
                 return Err(malformed("preparation length or count mismatch"));
             }
             record.written_unix_nanos = state.at;
-            release(&self.store, batch, marker)?;
             batch.put(STREAM, id.to_vec(), Some(record.bytes()));
+        }
+        if end.is_some() && !receiving {
+            release(&self.store, batch, marker)?;
         } else if let Some(mut value) = existing {
             state.write(&mut value);
             batch.put(PUBLICATION, marker, Some(value));
@@ -130,9 +203,19 @@ impl<R: Engine> Writer<R> {
         marker: &[u8],
         budget: &mut u64,
     ) -> Result<bool, PersistError> {
+        self.clean_output(batch, marker, budget, false)
+    }
+
+    fn clean_output(
+        &self,
+        batch: &mut Batch<'_>,
+        marker: &[u8],
+        budget: &mut u64,
+        discard: bool,
+    ) -> Result<bool, PersistError> {
         let mut value = get(&self.store, batch, marker)?;
         let mut state = Progress::read(&value)?;
-        if !state.cleaning && batch.timestamp().saturating_sub(state.at) < IDLE {
+        if !discard && !state.cleaning && batch.timestamp().saturating_sub(state.at) < IDLE {
             *budget -= 1;
             return Ok(false);
         }
@@ -140,7 +223,9 @@ impl<R: Engine> Writer<R> {
             .try_into()
             .map_err(|_size| malformed("invalid preparation Stream"))?;
         let stream = StreamId::new(u128::from_be_bytes(id));
-        if batch.read(&self.store, STREAM, &id)?.is_some() {
+        if marker.ends_with(INPUT) {
+            batch.put(STREAM, id.to_vec(), None);
+        } else if batch.read(&self.store, STREAM, &id)?.is_some() {
             return Err(malformed("refusing to reclaim a completed Stream"));
         }
         state.cleaning = true;

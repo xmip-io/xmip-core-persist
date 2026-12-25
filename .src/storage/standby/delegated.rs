@@ -33,6 +33,10 @@ impl XmipStorage for Delegated {
             .claim_read(queue, at, claim, lease, instance)
     }
 
+    fn receive_input(&self, input: crate::storage::ReceiveInput) -> Result<bool> {
+        self.now()?.storage.receive_input(input)
+    }
+
     fn prepare_chunk(&self, piece: StreamChunk, end: Option<StreamRecord>) -> Result<()> {
         self.now()?.storage.prepare_chunk(piece, end)
     }
@@ -77,11 +81,12 @@ impl XmipStorage for Delegated {
         &self,
         source: [u8; 32],
         digest: [u8; 32],
+        input: Option<StreamId>,
         publication: crate::storage::SourceWrite,
     ) -> Result<(Option<Vec<Claim>>, Durable)> {
         self.now()?
             .storage
-            .publish_source(source, digest, publication)
+            .publish_source(source, digest, input, publication)
     }
 
     fn publish_batch(

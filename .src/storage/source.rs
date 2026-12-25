@@ -2,6 +2,16 @@
 use super::{Publication, StreamChunk};
 use xcore::MessageId;
 
+/// One bounded step in the lifetime of an identified Receive Stream.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReceiveInput {
+    /// Append a chunk. Supply a scoped source on the first chunk only
+    /// when transport authentication settles the accountable Party.
+    Append(StreamChunk, Option<super::StreamRecord>, Option<[u8; 32]>),
+    /// Remove one page of an unpublished attempt. Published Streams are protected.
+    Discard(xcore::StreamId),
+}
+
 /// Admission and minimum replay protection for one Ledger.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReceiptPolicy {

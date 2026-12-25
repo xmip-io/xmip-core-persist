@@ -1,5 +1,7 @@
 use crate::fixture::crowd::node;
-use crate::storage::{StreamChunk, StreamDigest, StreamRecord, XmipStorage};
+use crate::storage::{
+    ReceiptPolicy, ReceiveInput, StreamChunk, StreamDigest, StreamRecord, XmipStorage,
+};
 use std::time::Duration;
 use xcore::StreamId;
 
@@ -103,5 +105,88 @@ fn progress_renews_a_preparation_and_completion_survives_sweeps_and_retries() {
                 .expect("gone")
                 .is_none()
         );
+    }
+}
+
+#[test]
+fn admission_races_are_decided_at_publication_and_cleanup_cannot_touch_the_winner() {
+    let (storage, clock) = node();
+    storage.configure_receipts(ReceiptPolicy {
+        limit: 1,
+        window: None,
+    });
+    for id in 1..=3 {
+        for index in 0..2 {
+            storage
+                .receive_input(ReceiveInput::Append(
+                    piece(id, index),
+                    (index == 1).then(|| end(id)),
+                    None,
+                ))
+                .expect("temporary input");
+        }
+    }
+    let publish = |key: u8, id| {
+        storage.publish_source(
+            [key; 32],
+            end(id).digest,
+            Some(StreamId::new(id)),
+            crate::fixture::crowd::publication(1..2).into(),
+        )
+    };
+    assert!(publish(1, 1).expect("winner").0.is_some());
+    assert!(publish(2, 2).is_err_and(|e| e.to_string().contains("receipt limit")));
+    for id in 1..=2 {
+        assert!(
+            !storage
+                .receive_input(ReceiveInput::Discard(StreamId::new(id)))
+                .expect("discard")
+        );
+    }
+    assert!(
+        storage
+            .read_stream(StreamId::new(2))
+            .expect("loser")
+            .is_none()
+    );
+    clock.pass(Duration::from_secs(301));
+    storage
+        .maintain()
+        .expect("recover abandoned complete input");
+    for id in 1..=3 {
+        let stream = StreamId::new(id);
+        assert_eq!(
+            storage.read_stream(stream).expect("record").is_some(),
+            id == 1
+        );
+        for index in 0..2 {
+            assert_eq!(
+                storage.read_chunk(stream, index).expect("chunk").is_some(),
+                id == 1
+            );
+        }
+    }
+}
+
+#[test]
+fn interrupted_discard_leaves_a_bounded_cursor_for_maintenance() {
+    let (storage, clock) = node();
+    let stream = StreamId::new(8);
+    for index in 0..70 {
+        storage
+            .receive_input(ReceiveInput::Append(piece(8, index), None, None))
+            .expect("append");
+    }
+    assert!(
+        storage
+            .receive_input(ReceiveInput::Discard(stream))
+            .expect("first page")
+    );
+    assert!(storage.read_chunk(stream, 5).expect("pending").is_some());
+    assert!(storage.read_chunk(stream, 6).expect("gone").is_none());
+    clock.pass(Duration::from_secs(301));
+    storage.maintain().expect("finish discard");
+    for index in 0..70 {
+        assert!(storage.read_chunk(stream, index).expect("gone").is_none());
     }
 }

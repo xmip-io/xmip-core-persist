@@ -68,7 +68,7 @@ mod membership;
 mod monotonic_clock;
 mod origin;
 mod source;
-pub use source::{ReceiptPolicy, SourceWrite};
+pub use source::{ReceiptPolicy, ReceiveInput, SourceWrite};
 mod publication;
 mod query;
 mod queue;
@@ -161,6 +161,16 @@ pub trait XmipStorage: Send + Sync {
     /// When it cannot be written.
     fn write_chunk(&self, chunk: &StreamChunk) -> Result<(), PersistError>;
 
+    /// Stage an identified Receive or discard one page of its private chunks.
+    /// True means another discard page remains.
+    /// # Errors
+    /// An unsupported store, exhausted receipt capacity or failed write.
+    fn receive_input(&self, _input: ReceiveInput) -> Result<bool, PersistError> {
+        Err(PersistError::Failed {
+            reason: "private Receive staging unsupported".into(),
+        })
+    }
+
     /// Append to a preparation Stream. Track incomplete output until its last chunk.
     /// # Errors
     /// Unsupported Storage, a conflicting or expired write, or a failed append.
@@ -252,6 +262,7 @@ pub trait XmipStorage: Send + Sync {
         &self,
         _source: [u8; 32],
         _digest: [u8; 32],
+        _input: Option<StreamId>,
         _publication: SourceWrite,
     ) -> Result<(Option<Vec<Claim>>, Durable), PersistError> {
         Err(PersistError::Failed {

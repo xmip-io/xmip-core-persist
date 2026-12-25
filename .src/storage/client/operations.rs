@@ -41,6 +41,10 @@ impl XmipStorage for StorageClient {
             .map(|pinned| Arc::new(pinned) as Arc<dyn XmipStorage>)
     }
 
+    fn receive_input(&self, input: crate::storage::ReceiveInput) -> Result<bool> {
+        self.request(&Request::ReceiveInput(input), yes)
+    }
+
     fn prepare_chunk(&self, piece: StreamChunk, end: Option<StreamRecord>) -> Result<()> {
         self.request(&Request::PrepareChunk(piece, end), done)
     }
@@ -82,10 +86,11 @@ impl XmipStorage for StorageClient {
         &self,
         source: [u8; 32],
         digest: [u8; 32],
+        input: Option<StreamId>,
         publication: crate::storage::SourceWrite,
     ) -> Result<(Option<Vec<Claim>>, Durable)> {
         use super::super::wire::Answer;
-        let request = Request::PublishSource(source, digest, Box::new(publication));
+        let request = Request::PublishSource(source, digest, input, Box::new(publication));
         let answer = self.request(&request, |a| match a {
             Answer::Done => Ok(None),
             Answer::Claims(claims) => Ok(Some(claims)),

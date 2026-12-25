@@ -42,6 +42,7 @@ pub(crate) fn kept(durable: &Durable) -> Answer {
 pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Waiters) -> Answer {
     let answered = match request {
         Request::Wait(..) | Request::EndWait(_) => waits(storage, request, waiters),
+        Request::ReceiveInput(input) => storage.receive_input(input).map(Answer::Yes),
         Request::PrepareChunk(piece, end) => {
             storage.prepare_chunk(piece, end).map(|()| Answer::Done)
         }
@@ -152,8 +153,8 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
         Request::PublishBatch(parent, children) => storage
             .publish_batch(parent, children)
             .and_then(|(held, durable)| durable.wait().map(|()| Answer::Claims(held))),
-        Request::PublishSource(source, digest, publication) => storage
-            .publish_source(source, digest, *publication)
+        Request::PublishSource(source, digest, input, publication) => storage
+            .publish_source(source, digest, input, *publication)
             .and_then(|(held, durable)| {
                 durable
                     .wait()

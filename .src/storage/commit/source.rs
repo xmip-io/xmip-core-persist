@@ -10,6 +10,7 @@ impl<R: Engine> Writer<R> {
         now: i128,
         source: [u8; 32],
         digest: [u8; 32],
+        input: Option<xcore::StreamId>,
         asked: SourceWrite,
     ) -> Result<Done, PersistError> {
         let key = [b"receive/v1/".as_slice(), &source].concat();
@@ -29,6 +30,9 @@ impl<R: Engine> Writer<R> {
             // A wire retry of the original request needs its outstanding claims.
             original
         } else {
+            if let Some(stream) = input {
+                self.commit_input(batch, stream, digest)?;
+            }
             self.reserve_receipt(batch, source)?;
             [digest.as_slice(), &id].concat()
         };

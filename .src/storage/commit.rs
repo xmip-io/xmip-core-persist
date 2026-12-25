@@ -263,8 +263,15 @@ impl<R: Engine> Writer<R> {
         let mut batch = Batch::over(row::nanos(now), std::mem::take(&mut self.kept));
         let mut decided = Vec::with_capacity(group.len());
         for (op, reply) in group {
-            if matches!(op, Op::PublishSource(..) | Op::Maintenance)
-                && let Err(why) = self.expire_receipt(&mut batch)
+            if matches!(
+                op,
+                Op::PublishSource(..)
+                    | Op::Maintenance
+                    | Op::ReceiveInput(crate::storage::ReceiveInput::Append(
+                        crate::storage::StreamChunk { index: 0, .. },
+                        ..
+                    ))
+            ) && let Err(why) = self.expire_receipt(&mut batch)
             {
                 decided.push((reply, Err(why)));
                 continue;
@@ -450,7 +457,8 @@ impl<R: Engine> Writer<R> {
                 self.prepare(batch, parent, index, &child, &chunk)
             }
             Op::Seal(parent, count) => self.seal(batch, parent, count),
-            Op::PrepareChunk(piece, end) => self.prepare_chunk(batch, &piece, end),
+            Op::PrepareChunk(piece, end) => self.prepare_chunk(batch, &piece, end, false),
+            Op::ReceiveInput(input) => self.receive_input(batch, input),
             Op::ReleasePage | Op::Maintenance => self.release_page(batch, now, None),
             Op::HasPublication(id) => self.has_publication(batch, id),
             Op::ReleaseThrough(parent) => self.release_page(batch, now, Some(parent)),
@@ -462,8 +470,8 @@ impl<R: Engine> Writer<R> {
             Op::PublishRecords(parent, children, streams) => {
                 self.publish_batch(parent, children, Some(streams), now, batch)
             }
-            Op::PublishSource(source, digest, asked) => {
-                self.receive_once(batch, now, source, digest, *asked)
+            Op::PublishSource(source, digest, input, asked) => {
+                self.receive_once(batch, now, source, digest, input, *asked)
             }
             Op::Publish(asked) => match publication::decide(
                 &self.store,
