@@ -2,7 +2,15 @@
 use super::{Publication, StreamChunk};
 use xcore::MessageId;
 
-/// One bounded step in the lifetime of an identified Receive Stream.
+/// The original belongs to retention. Only the final conversion, if any,
+/// belongs to the published Message. The receipt always hashes the original.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReceiveStreams {
+    pub original: xcore::StreamId,
+    pub converted: Option<(xcore::StreamId, [u8; 32])>,
+}
+
+/// One bounded step in the lifetime of a Receive Stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReceiveInput {
     /// Append a chunk. Supply a scoped source on the first chunk only
@@ -10,7 +18,16 @@ pub enum ReceiveInput {
     Append(StreamChunk, Option<super::StreamRecord>, Option<[u8; 32]>),
     /// Remove one page of an unpublished attempt. Published Streams are protected.
     Discard(xcore::StreamId),
+    /// Refresh the private originals and prepared input on processing progress.
+    Renew(xcore::StreamId, Option<xcore::StreamId>),
+    /// Recover a known legacy private child. Never infer ownership from age.
+    Reindex(MessageId, xcore::StreamId),
+    /// Keep a complete, authorized but refused original for correction (ADR-0013).
+    Retain(xcore::StreamId, [u8; 32]),
 }
+
+/// Shared idle allowance for abandoned private Ledger data.
+pub const PRIVATE_IDLE: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Admission and minimum replay protection for one Ledger.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

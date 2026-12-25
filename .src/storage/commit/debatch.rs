@@ -46,10 +46,13 @@ impl<R: Engine> Writer<R> {
                 reason: "expected a whole child record".into(),
             });
         }
-        if !inline
-            && let Some(known) = batch.read(&self.store, PUBLICATION, &marker)?
-            && known.starts_with(&record.digest)
-        {
+        if !inline && let Some(known) = batch.read(&self.store, PUBLICATION, &marker)? {
+            if !known.starts_with(&record.digest) || !matches!(known.len(), 32 | 40) {
+                return Err(super::malformed("private child identity changed"));
+            }
+            if known.len() == 32 {
+                self.reindex_child(batch, parent, stream)?;
+            }
             return Ok(Done::Written);
         }
         if batch.read(&self.store, super::STREAM, &key)?.is_some()

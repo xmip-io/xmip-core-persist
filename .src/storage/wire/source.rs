@@ -7,9 +7,9 @@ use xcore::{MessageId, StreamId};
 
 pub(super) fn write(
     out: &mut Vec<u8>,
-    key: &[u8; 32],
+    key: Option<&[u8; 32]>,
     digest: &[u8; 32],
-    input: Option<StreamId>,
+    input: Option<crate::storage::ReceiveStreams>,
     write: &SourceWrite,
 ) {
     out.byte(match write {
@@ -18,10 +18,14 @@ pub(super) fn write(
         SourceWrite::Records(..) => 77,
         SourceWrite::Seal(..) => 78,
     });
-    out.extend_from_slice(key);
+    field::optional(out, key, |out, k| out.extend_from_slice(k));
     out.extend_from_slice(digest);
-    field::optional(out, input.as_ref(), |out, id| {
-        out.u128_be(id.value());
+    field::optional(out, input.as_ref(), |out, streams| {
+        out.u128_be(streams.original.value());
+        field::optional(out, streams.converted.as_ref(), |out, (id, hash)| {
+            out.u128_be(id.value());
+            out.extend_from_slice(hash);
+        });
     });
     match write {
         SourceWrite::One(one) => one.write(out),
@@ -43,9 +47,16 @@ pub(super) fn write(
 }
 
 pub(super) fn read(tag: u8, cursor: &mut Cursor<'_>) -> codec::Result<Request> {
-    let source = read_digest(cursor)?;
+    let source = field::read_optional(cursor, read_digest)?;
     let digest = read_digest(cursor)?;
-    let input = field::read_optional(cursor, |c| c.u128_be().map(StreamId::new))?;
+    let input = field::read_optional(cursor, |c| {
+        Ok(crate::storage::ReceiveStreams {
+            original: StreamId::new(c.u128_be()?),
+            converted: field::read_optional(c, |c| {
+                Ok((StreamId::new(c.u128_be()?), read_digest(c)?))
+            })?,
+        })
+    })?;
     let write = match tag {
         75 => SourceWrite::from(Publication::read(cursor)?),
         76 => SourceWrite::Inline(
@@ -76,6 +87,23 @@ pub(super) fn append(out: &mut Vec<u8>, input: &ReceiveInput) {
             field::optional(out, end.as_ref(), |out, record| record.write(out));
             field::optional(out, key.as_ref(), |out, key| out.extend_from_slice(key));
         }
+        ReceiveInput::Renew(original, converted) => {
+            out.byte(83);
+            out.u128_be(original.value());
+            field::optional(out, converted.as_ref(), |out, id| {
+                out.u128_be(id.value());
+            });
+        }
+        ReceiveInput::Retain(stream, hash) => {
+            out.byte(82);
+            out.u128_be(stream.value());
+            out.extend_from_slice(hash);
+        }
+        ReceiveInput::Reindex(parent, stream) => {
+            out.byte(81);
+            out.u128_be(parent.value());
+            out.u128_be(stream.value());
+        }
         ReceiveInput::Discard(id) => {
             out.byte(80);
             out.u128_be(id.value());
@@ -89,6 +117,18 @@ pub(super) fn input(tag: u8, cursor: &mut Cursor<'_>) -> codec::Result<Request> 
             StreamChunk::read(cursor)?,
             field::read_optional(cursor, StreamRecord::read)?,
             field::read_optional(cursor, read_digest)?,
+        )
+    } else if tag == 83 {
+        ReceiveInput::Renew(
+            StreamId::new(cursor.u128_be()?),
+            field::read_optional(cursor, |c| c.u128_be().map(StreamId::new))?,
+        )
+    } else if tag == 82 {
+        ReceiveInput::Retain(StreamId::new(cursor.u128_be()?), read_digest(cursor)?)
+    } else if tag == 81 {
+        ReceiveInput::Reindex(
+            MessageId::new(cursor.u128_be()?),
+            StreamId::new(cursor.u128_be()?),
         )
     } else {
         ReceiveInput::Discard(StreamId::new(cursor.u128_be()?))

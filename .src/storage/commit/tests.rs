@@ -156,8 +156,12 @@ fn racing_receivers_publish_a_record_only_once() {
                 scope.spawn(move || {
                     let mut publication = crate::fixture::crowd::publication(1..2);
                     publication.message.message = xcore::MessageId::new(id);
-                    let op =
-                        Op::PublishSource([9; 32], [1; 32], None, Box::new(publication.into()));
+                    let op = Op::PublishSource(
+                        Some([9; 32]),
+                        [1; 32],
+                        None,
+                        Box::new(publication.into()),
+                    );
                     ready.wait();
                     match committer.submit(op).expect("accepted") {
                         Done::Claims(_) => 1,
@@ -181,7 +185,12 @@ fn source_receipts_survive_reopen_and_distinguish_retries_from_conflicts() {
     let ask = |id, hash| {
         let mut publication = crate::fixture::crowd::publication(1..2);
         publication.message.message = xcore::MessageId::new(id);
-        Op::PublishSource([9; 32], [hash; 32], None, Box::new(publication.into()))
+        Op::PublishSource(
+            Some([9; 32]),
+            [hash; 32],
+            None,
+            Box::new(publication.into()),
+        )
     };
     {
         let (committer, _) = writer(&memory, &hooks, &keys);

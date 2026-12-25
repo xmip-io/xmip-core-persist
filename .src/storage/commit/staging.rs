@@ -10,7 +10,7 @@ mod output;
 const COUNT: &[u8] = b"private-count";
 const CURSOR: &[u8] = b"private-cursor";
 const PAGE: u64 = 64;
-const IDLE: u64 = 300_000_000_000;
+const IDLE: u64 = crate::storage::PRIVATE_IDLE.as_secs() * 1_000_000_000;
 
 fn number(bytes: &[u8]) -> Result<u64, PersistError> {
     Ok(u64::from_be_bytes(
@@ -171,6 +171,55 @@ pub(crate) fn release<R: Engine>(
 }
 
 impl<R: Engine> super::Writer<R> {
+    /// Legacy child markers contained only the digest. A known pair from
+    /// recovery or a retry lets us reconstruct its slot without scanning
+    /// encrypted keys. Start a fresh lease and leave sealed plans alone.
+    pub(super) fn reindex_child(
+        &self,
+        batch: &mut Batch<'_>,
+        parent: MessageId,
+        stream: xcore::StreamId,
+    ) -> Result<(), PersistError> {
+        use crate::storage::{StreamDigest, StreamRecord};
+        use codec::form::Form;
+        let marker = super::debatch::private(parent, stream.value());
+        let Some(digest) = batch.read(&self.store, PUBLICATION, &marker)? else {
+            return Ok(());
+        };
+        if digest.len() == 40
+            || batch
+                .read(&self.store, PUBLICATION, &super::spool::owner(&marker))?
+                .is_some()
+            || matches!(self.has_publication(batch, parent)?, super::Done::Yes(true))
+        {
+            return Ok(());
+        }
+        let record = batch
+            .read(&self.store, super::STREAM, &stream.value().to_be_bytes())?
+            .ok_or_else(|| malformed("missing private child"))?;
+        let record = StreamRecord::from_bytes(&record)?;
+        if record.stream != stream || record.chunks != 1 || digest != record.digest {
+            return Err(malformed("inconsistent private child"));
+        }
+        let key = crate::storage::stream::chunk_key(stream, 0);
+        let valid = batch.inspect(&self.store, super::CHUNK, &key, |stored| {
+            use crate::storage::StreamChunk;
+            let Ok(chunk) = StreamChunk::from_bytes(stored) else {
+                return false;
+            };
+            let mut actual = StreamDigest::default();
+            actual.update(&chunk.bytes);
+            chunk.stream == stream
+                && chunk.index == 0
+                && chunk.bytes.len() as u64 == record.length
+                && actual.finish() == record.digest
+        })?;
+        if valid != Some(true) {
+            return Err(malformed("inconsistent private chunk"));
+        }
+        add(&self.store, batch, marker, digest)
+    }
+
     pub(super) fn sweep(&self, batch: &mut Batch<'_>) -> Result<(), PersistError> {
         let mut size = count(&self.store, batch, COUNT)?;
         if size == 0 {

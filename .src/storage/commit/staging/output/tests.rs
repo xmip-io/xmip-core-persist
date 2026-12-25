@@ -127,11 +127,16 @@ fn admission_races_are_decided_at_publication_and_cleanup_cannot_touch_the_winne
         }
     }
     let publish = |key: u8, id| {
+        let mut publication = crate::fixture::crowd::publication(1..2);
+        publication.message.facts.stream = Some(id);
         storage.publish_source(
-            [key; 32],
+            Some([key; 32]),
             end(id).digest,
-            Some(StreamId::new(id)),
-            crate::fixture::crowd::publication(1..2).into(),
+            Some(crate::storage::ReceiveStreams {
+                original: StreamId::new(id),
+                converted: None,
+            }),
+            publication.into(),
         )
     };
     assert!(publish(1, 1).expect("winner").0.is_some());
@@ -189,4 +194,49 @@ fn interrupted_discard_leaves_a_bounded_cursor_for_maintenance() {
     for index in 0..70 {
         assert!(storage.read_chunk(stream, index).expect("gone").is_none());
     }
+}
+
+#[test]
+fn processing_progress_keeps_both_private_streams_until_the_worker_stops() {
+    let (storage, clock) = node();
+    for id in 1..=2 {
+        for index in 0..2 {
+            storage
+                .receive_input(ReceiveInput::Append(
+                    piece(id, index),
+                    (index == 1).then(|| end(id)),
+                    None,
+                ))
+                .expect("stage");
+        }
+    }
+    let raw = StreamId::new(1);
+    let converted = StreamId::new(2);
+    clock.pass(Duration::from_secs(240));
+    storage
+        .receive_input(ReceiveInput::Renew(raw, Some(converted)))
+        .expect("progress");
+    clock.pass(Duration::from_secs(90));
+    storage.maintain().expect("active");
+    assert!(storage.read_stream(raw).expect("original").is_some());
+    assert!(
+        storage
+            .read_stream(converted)
+            .expect("conversion")
+            .is_some()
+    );
+    for _ in 0..2 {
+        storage
+            .receive_input(ReceiveInput::Retain(raw, end(1).digest))
+            .expect("retain authorized refusal");
+    }
+    clock.pass(Duration::from_secs(301));
+    storage.maintain().expect("interrupted");
+    assert!(storage.read_stream(raw).expect("original").is_some());
+    assert!(
+        storage
+            .read_stream(converted)
+            .expect("conversion")
+            .is_none()
+    );
 }

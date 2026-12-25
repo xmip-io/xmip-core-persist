@@ -68,7 +68,7 @@ mod membership;
 mod monotonic_clock;
 mod origin;
 mod source;
-pub use source::{ReceiptPolicy, ReceiveInput, SourceWrite};
+pub use source::{PRIVATE_IDLE, ReceiptPolicy, ReceiveInput, ReceiveStreams, SourceWrite};
 mod publication;
 mod query;
 mod queue;
@@ -161,7 +161,7 @@ pub trait XmipStorage: Send + Sync {
     /// When it cannot be written.
     fn write_chunk(&self, chunk: &StreamChunk) -> Result<(), PersistError>;
 
-    /// Stage an identified Receive or discard one page of its private chunks.
+    /// Stage a Receive or discard one page of its private chunks.
     /// True means another discard page remains.
     /// # Errors
     /// An unsupported store, exhausted receipt capacity or failed write.
@@ -253,16 +253,17 @@ pub trait XmipStorage: Send + Sync {
     /// another Publication; nothing of it is written then.
     fn publish(&self, publication: Publication) -> Result<(Vec<Claim>, Durable), PersistError>;
 
-    /// Commit the source receipt with this Publication. None means a different
+    /// Commit the original, final payload and any source receipt together.
+    /// A returned None means a different
     /// attempt already published the same input. Wait for durability either way.
     ///
     /// # Errors
     /// Unsupported stores, a changed payload or a failed commit leave the input unacknowledged.
     fn publish_source(
         &self,
-        _source: [u8; 32],
+        _source: Option<[u8; 32]>,
         _digest: [u8; 32],
-        _input: Option<StreamId>,
+        _input: Option<ReceiveStreams>,
         _publication: SourceWrite,
     ) -> Result<(Option<Vec<Claim>>, Durable), PersistError> {
         Err(PersistError::Failed {

@@ -84,9 +84,9 @@ impl XmipStorage for StorageClient {
 
     fn publish_source(
         &self,
-        source: [u8; 32],
+        source: Option<[u8; 32]>,
         digest: [u8; 32],
-        input: Option<StreamId>,
+        input: Option<crate::storage::ReceiveStreams>,
         publication: crate::storage::SourceWrite,
     ) -> Result<(Option<Vec<Claim>>, Durable)> {
         use super::super::wire::Answer;

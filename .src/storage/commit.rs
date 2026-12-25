@@ -265,11 +265,12 @@ impl<R: Engine> Writer<R> {
         for (op, reply) in group {
             if matches!(
                 op,
-                Op::PublishSource(..)
+                Op::PublishSource(Some(_), ..)
                     | Op::Maintenance
                     | Op::ReceiveInput(crate::storage::ReceiveInput::Append(
                         crate::storage::StreamChunk { index: 0, .. },
-                        ..
+                        _,
+                        Some(_)
                     ))
             ) && let Err(why) = self.expire_receipt(&mut batch)
             {

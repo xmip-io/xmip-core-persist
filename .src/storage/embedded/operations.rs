@@ -12,7 +12,12 @@ use codec::form::Form;
 
 impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
     fn receive_input(&self, input: crate::storage::ReceiveInput) -> Result<bool, PersistError> {
-        match self.committer.ahead(Op::ReceiveInput(input))?.0 {
+        let done = if matches!(input, crate::storage::ReceiveInput::Retain(..)) {
+            self.committer.submit(Op::ReceiveInput(input))?
+        } else {
+            self.committer.ahead(Op::ReceiveInput(input))?.0
+        };
+        match done {
             crate::storage::commit::Done::Yes(more) => Ok(more),
             _ => Err(crate::storage::record::malformed("missing Receive verdict")),
         }
@@ -84,9 +89,9 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
 
     fn publish_source(
         &self,
-        source: [u8; 32],
+        source: Option<[u8; 32]>,
         digest: [u8; 32],
-        input: Option<StreamId>,
+        input: Option<crate::storage::ReceiveStreams>,
         publication: crate::storage::SourceWrite,
     ) -> Result<(Option<Vec<Claim>>, Durable), PersistError> {
         use crate::storage::commit::Done;

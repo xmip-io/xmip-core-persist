@@ -32,9 +32,9 @@ pub(crate) enum Op {
     Publish(Box<Publication>),
     ReceiveInput(crate::storage::ReceiveInput),
     PublishSource(
+        Option<[u8; 32]>,
         [u8; 32],
-        [u8; 32],
-        Option<xcore::StreamId>,
+        Option<crate::storage::ReceiveStreams>,
         Box<crate::storage::SourceWrite>,
     ),
     PublishBatch(xcore::MessageId, Vec<Publication>),

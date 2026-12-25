@@ -76,9 +76,9 @@ pub(crate) enum Request {
     Publish(Box<Publication>),
     ReceiveInput(crate::storage::ReceiveInput),
     PublishSource(
+        Option<[u8; 32]>,
         [u8; 32],
-        [u8; 32],
-        Option<StreamId>,
+        Option<crate::storage::ReceiveStreams>,
         Box<crate::storage::SourceWrite>,
     ),
     PublishBatch(MessageId, Vec<Publication>),
@@ -272,7 +272,7 @@ impl Form for Request {
             }
             Self::ReceiveInput(input) => source::append(out, input),
             Self::PublishSource(source, digest, input, publication) => {
-                source::write(out, source, digest, *input, publication);
+                source::write(out, source.as_ref(), digest, *input, publication);
             }
             Self::Publish(publication) => {
                 out.byte(17);
@@ -313,7 +313,7 @@ impl Form for Request {
             ),
             2 => Self::ReadChunk(StreamId::new(cursor.u128_be()?), cursor.u32_be()?),
             3 => Self::WriteMessage(MessageRecord::read(cursor)?),
-            tag @ 79..=80 => source::input(tag, cursor)?,
+            tag @ 79..=83 => source::input(tag, cursor)?,
             tag @ 75..=78 => source::read(tag, cursor)?,
             71 => Self::HasPublication(MessageId::new(cursor.u128_be()?)),
             4 => Self::ReadMessage(MessageId::new(cursor.u128_be()?)),

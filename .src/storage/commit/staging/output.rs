@@ -1,4 +1,5 @@
-//! A preparation output occupies one directory slot until its final chunk.
+//! Preparation outputs use one slot each. Receive retains that slot until
+//! publication, refusal retention, explicit discard or crash cleanup.
 //! The fixed-size state replaces a child digest. The directory owns the
 //! trailing slot number, which can change when another entry is removed.
 use super::super::{CHUNK, Done, STREAM, Writer};
@@ -65,6 +66,40 @@ impl<R: Engine> Writer<R> {
                 self.prepare_chunk(batch, &piece, end, true)?;
                 Ok(Done::Yes(false))
             }
+            ReceiveInput::Renew(original, converted) => {
+                for id in std::iter::once(original).chain(converted) {
+                    let marker = input_key(id);
+                    let mut value = get(&self.store, batch, &marker)?;
+                    let mut state = Progress::read(&value)?;
+                    if state.cleaning {
+                        return Err(malformed("expired private Stream"));
+                    }
+                    state.at = batch.timestamp();
+                    state.write(&mut value);
+                    batch.put(PUBLICATION, marker, Some(value));
+                }
+                Ok(Done::Yes(false))
+            }
+            ReceiveInput::Retain(id, hash) => {
+                if batch
+                    .read(&self.store, PUBLICATION, &input_key(id))?
+                    .is_some()
+                {
+                    self.commit_input(batch, id, hash)?;
+                } else {
+                    let bytes = batch
+                        .read(&self.store, STREAM, &id.value().to_be_bytes())?
+                        .ok_or_else(|| malformed("missing refused Stream"))?;
+                    if StreamRecord::from_bytes(&bytes)?.digest != hash {
+                        return Err(malformed("conflicting refused Stream"));
+                    }
+                }
+                Ok(Done::Yes(false))
+            }
+            ReceiveInput::Reindex(parent, stream) => {
+                self.reindex_child(batch, parent, stream)?;
+                Ok(Done::Yes(false))
+            }
             ReceiveInput::Discard(id) => {
                 let marker = input_key(id);
                 if batch.read(&self.store, PUBLICATION, &marker)?.is_none() {
@@ -77,7 +112,7 @@ impl<R: Engine> Writer<R> {
         }
     }
 
-    /// Only the first successful Publication may release this private Stream.
+    /// Release a complete Stream to Publication or refusal retention.
     pub(in crate::storage::commit) fn commit_input(
         &self,
         batch: &mut Batch<'_>,
