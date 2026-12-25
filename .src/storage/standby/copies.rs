@@ -193,8 +193,8 @@ impl Copies {
         write: impl FnOnce(u64) -> Result<Option<Stored>, PersistError>,
     ) -> Result<bool, PersistError> {
         let epoch = self.active_epoch();
-        self.confirm(epoch, None)?;
         let mut kept = self.kept(database);
+        self.confirm(epoch, None)?;
         if self.closed.load(Ordering::SeqCst) {
             return Err(PersistError::Standby {
                 reason: "this Storage node is stopping: it takes no write more".to_string(),
@@ -215,7 +215,10 @@ impl Copies {
         if advanced {
             self.tell();
         }
-        self.confirm(epoch, Some((database, target)))?;
+        self.confirm(epoch, Some((database, target)))
+            .map_err(|error| PersistError::Unconfirmed {
+                reason: error.to_string(),
+            })?;
         Ok(true)
     }
 

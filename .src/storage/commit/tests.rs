@@ -169,6 +169,23 @@ fn a_sync_that_fails_stops_every_read_and_write_until_reopened_from_its_log() {
 }
 
 #[test]
+fn losing_confirmation_stops_the_writer_until_reopened() {
+    let (memory, hooks, keys) = (Arc::default(), Arc::default(), keys());
+    {
+        let (committer, store) = writer(&memory, &hooks, &keys);
+        hooks.lose_next_confirmation();
+        assert!(matches!(
+            committer.submit(claim(1, 7)),
+            Err(PersistError::Unconfirmed { .. })
+        ));
+        assert!(committer.submit(claim(2, 7)).is_err());
+        assert!(store.get("claim", b"any").is_err());
+    }
+    let (committer, _) = writer(&memory, &hooks, &keys);
+    assert!(committer.submit(claim(2, 7)).is_ok());
+}
+
+#[test]
 fn a_batch_that_panics_once_written_stops_the_node_and_tells_it_failed() {
     let (memory, hooks, keys) = (Arc::default(), Arc::default(), keys());
     let (committer, store) = writer(&memory, &hooks, &keys);

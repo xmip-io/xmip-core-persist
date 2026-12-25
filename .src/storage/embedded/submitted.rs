@@ -13,6 +13,14 @@ use super::Embedded;
 use crate::{Engine, PersistError};
 
 impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
+    pub(in crate::storage) fn require_replica(
+        &mut self,
+        copies: std::sync::Arc<super::super::standby::Copies>,
+        epoch: u64,
+    ) {
+        self.committer.admission = Some((copies, epoch));
+    }
+
     pub(super) fn written(&self, op: Op) -> Result<(), PersistError> {
         self.committer.submit(op).map(drop)
     }

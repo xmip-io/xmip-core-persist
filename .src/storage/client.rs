@@ -22,7 +22,9 @@
 //! **One statement, one Storage node** (the owner, 2026-10-03). A
 //! statement — a receive cycle's chunks 1 to n, its Publication and its
 //! Journeys — is asked of one Storage node throughout, chosen round robin
-//! as it begins ([`super::XmipStorage::pinned`]). Its operations do not move on to
+//! as it begins ([`super::XmipStorage::pinned`]). A standby refusing the
+//! first Stream write can be passed over before any chunk is accepted.
+//! Once started, its operations do not move on to
 //! another node: the chunks are durable with the Publication's sync on the
 //! node that took them, so a node that stops answering mid-statement fails
 //! the statement, and the sender, never acknowledged, sends again.
@@ -152,7 +154,7 @@ pub struct StorageClient {
     /// one is not asked (`super::standby`).
     epoch: Arc<AtomicU64>,
     /// The Storage node every operation goes to, for one statement.
-    pinned: Option<usize>,
+    pinned: Option<statement::Pin>,
     /// Who follows the primary, as it last said, shared by every clone.
     standbys: Arc<standbys::Standbys>,
 }
@@ -265,9 +267,13 @@ impl StorageClient {
     }
 
     fn order(&self) -> Order {
-        if let Some(index) = self.pinned {
-            return Order::pinned(index);
+        if let Some(pin) = &self.pinned {
+            return Order::pinned(pin.index());
         }
+        self.ranked()
+    }
+
+    fn ranked(&self) -> Order {
         let now = self.clock.monotonic_nanos();
         Order::ranked(self.rotation.turn(self.nodes.len()), |index| {
             let node = &self.nodes[index];
@@ -284,13 +290,21 @@ impl StorageClient {
     /// last.
     /// For one statement, `request` is asked of its Storage node alone.
     fn ask(&self, request: &Request) -> Result<Answer, PersistError> {
+        if let Some(pin) = &self.pinned
+            && matches!(request, Request::WriteStream(..) | Request::WriteChunk(_))
+            && let Some(answer) =
+                pin.begin(self, |index| self.ask_node(&self.nodes[index], request))
+        {
+            return answer;
+        }
         self.ask_each(|index| self.ask_node(&self.nodes[index], request))
     }
 
     /// What `asking` the Storage node listed at an index comes to, asked as
     /// [`StorageClient::ask`] asks a request.
     fn ask_each<T>(&self, asking: impl Fn(usize) -> Result<T, Asked>) -> Result<T, PersistError> {
-        if let Some(index) = self.pinned {
+        if let Some(pin) = &self.pinned {
+            let index = pin.index();
             let node = &self.nodes[index];
             let asked = asking(index);
             node.answered(&asked, self.pass_over, self.clock.monotonic_nanos());

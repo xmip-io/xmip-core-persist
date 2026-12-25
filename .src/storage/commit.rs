@@ -84,6 +84,7 @@ const GROUP: usize = 1024;
 /// The one writer, and the writes waiting for its next batch.
 pub(crate) struct Committer {
     waiting: Waiting,
+    pub(super) admission: Option<(Arc<super::standby::Copies>, u64)>,
     /// Each sequence's head a batch under way moved, with when it is
     /// durable, shared with the writer.
     moving: Arc<Moving>,
@@ -108,6 +109,7 @@ impl Committer {
         let writer = Writer::start(store, told, (most, Arc::clone(&moving)))?;
         Ok(Self {
             waiting: Waiting::new(Box::new(writer)),
+            admission: None,
             moving,
         })
     }
@@ -136,6 +138,11 @@ impl Committer {
     ///
     /// The write's own, or the batch it was in having failed.
     pub(crate) fn ahead(&self, op: Op) -> Result<(Done, Durable), PersistError> {
+        // Never queue a new write behind one awaiting a lost standby's receipt.
+        // Copies checks again under the database lock before touching the engine.
+        if let Some((copies, epoch)) = &self.admission {
+            copies.confirm(Some(*epoch), None)?;
+        }
         self.waiting.decided(op)
     }
 
@@ -314,6 +321,16 @@ impl<R: Engine> Writer<R> {
                 // Readable now: every node waiting on a queue it moved woken.
                 self.watch.moved(&moved);
                 Ok(())
+            }
+            Err(error @ PersistError::Unconfirmed { .. }) => {
+                // NEXT and the moved heads have already reached disk. Fence
+                // the writer before waking readers. Only recovery can decide
+                // which version survives, so never rewind or signal success.
+                self.store.stop(error.to_string());
+                self.kept.forget();
+                self.under_way = None;
+                durable.tell(Err(error.to_string()));
+                Err(error)
             }
             Err(refused) => {
                 // Refused whole: nothing of it is in the engine, and no

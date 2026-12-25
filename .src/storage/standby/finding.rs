@@ -248,12 +248,13 @@ impl StorageNode {
             EncryptedStore::open(copied, self.keys.as_ref(), &self.kek)
         };
         let clock = Arc::clone(&self.clock);
-        let primary: Primary = Embedded::over(opened(0)?, opened(1)?, opened(2)?, clock)?;
+        let mut primary: Primary = Embedded::over(opened(0)?, opened(1)?, opened(2)?, clock)?;
         primary.in_epoch(epoch);
         primary.keep_unwaited(self.timings.unwaited);
         primary.keep_written(self.timings.writer_kept);
         if let Some(witness) = self.witness() {
             witness.activate(epoch);
+            primary.require_replica(Arc::clone(&self.copies), epoch);
         }
         self.take_up(Role::Primary(Arc::new(primary)), epoch)
     }

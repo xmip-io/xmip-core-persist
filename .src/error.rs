@@ -33,6 +33,9 @@ pub enum PersistError {
     /// A Storage node that is a standby serves no operation: it copies its
     /// primary's writes, and a node asks the primary (`storage::standby`).
     Standby { reason: String },
+    /// The local engine committed, but the witness or replica could no
+    /// longer confirm the write. Reopen from durable state before writing.
+    Unconfirmed { reason: String },
     /// A start that is not its node's latest was not registered: a later
     /// start of the node, numbered `latest`, registered before its first
     /// write landed (`storage::membership`; ADR-0056, amendment
@@ -75,6 +78,12 @@ impl fmt::Display for PersistError {
             Self::Record { reason } => write!(f, "record: {reason}"),
             Self::Failed { reason } => write!(f, "a Storage node: {reason}"),
             Self::Unreachable { reason } => write!(f, "Xmip Storage: {reason}"),
+            Self::Unconfirmed { reason } => {
+                write!(
+                    f,
+                    "Storage committed locally without confirmation: {reason}"
+                )
+            }
             Self::Schema { reason }
             | Self::Standby { reason }
             | Self::Superseded { reason, .. } => f.write_str(reason),

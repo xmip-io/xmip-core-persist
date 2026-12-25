@@ -15,7 +15,6 @@ pub(super) struct Witness {
     pub(super) address: String,
     state: Mutex<State>,
     moved: Condvar,
-    timeout: Duration,
 }
 
 #[derive(Default)]
@@ -79,7 +78,6 @@ impl StorageNode {
                 set,
                 state: Mutex::default(),
                 moved: Condvar::new(),
-                timeout: self.timings.timeout,
             })
             .map_err(|_duplicate| refused("witness already configured"))
     }
@@ -266,13 +264,15 @@ impl Witness {
     }
 
     fn wait(&self, epoch: u64, target: Option<(usize, u64)>) -> Result<(), PersistError> {
-        let end = Instant::now() + self.timeout;
         let mut state = self.state.locked();
         loop {
             let Some((_, until)) = &state.grant else {
                 return Err(refused("writer fenced"));
             };
-            let left = end.min(*until).saturating_duration_since(Instant::now());
+            // A transport timeout cannot undo a local commit. The same owner
+            // can still replicate it after reconnect. Wake on a receipt or
+            // fencing, and recheck authority at each grant's own deadline.
+            let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() || state.active != Some(epoch) {
                 return Err(refused(
                     "no current witness grant and durable standby confirmation",
@@ -300,7 +300,7 @@ impl Copies {
         self.witness.get().and_then(|w| w.state.locked().active)
     }
 
-    pub(super) fn confirm(
+    pub(in crate::storage) fn confirm(
         &self,
         epoch: Option<u64>,
         target: Option<(usize, u64)>,

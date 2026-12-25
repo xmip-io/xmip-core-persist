@@ -40,6 +40,8 @@ pub struct Hooks {
     failing_writes: AtomicBool,
     #[cfg(test)]
     refuse_next: AtomicBool,
+    #[cfg(test)]
+    lose_confirmation: AtomicBool,
     failing_scans: AtomicBool,
     panicking: AtomicBool,
     /// The change an unsynced write carrying it is refused for.
@@ -181,6 +183,11 @@ impl Hooks {
         self.refuse_next.store(true, Ordering::SeqCst);
     }
 
+    #[cfg(test)]
+    pub(crate) fn lose_next_confirmation(&self) {
+        self.lose_confirmation.store(true, Ordering::SeqCst);
+    }
+
     fn deferred(&self, batch: &[BorrowedChange<'_>]) -> Result<(), PersistError> {
         #[cfg(test)]
         if self.refuse_next.swap(false, Ordering::SeqCst) {
@@ -294,6 +301,13 @@ impl<E: Engine> Engine for Hooked<E> {
     fn apply_deferred(&self, batch: &[BorrowedChange<'_>]) -> Result<(), PersistError> {
         self.hooks.deferred(batch)?;
         self.engine.apply_deferred(batch)?;
+        #[cfg(test)]
+        if self.hooks.lose_confirmation.swap(false, Ordering::SeqCst) {
+            self.engine.sync()?;
+            return Err(PersistError::Unconfirmed {
+                reason: "confirmation lost".to_string(),
+            });
+        }
         assert!(
             !self.hooks.panicking.load(Ordering::SeqCst),
             "a panic once the write is in the engine, as told"

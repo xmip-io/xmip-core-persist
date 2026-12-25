@@ -361,6 +361,9 @@ pub(crate) fn sequence<R: Engine>(
 /// The failure of a batch, said again to each write that was in it.
 pub(super) fn again(error: &PersistError) -> PersistError {
     match error {
+        PersistError::Unconfirmed { reason } => PersistError::Unconfirmed {
+            reason: reason.clone(),
+        },
         PersistError::Refused { scope, reason } => PersistError::Refused {
             scope: scope.clone(),
             reason: reason.clone(),
