@@ -1,11 +1,16 @@
 //! The final decision a Receive source receipt must accompany.
 use super::{Publication, StreamChunk};
 use xcore::MessageId;
+pub(super) fn checkpoint_key(source: &[u8; 32]) -> Vec<u8> {
+    [b"receive/position/v1/".as_slice(), source].concat()
+}
 
 /// The original belongs to retention. Only the final conversion, if any,
 /// belongs to the published Message. The receipt always hashes the original.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReceiveStreams {
+    /// Last accepted position of an ordered source scoped to this Location.
+    pub checkpoint: Option<Box<([u8; 32], String)>>,
     pub original: xcore::StreamId,
     pub converted: Option<(xcore::StreamId, [u8; 32])>,
 }

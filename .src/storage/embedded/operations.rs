@@ -310,6 +310,13 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
         super::super::instance::read_instance_key(&self.runtime, correlation)
     }
 
+    fn read_checkpoint(&self, key: [u8; 32]) -> Result<Option<Vec<u8>>, PersistError> {
+        self.runtime.get(
+            crate::storage::commit::PUBLICATION,
+            &crate::storage::source::checkpoint_key(&key),
+        )
+    }
+
     fn read_hop(&self, hop: u128) -> Result<Option<super::super::HopRecord>, PersistError> {
         super::super::hop::read_hop(&self.runtime, hop)
     }

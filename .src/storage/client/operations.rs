@@ -290,6 +290,10 @@ impl XmipStorage for StorageClient {
         self.request(&Request::ReadProcessPopulation(definition, day), population)
     }
 
+    fn read_checkpoint(&self, key: [u8; 32]) -> Result<Option<Vec<u8>>> {
+        self.request(&Request::ReadCheckpoint(key), bytes)
+    }
+
     fn read_hop(&self, hop: u128) -> Result<Option<HopRecord>> {
         self.request(&Request::ReadHop(hop), kept_hop)
     }

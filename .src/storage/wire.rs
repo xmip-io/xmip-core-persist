@@ -155,6 +155,7 @@ pub(crate) enum Request {
     /// (`super::standby::followers`): asked once a wait says it changed.
     Standbys,
     /// A step a Message took, by its identifier (`super::hop`).
+    ReadCheckpoint([u8; 32]),
     ReadHop(u128),
     /// What a node counted across the firewall written (`super::crossing`).
     WriteCrossings(Vec<super::CrossingRecord>),
@@ -270,9 +271,13 @@ impl Form for Request {
                 kind.write(out);
                 out.u128_be(*id);
             }
+            Self::ReadCheckpoint(key) => {
+                out.byte(84);
+                out.extend_from_slice(key);
+            }
             Self::ReceiveInput(input) => source::append(out, input),
             Self::PublishSource(source, digest, input, publication) => {
-                source::write(out, source.as_ref(), digest, *input, publication);
+                source::write(out, source.as_ref(), digest, input.as_ref(), publication);
             }
             Self::Publish(publication) => {
                 out.byte(17);
@@ -313,8 +318,9 @@ impl Form for Request {
             ),
             2 => Self::ReadChunk(StreamId::new(cursor.u128_be()?), cursor.u32_be()?),
             3 => Self::WriteMessage(MessageRecord::read(cursor)?),
+            84 => Self::ReadCheckpoint(super::stream::read_digest(cursor)?),
             tag @ 79..=83 => source::input(tag, cursor)?,
-            tag @ 75..=78 => source::read(tag, cursor)?,
+            tag @ (75..=78 | 85..=88) => source::read(tag, cursor)?,
             71 => Self::HasPublication(MessageId::new(cursor.u128_be()?)),
             4 => Self::ReadMessage(MessageId::new(cursor.u128_be()?)),
             5 => Self::WriteJourney(JourneyRecord::read(cursor)?),
@@ -431,6 +437,17 @@ mod tests {
             Request::renew(vec![claim.clone(), claim.clone()], Duration::from_secs(30)),
             Request::Release(claim.clone()),
             Request::ReadChunk(StreamId::new(1), 2),
+            Request::ReadCheckpoint([9; 32]),
+            Request::PublishSource(
+                Some([7; 32]),
+                [8; 32],
+                Some(crate::storage::ReceiveStreams {
+                    original: StreamId::new(1),
+                    converted: None,
+                    checkpoint: Some(Box::new(([9; 32], "1740315296000-72".into()))),
+                }),
+                Box::new(crate::storage::SourceWrite::Seal(MessageId::new(1), 5)),
+            ),
             Request::KeepAudit(64, 4096),
             Request::TurnSummary(claim.holder.clone(), None),
             Request::TurnSummary(claim.holder.clone(), Some(u128::MAX)),

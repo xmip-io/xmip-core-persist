@@ -313,6 +313,10 @@ impl XmipStorage for Delegated {
         self.now()?.storage.read_instance_key(correlation)
     }
 
+    fn read_checkpoint(&self, key: [u8; 32]) -> Result<Option<Vec<u8>>> {
+        self.now()?.storage.read_checkpoint(key)
+    }
+
     fn read_hop(&self, hop: u128) -> Result<Option<crate::storage::HopRecord>> {
         self.now()?.storage.read_hop(hop)
     }

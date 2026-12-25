@@ -133,6 +133,7 @@ fn admission_races_are_decided_at_publication_and_cleanup_cannot_touch_the_winne
             Some([key; 32]),
             end(id).digest,
             Some(crate::storage::ReceiveStreams {
+                checkpoint: Some(Box::new(([9; 32], id.to_string()))),
                 original: StreamId::new(id),
                 converted: None,
             }),
@@ -141,6 +142,10 @@ fn admission_races_are_decided_at_publication_and_cleanup_cannot_touch_the_winne
     };
     assert!(publish(1, 1).expect("winner").0.is_some());
     assert!(publish(2, 2).is_err_and(|e| e.to_string().contains("receipt limit")));
+    assert_eq!(
+        storage.read_checkpoint([9; 32]).expect("checkpoint"),
+        Some(b"1".to_vec())
+    );
     for id in 1..=2 {
         assert!(
             !storage

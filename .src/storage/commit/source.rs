@@ -47,6 +47,20 @@ impl<R: Engine> Writer<R> {
             }
         };
         if fresh && let Some(streams) = input {
+            if let Some((key, position)) = streams.checkpoint.as_deref() {
+                let key = crate::storage::source::checkpoint_key(key);
+                if source.is_none() || position.is_empty() || position.len() > 129 {
+                    return Err(super::malformed("invalid ordered source position"));
+                }
+                let previous = batch.read(&self.store, PUBLICATION, &key)?;
+                let next = ordinal(position.as_bytes())?;
+                if let Some(previous) = previous
+                    && ordinal(&previous)? >= next
+                {
+                    return Err(super::malformed("stale ordered source position"));
+                }
+                batch.put(PUBLICATION, key, Some(position.as_bytes().to_vec()));
+            }
             let payload = streams
                 .converted
                 .map_or(streams.original, |(stream, _)| stream);
@@ -91,4 +105,23 @@ impl<R: Engine> Writer<R> {
         }
         Ok(done)
     }
+}
+
+// Kafka offsets and Kinesis sequence numbers are decimal. Redis appends a
+// second decimal component. Compare digits without narrowing large numbers.
+type Ordinal<'a> = (usize, &'a [u8], usize, &'a [u8]);
+fn ordinal(bytes: &[u8]) -> Result<Ordinal<'_>, PersistError> {
+    let mut parts = bytes.split(|b| *b == b'-');
+    let first = parts.next().unwrap_or_default();
+    let second = parts.next().unwrap_or(b"0");
+    if parts.next().is_some()
+        || [first, second].iter().any(|part| {
+            part.is_empty()
+                || !part.iter().all(u8::is_ascii_digit)
+                || (part.len() > 1 && part[0] == b'0')
+        })
+    {
+        return Err(super::malformed("invalid source position"));
+    }
+    Ok((first.len(), first, second.len(), second))
 }

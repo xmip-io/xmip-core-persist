@@ -753,6 +753,15 @@ pub trait XmipStorage: Send + Sync {
     /// When it cannot be read.
     fn read_hop(&self, hop: u128) -> Result<Option<HopRecord>, PersistError>;
 
+    /// Read an ordered Receive Location's last committed position.
+    /// # Errors
+    /// Unsupported or unavailable stores must stop the reader.
+    fn read_checkpoint(&self, _key: [u8; 32]) -> Result<Option<Vec<u8>>, PersistError> {
+        Err(PersistError::Failed {
+            reason: "Receive checkpoints unsupported".into(),
+        })
+    }
+
     /// Write each of `crossings`, each replacing the record of its key: in
     /// order with every other write, and durable with the next durable write,
     /// not on return, as a Stream chunk is ([`XmipStorage::write_chunk`]): a

@@ -105,6 +105,7 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
         Request::IndexProcessLife(records, finish) => storage
             .index_process_life(&records, finish)
             .map(Answer::Yes),
+        Request::ReadCheckpoint(key) => storage.read_checkpoint(key).map(Answer::Bytes),
         Request::ReadHop(id) => storage
             .read_hop(id)
             .map(|record| Answer::Hop(record.map(Box::new))),

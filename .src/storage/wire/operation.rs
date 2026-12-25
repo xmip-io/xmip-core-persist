@@ -80,6 +80,7 @@ impl Request {
             Self::ReadProcessPopulation(..) => ("read", "read_process_population"),
             Self::IndexProcessLife(..) => ("write", "index_process_life"),
             Self::ReadInstanceKey(_) => ("read", "read_instance_key"),
+            Self::ReadCheckpoint(_) => ("read", "read_checkpoint"),
             Self::ReadHop(_) => ("read", "read_hop"),
             Self::WriteSecret(_) => ("write", "write_secret"),
             Self::ReadSecret(_) => ("read", "read_secret"),

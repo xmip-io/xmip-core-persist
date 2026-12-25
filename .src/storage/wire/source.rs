@@ -9,18 +9,26 @@ pub(super) fn write(
     out: &mut Vec<u8>,
     key: Option<&[u8; 32]>,
     digest: &[u8; 32],
-    input: Option<crate::storage::ReceiveStreams>,
+    input: Option<&crate::storage::ReceiveStreams>,
     write: &SourceWrite,
 ) {
-    out.byte(match write {
-        SourceWrite::One(_) => 75,
-        SourceWrite::Inline(..) => 76,
-        SourceWrite::Records(..) => 77,
-        SourceWrite::Seal(..) => 78,
-    });
+    let positioned = input.is_some_and(|s| s.checkpoint.is_some());
+    out.byte(
+        if positioned { 10 } else { 0 }
+            + match write {
+                SourceWrite::One(_) => 75,
+                SourceWrite::Inline(..) => 76,
+                SourceWrite::Records(..) => 77,
+                SourceWrite::Seal(..) => 78,
+            },
+    );
     field::optional(out, key, |out, k| out.extend_from_slice(k));
     out.extend_from_slice(digest);
-    field::optional(out, input.as_ref(), |out, streams| {
+    field::optional(out, input, |out, streams| {
+        if let Some((key, position)) = streams.checkpoint.as_deref() {
+            out.extend_from_slice(key);
+            field::text(out, position);
+        }
         out.u128_be(streams.original.value());
         field::optional(out, streams.converted.as_ref(), |out, (id, hash)| {
             out.u128_be(id.value());
@@ -51,13 +59,18 @@ pub(super) fn read(tag: u8, cursor: &mut Cursor<'_>) -> codec::Result<Request> {
     let digest = read_digest(cursor)?;
     let input = field::read_optional(cursor, |c| {
         Ok(crate::storage::ReceiveStreams {
+            checkpoint: if tag >= 85 {
+                Some(Box::new((read_digest(c)?, field::read_text(c)?)))
+            } else {
+                None
+            },
             original: StreamId::new(c.u128_be()?),
             converted: field::read_optional(c, |c| {
                 Ok((StreamId::new(c.u128_be()?), read_digest(c)?))
             })?,
         })
     })?;
-    let write = match tag {
+    let write = match if tag >= 85 { tag - 10 } else { tag } {
         75 => SourceWrite::from(Publication::read(cursor)?),
         76 => SourceWrite::Inline(
             MessageId::new(cursor.u128_be()?),
