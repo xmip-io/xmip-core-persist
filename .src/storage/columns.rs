@@ -350,10 +350,10 @@ mod tests {
     use super::*;
     use crate::fixture::Memory;
     use crate::storage::{
-        AdministrationKind, AdministrationRecord, Ask, AuditFacts, CrossingRecord, Dead,
-        DeadMessage, Embedded, Failed, Held, Hold, JourneyFacts, JourneyRecord, KeptAudit,
-        KeptStream, MemberRecord, MessageFacts, MessageRecord, Publication, Query, Span,
-        XmipStorage,
+        AdministrationKind, AdministrationRecord, AdministrationStorage, Ask, AuditFacts,
+        CrossingRecord, Dead, DeadMessage, Embedded, Failed, Held, Hold, JourneyFacts,
+        JourneyRecord, KeptAudit, KeptStream, MemberRecord, MessageFacts, MessageRecord,
+        Publication, Query, Span, XmipStorage,
     };
     use secret::KekName;
     use std::assert_matches;

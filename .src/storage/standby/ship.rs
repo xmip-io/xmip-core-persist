@@ -99,7 +99,8 @@ impl StorageNode {
                 .read_exact(&mut receipt)
                 .map_err(StandbyError::Io)?;
             match receipt[0] {
-                1 => witness.confirmed(epoch, next),
+                1 if witness.confirmed(epoch, next) => self.notify_settled(),
+                1 => {}
                 0 => witness.disconnected(epoch),
                 _ => return Err(StandbyError::CutShort),
             }

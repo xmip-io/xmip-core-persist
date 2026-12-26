@@ -22,6 +22,7 @@
 //! certificate, which reaches a node's operate listener, is refused here in
 //! words and its connection closed.
 
+use core::mem::DropGuard;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -330,6 +331,21 @@ impl Serving {
     }
 }
 
+impl Serving {
+    /// As a connection to a Storage node alone ends, the children of every
+    /// sealed Debatch published to the last: the receiver that sealed one on
+    /// it may be gone, and a Storage node alone has no maintenance of its
+    /// own. One of several publishes them as its primary (`super::standby`).
+    fn releasing<'a>(&'a self, stopping: &'a AtomicBool) -> impl Drop + 'a {
+        DropGuard::new((), move |()| {
+            while self.node.is_none()
+                && !stopping.load(Ordering::SeqCst)
+                && matches!(self.storage.release_children(), Ok(true))
+            {}
+        })
+    }
+}
+
 /// One connection, its handshake finished within `taken`'s deadline in
 /// all and counted until it has, then one request after another until the
 /// node hangs up or the server stops, each admitted by [`RULES`] before it
@@ -355,6 +371,7 @@ fn serve(
         return;
     }
     drop(handshake);
+    let _ended = serving.releasing(stopping);
     let settled = guarded
         .sock
         .set_read_timeout(Some(WATCH))

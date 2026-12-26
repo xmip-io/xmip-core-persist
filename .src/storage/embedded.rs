@@ -18,11 +18,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use xcore::clock::nanos;
-use xcore::{AuditId, Clock, JourneyId, MessageId, SecretName, StreamId};
+use xcore::{AuditId, Clock, JourneyId, MessageId, StreamId};
 
 use super::audit_entry::AuditEntry;
 use super::columns::Columns;
-use super::commit::{CHUNK, Committer, JOURNEY, MESSAGE, Op, STREAM};
+use super::commit::{CHUNK, Committer, Done, JOURNEY, MESSAGE, Op, STREAM};
 use super::dead::{self, DeadEntry, DeadQueue, Replay, Replayed};
 use super::due::{self, DuePart, DueQueue};
 use super::durable::Durable;
@@ -32,17 +32,16 @@ use super::instance::{InstanceRecord, Turn};
 use super::kept_audit::KeptAudit;
 use super::publication::Publication;
 use super::query::Query;
-use super::record::{
-    AdministrationKind, AdministrationRecord, Claim, JourneyRecord, MessageRecord, StreamChunk,
-};
+use super::record::{Claim, JourneyRecord, MessageRecord, StreamChunk, malformed};
 use super::row;
 use super::schema::DatabaseVersion;
 use super::stream::{StreamRecord, chunk_key};
 use super::watch::{self, Moved, Position, Waiter, Watch};
-use super::{ActOutcome, ActRecord, FailedQueue, SecretEntry, SecretRecord, XmipStorage};
+use super::{FailedQueue, XmipStorage};
 use crate::{EncryptedStore, Engine, PersistError};
 
 mod acts;
+mod administered;
 mod administration;
 mod crossing;
 mod epoch;
@@ -97,13 +96,19 @@ pub struct Embedded<R: Engine + 'static, A: Engine> {
 }
 
 impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
+    /// One event of maintenance: the next page of a sealed Debatch's
+    /// children published, and the oldest receipt past its window retired.
+    /// Whether a page was published, so another may follow.
+    pub(super) fn maintain(&self) -> Result<bool, PersistError> {
+        match self.committer.ahead(Op::Maintenance)?.0 {
+            Done::Yes(more) => Ok(more),
+            _ => Err(malformed("the writer answered no maintenance")),
+        }
+    }
+
     /// Every wait on its queues refused from now on, `why`, the one under
     /// way among them: as a Storage node of several is the primary no more,
     /// so each node waiting asks the next at once (`super::watch`).
-    pub(super) fn maintain(&self) -> Result<(), PersistError> {
-        self.committer.ahead(Op::Maintenance).map(drop)
-    }
-
     pub(crate) fn refuse_waits(&self, why: &str) {
         self.watch.refuse(why);
     }
@@ -123,7 +128,10 @@ mod tests {
     use crate::fixture::Memory;
     use crate::storage::columns::KEPT_AUDIT;
     use crate::storage::commit::{AUDIT, KEPT, sequence};
-    use crate::storage::{AuditFacts, JourneyFacts, MessageFacts};
+    use crate::storage::{
+        AdministrationKind, AdministrationRecord, AdministrationStorage, AuditFacts, JourneyFacts,
+        MessageFacts,
+    };
     use secret::{Held, KekName};
     use std::assert_matches;
     use xcore::clock::Stepped;

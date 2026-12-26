@@ -43,6 +43,7 @@ impl<R: Engine> Writer<R> {
         Ok(Done::Yes(
             exists(&parent.value().to_be_bytes())?.is_some()
                 || exists(&super::debatch::batch_key(parent))?.is_some()
+                || exists(&crate::storage::source::received_key(parent))?.is_some()
                 || self.position_of(batch, &key(b"sealed", parent))? > 0,
         ))
     }

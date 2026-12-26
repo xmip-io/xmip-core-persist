@@ -1,9 +1,9 @@
-use crate::fixture::crowd::node;
+use crate::fixture::crowd::{QUEUE, node, publication};
 use crate::storage::{
     ReceiptPolicy, ReceiveInput, StreamChunk, StreamDigest, StreamRecord, XmipStorage,
 };
 use std::time::Duration;
-use xcore::StreamId;
+use xcore::{MessageId, StreamId};
 
 fn piece(id: u128, index: u32) -> StreamChunk {
     StreamChunk {
@@ -127,7 +127,7 @@ fn admission_races_are_decided_at_publication_and_cleanup_cannot_touch_the_winne
         }
     }
     let publish = |key: u8, id| {
-        let mut publication = crate::fixture::crowd::publication(1..2);
+        let mut publication = publication(1..2);
         publication.message.facts.stream = Some(id);
         storage.publish_source(
             Some([key; 32]),
@@ -136,6 +136,7 @@ fn admission_races_are_decided_at_publication_and_cleanup_cannot_touch_the_winne
                 checkpoint: Some(Box::new(([9; 32], id.to_string()))),
                 original: StreamId::new(id),
                 converted: None,
+                received: None,
             }),
             publication.into(),
         )
@@ -176,6 +177,40 @@ fn admission_races_are_decided_at_publication_and_cleanup_cannot_touch_the_winne
             );
         }
     }
+}
+
+/// A receive step publishes the Message a claim names under an ID of its
+/// own. Until 2026-12-25 the claimed one read as never published, and its
+/// file was given back and published again.
+#[test]
+fn a_claimed_message_published_under_another_id_is_found_and_published_once() {
+    let (storage, _) = node();
+    let claimed = MessageId::new(900);
+    let publish = |id: u128| {
+        for index in 0..2 {
+            let end = (index == 1).then(|| end(id));
+            storage
+                .receive_input(ReceiveInput::Append(piece(id, index), end, None))
+                .expect("input");
+        }
+        let mut made = publication(id..id + 1);
+        made.message.facts.stream = Some(id);
+        let input = crate::storage::ReceiveStreams {
+            checkpoint: None,
+            original: StreamId::new(id),
+            converted: None,
+            received: Some(claimed),
+        };
+        storage.publish_source(None, end(id).digest, Some(input), made.into())
+    };
+    assert!(!storage.has_publication(claimed).expect("before"));
+    publish(1).expect("published");
+    assert!(storage.has_publication(claimed).expect("claimed"));
+    assert!(storage.has_publication(MessageId::new(1)).expect("made"));
+    assert!(!storage.has_publication(MessageId::new(901)).expect("other"));
+    publish(2).expect("known already");
+    assert!(!storage.has_publication(MessageId::new(2)).expect("retry"));
+    assert_eq!(storage.read_held(QUEUE, 0, 10).expect("held").count, 1);
 }
 
 #[test]

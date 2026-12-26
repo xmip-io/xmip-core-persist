@@ -1,5 +1,9 @@
+use std::sync::Arc;
+
+use crate::Engine;
+use crate::fixture::Memory;
 use crate::fixture::crowd::{QUEUE, node, publication};
-use crate::storage::{StreamChunk, XmipStorage};
+use crate::storage::{Embedded, StreamChunk, XmipStorage};
 use xcore::{MessageId, StreamId};
 
 #[test]
@@ -48,6 +52,40 @@ fn an_expired_private_child_behind_a_sealed_one_is_still_reclaimed() {
             .release_children()
             .expect("sealed group still works")
     );
+}
+
+/// What sealed them died before it released them. Until 2026-12-25 a
+/// standalone Storage published them only once another Debatch was received.
+#[test]
+fn storage_opened_again_publishes_every_child_sealed_before_it_stopped() {
+    let engines: [Arc<dyn Engine>; 3] = std::array::from_fn(|_| {
+        let engine: Arc<dyn Engine> = Arc::new(Memory::default());
+        engine
+    });
+    let keys = secret::Held::new(secret::fixture::Memory::default());
+    let kek = secret::KekName::new("storage").expect("name");
+    let opened = || {
+        let [runtime, administration, audit] = engines.each_ref().map(Arc::clone);
+        Embedded::open(runtime, administration, audit, &keys, &kek).expect("opened")
+    };
+    let storage = opened();
+    let parent = MessageId::new(700);
+    for id in 1..=130 {
+        let mut child = publication(id..id + 1);
+        child.message.facts.stream = Some(id);
+        let chunk = StreamChunk {
+            stream: StreamId::new(id),
+            index: 0,
+            bytes: vec![7],
+        };
+        let index = u64::try_from(id - 1).expect("index");
+        (storage.prepare_child(parent, index, child, chunk)).expect("prepared");
+    }
+    storage.seal_children(parent, 130).expect("sealed");
+    drop(storage);
+    let again = opened();
+    assert_eq!(again.read_held(QUEUE, 0, 1).expect("held").count, 130);
+    assert!(!again.release_children().expect("nothing left"));
 }
 
 #[test]

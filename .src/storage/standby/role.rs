@@ -5,7 +5,8 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use xcore::clock::{between, nanos};
 use xcore::lock::{Locked, ReadWriteLocked, Waited};
 
 use super::{EPOCH, Primary, StorageNode};
@@ -31,6 +32,28 @@ pub(super) struct Held {
 pub(super) type Told = Arc<dyn Fn() + Send + Sync>;
 
 impl StorageNode {
+    /// Whether it is still finding its primary, or being promoted: neither
+    /// primary nor following one.
+    #[must_use]
+    pub fn is_finding(&self) -> bool {
+        matches!(self.held().role, Role::Finding)
+    }
+
+    pub(super) fn primary(&self) -> Option<Arc<Primary>> {
+        let held = self.held();
+        let primary = match &held.role {
+            Role::Primary(primary) => Some(Arc::clone(primary)),
+            _ => None,
+        };
+        drop(held);
+        primary
+    }
+
+    /// Whether it is the primary now.
+    #[must_use]
+    pub fn is_primary(&self) -> bool {
+        self.authorized() && self.primary().is_some()
+    }
     /// `told` called each time what it is changes — promoted, standing by,
     /// handed its first frame, copied or caught up — on the thread that
     /// changed it: what its node publishes by at once, so a deployment
@@ -57,12 +80,14 @@ impl StorageNode {
     /// Wait while `holds`, `most` at the longest: whatever it waits on tells
     /// `settled` as it changes.
     pub(super) fn settle_while(&self, most: Duration, holds: impl Fn() -> bool) {
-        let deadline = Instant::now() + most;
+        let now = || self.clock.monotonic_nanos();
+        let deadline = now().saturating_add(nanos(most));
         let mut settling = self.settling.locked();
         while holds() {
-            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+            let left = between(now(), deadline);
+            if left.is_zero() {
                 break;
-            };
+            }
             settling = self.settled.waited_for(settling, left).0;
         }
         drop(settling);

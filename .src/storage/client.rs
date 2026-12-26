@@ -69,6 +69,7 @@ use super::server::ALPN;
 use super::wire::{self, Answer, Request};
 use crate::PersistError;
 
+mod administration;
 mod ahead;
 mod chunk;
 mod claimed;
@@ -372,9 +373,10 @@ mod tests {
     use super::*;
     use crate::fixture::Memory;
     use crate::storage::{
-        AdministrationKind, AdministrationRecord, AuditEntry, Claim, DeadEntry, DeadQueue, Durable,
-        Embedded, FailedQueue, HandOn, Head, HeldQueue, Hold, JourneyRecord, MessageRecord,
-        Publication, Replay, Replayed, StorageServer, StreamChunk, XmipStorage,
+        AdministrationKind, AdministrationRecord, AdministrationStorage, AuditEntry, Claim,
+        DeadEntry, DeadQueue, Durable, Embedded, FailedQueue, HandOn, Head, HeldQueue, Hold,
+        JourneyRecord, MessageRecord, Publication, Replay, Replayed, StorageServer, StreamChunk,
+        XmipStorage,
     };
 
     use crate::storage::authority::{Authority, nodes};
@@ -810,6 +812,12 @@ mod tests {
             self.beneath.read_kept_audit_chunk(id, stream, index)
         }
 
+        fn query(&self, query: &super::super::Query) -> Result<Vec<u128>, PersistError> {
+            self.beneath.query(query)
+        }
+    }
+
+    impl AdministrationStorage for LosesAnswer {
         fn write_administration(&self, record: &AdministrationRecord) -> Result<(), PersistError> {
             self.beneath.write_administration(record)
         }
@@ -875,10 +883,6 @@ mod tests {
             open: bool,
         ) -> Result<Vec<crate::storage::ActRecord>, PersistError> {
             self.beneath.read_acts(node, page, open)
-        }
-
-        fn query(&self, query: &super::super::Query) -> Result<Vec<u128>, PersistError> {
-            self.beneath.query(query)
         }
     }
 

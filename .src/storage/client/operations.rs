@@ -4,22 +4,20 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use xcore::{AuditId, JourneyId, MessageId, SecretName, StreamId};
+use xcore::{AuditId, JourneyId, MessageId, StreamId};
 
 use super::super::wire::Request;
 use super::StorageClient;
 use super::expected::{
-    acts, administration, audit, bytes, claimed, count, crossings, dead_entry, dead_queue, done,
-    due_queue, failed_queue, held, kept_act, kept_hop, kept_instance, members, population, records,
-    replayed, secret, secrets, yes,
+    audit, bytes, claimed, count, crossings, dead_entry, dead_queue, done, due_queue, failed_queue,
+    held, kept_hop, kept_instance, population, records, replayed, yes,
 };
 use crate::PersistError;
 use crate::storage::{
-    ActOutcome, ActRecord, AdministrationKind, AdministrationRecord, AuditEntry, Claim, Claimed,
-    CrossingRecord, DeadEntry, DeadQueue, DuePart, DueQueue, Durable, FailedQueue, HandOn, Head,
-    HeldQueue, HopRecord, InstanceRecord, JourneyRecord, KeptAudit, LifeIndex, MemberRecord,
-    MessageRecord, Moved, Position, ProcessPopulation, Publication, Query, Replay, Replayed,
-    SecretEntry, SecretRecord, StreamChunk, StreamRecord, Taken, Turn, Waiter, XmipStorage,
+    AuditEntry, Claim, Claimed, CrossingRecord, DeadEntry, DeadQueue, DuePart, DueQueue, Durable,
+    FailedQueue, HandOn, Head, HeldQueue, HopRecord, InstanceRecord, JourneyRecord, KeptAudit,
+    LifeIndex, MessageRecord, Moved, Position, ProcessPopulation, Publication, Query, Replay,
+    Replayed, StreamChunk, StreamRecord, Taken, Turn, Waiter, XmipStorage,
 };
 
 type Result<T> = std::result::Result<T, PersistError>;
@@ -364,63 +362,6 @@ impl XmipStorage for StorageClient {
         index: u32,
     ) -> Result<Option<Vec<u8>>> {
         self.request(&Request::ReadKeptAuditChunk(id, stream, index), bytes)
-    }
-
-    fn write_administration(&self, record: &AdministrationRecord) -> Result<()> {
-        self.request(&Request::WriteAdministration(record.clone()), done)
-    }
-
-    fn read_administration(
-        &self,
-        kind: AdministrationKind,
-        id: u128,
-    ) -> Result<Option<AdministrationRecord>> {
-        self.request(&Request::ReadAdministration(kind, id), administration)
-    }
-
-    fn remove_administration(&self, kind: AdministrationKind, id: u128) -> Result<()> {
-        self.request(&Request::RemoveAdministration(kind, id), done)
-    }
-
-    fn write_secret(&self, secret: &SecretRecord) -> Result<()> {
-        let asked = Request::WriteSecret(Box::new(secret.clone()));
-        self.request(&asked, done)
-    }
-
-    fn read_secret(&self, name: &SecretName) -> Result<Option<SecretRecord>> {
-        self.request(&Request::ReadSecret(name.clone()), secret)
-    }
-
-    fn list_secrets(&self) -> Result<Vec<SecretEntry>> {
-        self.request(&Request::ListSecrets, secrets)
-    }
-
-    fn write_member(&self, member: &MemberRecord) -> Result<()> {
-        let asked = Request::WriteMember(Box::new(member.clone()));
-        self.request(&asked, done)
-    }
-
-    fn read_members(&self) -> Result<Vec<MemberRecord>> {
-        self.request(&Request::ReadMembers, members)
-    }
-
-    fn ask_act(&self, act: &ActRecord) -> Result<ActRecord> {
-        self.request(&Request::AskAct(Box::new(act.clone())), kept_act)
-    }
-
-    fn decide_act(&self, act: u128, said: (ActOutcome, &str)) -> Result<ActRecord> {
-        let asked = Request::DecideAct(act, said.0, said.1.to_string());
-        self.request(&asked, kept_act)
-    }
-
-    fn read_acts(
-        &self,
-        node: &str,
-        (after, most): (u64, u32),
-        open: bool,
-    ) -> Result<Vec<ActRecord>> {
-        let asked = Request::ReadActs(node.to_string(), after, most, open);
-        self.request(&asked, acts)
     }
 
     fn query(&self, query: &Query) -> Result<Vec<u128>> {

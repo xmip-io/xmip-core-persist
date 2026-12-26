@@ -104,6 +104,9 @@ fn a_full_population_survives_windows_waits_suspension_retries_and_detail_cleanu
 fn the_summary_commits_once_with_the_turn_in_both_wire_forms() {
     use crate::storage::wire::Request;
     use codec::form::Form;
+    let cluster = configure::fixture::test_cluster();
+    let scope = cluster.node_scope(0);
+    let elsewhere = scope.replacen(&cluster.name, &cluster.other(), 1);
     for inline in [false, true] {
         let (node, _) = node();
         let mut work = turn(&node, 31, 41, 0, LifeState::Waiting);
@@ -118,9 +121,9 @@ fn the_summary_commits_once_with_the_turn_in_both_wire_forms() {
         assert_eq!(plain[0], if inline { 62 } else { 31 });
         assert_eq!(Request::from_bytes(&plain).expect("legacy").bytes(), plain);
         work.audit = vec![holding(7, 42).audit, holding(7, 43).audit];
-        let location = "xmip:///test/node/wp";
+        let location = &scope;
         for entry in &mut work.audit {
-            entry.facts.location = Some(location.into());
+            entry.facts.location = Some(location.clone());
         }
         let request = wire(&work);
         assert_eq!(request[0], if inline { 69 } else { 68 });
@@ -147,7 +150,7 @@ fn the_summary_commits_once_with_the_turn_in_both_wire_forms() {
                 .map(|row| u128::from_be_bytes(*row.first_chunk().expect("id")))
         };
         assert!(
-            node.turn_summary("xmip:///other/node/wp", None)
+            node.turn_summary(&elsewhere, None)
                 .expect("another cluster")
                 .is_none()
         );

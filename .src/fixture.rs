@@ -18,10 +18,12 @@ pub mod crowd;
 mod hooked;
 mod kept;
 mod paged;
+mod produced;
 mod viewed;
 
 pub use hooked::{Hooked, Hooks};
 pub use kept::kept_as_written;
+pub use produced::{PAGE, produced};
 use viewed::{CountedView, MemoryView, ranged};
 
 /// An engine in memory: what the layer hands an engine, and what an

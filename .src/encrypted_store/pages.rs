@@ -78,39 +78,3 @@ impl<E: Engine> EncryptedStore<E> {
 }
 
 type Checkpoint<'a> = dyn FnMut(&mut Sealed) -> Result<(), PersistError> + 'a;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::fixture::Memory;
-    use secret::{Held, KekName};
-    use std::time::Duration;
-    use xcore::processor_time::ProcessorTime;
-    use xcore::spent::Spent;
-
-    #[test]
-    fn owned_rows_count_producer_cpu_before_and_after_a_full_page() {
-        let keys = Held::new(secret::fixture::Memory::default());
-        let name = KekName::new("runtime").expect("name");
-        let store = EncryptedStore::open(Memory::default(), &keys, &name).expect("open");
-        for size in [1, Sealed::PAGE] {
-            let rows = vec![
-                ("message", vec![1], Some(vec![5; size])),
-                ("message", vec![2], Some(vec![6])),
-            ];
-            let spent = Spent::begin();
-            let entered = spent.entered();
-            store
-                .apply_owned_deferred(rows, vec![], |_| {
-                    let start = ProcessorTime::thread();
-                    while ProcessorTime::thread().since(start) < Duration::from_millis(4) {
-                        core::hint::spin_loop();
-                    }
-                })
-                .expect("accepted");
-            drop(entered);
-            let cpu = spent.own(Duration::ZERO);
-            assert!(cpu >= Duration::from_millis(7), "{size} bytes, {cpu:?}");
-        }
-    }
-}

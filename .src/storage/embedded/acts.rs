@@ -150,7 +150,7 @@ mod tests {
     use super::*;
     use crate::EncryptedStore;
     use crate::fixture::Memory;
-    use crate::storage::{Position, Waiter, XmipStorage};
+    use crate::storage::{AdministrationStorage, Position, Waiter, XmipStorage};
 
     fn node() -> Embedded<Memory, Memory> {
         let keys = Held::new(secret::fixture::Memory::default());

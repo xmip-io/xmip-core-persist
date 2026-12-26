@@ -34,6 +34,9 @@ pub(super) fn write(
             out.u128_be(id.value());
             out.extend_from_slice(hash);
         });
+        field::optional(out, streams.received.as_ref(), |out, id| {
+            out.u128_be(id.value());
+        });
     });
     match write {
         SourceWrite::One(one) => one.write(out),
@@ -68,6 +71,7 @@ pub(super) fn read(tag: u8, cursor: &mut Cursor<'_>) -> codec::Result<Request> {
             converted: field::read_optional(c, |c| {
                 Ok((StreamId::new(c.u128_be()?), read_digest(c)?))
             })?,
+            received: field::read_optional(c, |c| Ok(MessageId::new(c.u128_be()?)))?,
         })
     })?;
     let write = match if tag >= 85 { tag - 10 } else { tag } {

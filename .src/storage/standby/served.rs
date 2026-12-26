@@ -4,6 +4,7 @@
 //! it, and what it says of itself.
 
 use core::mem::DropGuard;
+use std::ops::Deref;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use xcore::lock::Locked;
@@ -16,8 +17,9 @@ use crate::PersistError;
 
 /// One operation's loan of a primary's databases, given back as it drops,
 /// when the operation ends.
-fn lending(node: Arc<StorageNode>) -> DropGuard<Arc<StorageNode>, fn(Arc<StorageNode>)> {
-    let given_back: fn(Arc<StorageNode>) = |node| {
+pub(super) fn lending<N: Deref<Target = StorageNode>>(node: N) -> DropGuard<N, fn(N)> {
+    node.lent.fetch_add(1, Ordering::SeqCst);
+    let given_back: fn(N) = |node| {
         if node.lent.fetch_sub(1, Ordering::SeqCst) == 1 && (node.stopping() || !node.authorized())
         {
             node.notify_settled();
@@ -85,7 +87,6 @@ impl StorageNode {
     /// epoch on a slow disk (open problem 161).
     pub(super) fn lent(self: &Arc<Self>) -> Option<Lent> {
         self.held_while_succeeding();
-        self.lent.fetch_add(1, Ordering::SeqCst);
         let lending = lending(Arc::clone(self));
         if self.stopping() {
             drop(lending);

@@ -5,6 +5,12 @@ pub(super) fn checkpoint_key(source: &[u8; 32]) -> Vec<u8> {
     [b"receive/position/v1/".as_slice(), source].concat()
 }
 
+/// That the Message a claim named was published, as another.
+pub(super) fn received_key(received: MessageId) -> Vec<u8> {
+    let id = received.value().to_be_bytes();
+    [b"receive/message/".as_slice(), &id].concat()
+}
+
 /// The original belongs to retention. Only the final conversion, if any,
 /// belongs to the published Message. The receipt always hashes the original.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -13,6 +19,10 @@ pub struct ReceiveStreams {
     pub checkpoint: Option<Box<([u8; 32], String)>>,
     pub original: xcore::StreamId,
     pub converted: Option<(xcore::StreamId, [u8; 32])>,
+    /// The Message its source's claim named, where the claim names one: what a
+    /// recovering source asks for, however many steps made the published
+    /// Message out of it.
+    pub received: Option<MessageId>,
 }
 
 /// One bounded step in the lifetime of a Receive Stream.

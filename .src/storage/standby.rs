@@ -66,6 +66,7 @@
 //! is the README's *What a failover loses*. What a primary hands each
 //! standby is counted, by the node its certificate names (`followers`).
 
+mod administered;
 mod bootstrap;
 mod cadence;
 mod copied;
@@ -76,6 +77,7 @@ mod finding;
 mod follow;
 mod followers;
 mod lent;
+mod maintained;
 mod position;
 mod proven;
 mod replay;
@@ -359,29 +361,6 @@ impl StorageNode {
 
     fn held(&self) -> std::sync::RwLockReadGuard<'_, Held> {
         self.held.read_locked()
-    }
-
-    /// Whether it is still finding its primary, or being promoted: neither
-    /// primary nor following one.
-    #[must_use]
-    pub fn is_finding(&self) -> bool {
-        matches!(self.held().role, Role::Finding)
-    }
-
-    fn primary(&self) -> Option<Arc<Primary>> {
-        let held = self.held();
-        let primary = match &held.role {
-            Role::Primary(primary) => Some(Arc::clone(primary)),
-            _ => None,
-        };
-        drop(held);
-        primary
-    }
-
-    /// Whether it is the primary now.
-    #[must_use]
-    pub fn is_primary(&self) -> bool {
-        self.authorized() && self.primary().is_some()
     }
 
     /// Its place among the Storage nodes listed, from zero, found by the

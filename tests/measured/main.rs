@@ -36,7 +36,10 @@
 //!   primary within a millisecond beyond the four wakes its hand-over makes
 //!   in turn, over a rolling restart of two Storage nodes; and how long a
 //!   node writing all along waits across each stop is measured and printed
-//!   (`succession`; ADR-0056, amendments 2026-11-23 and 2026-11-24).
+//!   (`succession`; ADR-0056, amendments 2026-11-23 and 2026-11-24);
+//! - what a deferred write's producer works is counted as the writer's own
+//!   processor time, before and after a full page is handed to the engine
+//!   (`produced`).
 //!
 //! Each wake is held as every wait that works as it wakes is, beside a
 //! plain wake measured in the same rounds (`xcore::latency::Rounds`): its
@@ -64,6 +67,7 @@
 mod authority;
 mod membership;
 mod nodes;
+mod produced;
 mod stopped;
 mod succession;
 

@@ -15,6 +15,19 @@ impl<R: Engine> Writer<R> {
     ) -> Result<Done, PersistError> {
         let parent = asked.message();
         let id = parent.value().to_be_bytes();
+        // A receive step publishes the claimed Message under an ID of its own.
+        // The claimed one is decided once, as a source record is.
+        let received = (input.as_ref())
+            .and_then(|streams| streams.received)
+            .filter(|received| *received != parent)
+            .map(crate::storage::source::received_key);
+        if let Some(key) = &received
+            && let Some(published) = batch.read(&self.store, PUBLICATION, key)?
+            && published != id
+        {
+            batch.put(PUBLICATION, key.clone(), Some(published));
+            return Ok(Done::Written);
+        }
         let mut receipt = None;
         let fresh = if let Some(source) = source {
             let key = [b"receive/v1/".as_slice(), &source].concat();
@@ -102,6 +115,9 @@ impl<R: Engine> Writer<R> {
         };
         if let Some((key, value)) = receipt {
             batch.put(PUBLICATION, key, Some(value));
+        }
+        if let Some(key) = received {
+            batch.put(PUBLICATION, key, Some(id.to_vec()));
         }
         Ok(done)
     }

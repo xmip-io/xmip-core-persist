@@ -8,8 +8,8 @@
 //! (`super::succession`).
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
-use xcore::lock::{Locked, Waited};
+use std::time::Duration;
+use xcore::lock::Locked;
 
 use super::super::embedded::Embedded;
 use super::super::wire::{self, Answer, Request};
@@ -248,7 +248,7 @@ impl StorageNode {
             EncryptedStore::open(copied, self.keys.as_ref(), &self.kek)
         };
         let clock = Arc::clone(&self.clock);
-        let mut primary: Primary = Embedded::over(opened(0)?, opened(1)?, opened(2)?, clock)?;
+        let mut primary: Primary = Embedded::unreleased(opened(0)?, opened(1)?, opened(2)?, clock)?;
         primary.in_epoch(epoch);
         primary.keep_unwaited(self.timings.unwaited);
         primary.keep_written(self.timings.writer_kept);
@@ -260,42 +260,6 @@ impl StorageNode {
             primary.require_replica(Arc::clone(&self.copies), epoch);
         }
         self.take_up(Role::Primary(Arc::new(primary)), epoch)
-    }
-
-    /// While the primary: ask the others, each silence, and step down
-    /// where one is the primary of a later epoch.
-    fn keep_primary(&self) {
-        if let Some(witness) = self.witness() {
-            self.rest(witness.renew_after());
-            if !self.stopping() && !witness.renew(self) {
-                witness.fence();
-                self.told("writer fenced: witness lease not renewed");
-                self.stand(Role::Finding);
-                self.drain_fenced();
-            }
-            return;
-        }
-        self.rest(self.silence());
-        // Woken by its stop: it asks nobody, a stop never waits on another.
-        if self.stopping() {
-            return;
-        }
-        let epoch = self.held().epoch;
-        let later = self.standings().into_iter().any(|answer| {
-            answer.standing.primary
-                && answer.standing.process != self.process
-                && answer.standing.epoch > epoch
-        });
-        // A probe started before stop can see the successor just promoted.
-        // Leave the stop in charge of the handover and its final report.
-        if later && !self.stopping() {
-            self.told("stepped down: another Storage node is the primary of a later epoch");
-            self.stand(Role::Finding);
-        } else if let Some(primary) = self.primary()
-            && let Err(error) = primary.maintain()
-        {
-            self.told(&format!("Storage maintenance failed: {error}"));
-        }
     }
 
     /// What each Storage node listed answers, those that do; and where it
@@ -384,15 +348,7 @@ impl StorageNode {
 
     /// Wait `most`, or until stopped: a stop wakes it at once.
     pub(super) fn rest(&self, most: Duration) {
-        let until = Instant::now() + most;
-        let mut settling = self.settling.locked();
-        while !self.stopping() {
-            let Some(left) = until.checked_duration_since(Instant::now()) else {
-                return;
-            };
-            settling = self.settled.waited_for(settling, left).0;
-        }
-        drop(settling);
+        self.settle_while(most, || !self.stopping());
     }
 
     /// `what` kept as the last thing it has to say of its standing, which

@@ -14,7 +14,9 @@ use crate::fixture::Memory;
 use crate::fixture::crowd::{Node, node};
 use crate::storage::authority::{Authority, nodes};
 use crate::storage::client::{PASS_OVER, TIMEOUT};
-use crate::storage::{Position, StorageClient, StorageServer, Waiter, XmipStorage};
+use crate::storage::{
+    AdministrationStorage, Position, StorageClient, StorageServer, Waiter, XmipStorage,
+};
 
 /// Far longer than any test here takes: a wait that ends sooner was
 /// answered, never timed out.

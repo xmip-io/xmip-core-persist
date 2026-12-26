@@ -4,15 +4,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use xcore::{AuditId, JourneyId, MessageId, SecretName, StreamId};
+use xcore::{AuditId, JourneyId, MessageId, StreamId};
 
 use crate::PersistError;
 use crate::storage::{
-    ActOutcome, ActRecord, AdministrationKind, AdministrationRecord, AuditEntry, Claim, Claimed,
-    CrossingRecord, DeadEntry, DeadQueue, DuePart, DueQueue, Durable, FailedQueue, HandOn, Head,
-    HeldQueue, InstanceRecord, JourneyRecord, KeptAudit, MemberRecord, MessageRecord, Moved,
-    Position, Publication, Query, Replay, Replayed, SecretEntry, SecretRecord, StreamChunk,
-    StreamRecord, Turn, Waiter, XmipStorage,
+    AuditEntry, Claim, Claimed, CrossingRecord, DeadEntry, DeadQueue, DuePart, DueQueue, Durable,
+    FailedQueue, HandOn, Head, HeldQueue, InstanceRecord, JourneyRecord, KeptAudit, MessageRecord,
+    Moved, Position, Publication, Query, Replay, Replayed, StreamChunk, StreamRecord, Turn, Waiter,
+    XmipStorage,
 };
 
 use super::Delegated;
@@ -360,54 +359,6 @@ impl XmipStorage for Delegated {
         index: u32,
     ) -> Result<Option<Vec<u8>>> {
         self.now()?.storage.read_kept_audit_chunk(id, stream, index)
-    }
-
-    fn write_administration(&self, record: &AdministrationRecord) -> Result<()> {
-        self.now()?.storage.write_administration(record)
-    }
-
-    fn read_administration(
-        &self,
-        kind: AdministrationKind,
-        id: u128,
-    ) -> Result<Option<AdministrationRecord>> {
-        self.now()?.storage.read_administration(kind, id)
-    }
-
-    fn remove_administration(&self, kind: AdministrationKind, id: u128) -> Result<()> {
-        self.now()?.storage.remove_administration(kind, id)
-    }
-
-    fn write_secret(&self, secret: &SecretRecord) -> Result<()> {
-        self.now()?.storage.write_secret(secret)
-    }
-
-    fn read_secret(&self, name: &SecretName) -> Result<Option<SecretRecord>> {
-        self.now()?.storage.read_secret(name)
-    }
-
-    fn list_secrets(&self) -> Result<Vec<SecretEntry>> {
-        self.now()?.storage.list_secrets()
-    }
-
-    fn write_member(&self, member: &MemberRecord) -> Result<()> {
-        self.now()?.storage.write_member(member)
-    }
-
-    fn read_members(&self) -> Result<Vec<MemberRecord>> {
-        self.now()?.storage.read_members()
-    }
-
-    fn ask_act(&self, act: &ActRecord) -> Result<ActRecord> {
-        self.now()?.storage.ask_act(act)
-    }
-
-    fn decide_act(&self, act: u128, decided: (ActOutcome, &str)) -> Result<ActRecord> {
-        self.now()?.storage.decide_act(act, decided)
-    }
-
-    fn read_acts(&self, node: &str, page: (u64, u32), open: bool) -> Result<Vec<ActRecord>> {
-        self.now()?.storage.read_acts(node, page, open)
     }
 
     fn query(&self, query: &Query) -> Result<Vec<u128>> {

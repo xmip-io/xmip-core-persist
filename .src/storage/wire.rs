@@ -444,6 +444,7 @@ mod tests {
                 Some(crate::storage::ReceiveStreams {
                     original: StreamId::new(1),
                     converted: None,
+                    received: Some(MessageId::new(2)),
                     checkpoint: Some(Box::new(([9; 32], "1740315296000-72".into()))),
                 }),
                 Box::new(crate::storage::SourceWrite::Seal(MessageId::new(1), 5)),

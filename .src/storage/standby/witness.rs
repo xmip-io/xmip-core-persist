@@ -4,13 +4,16 @@
 use super::super::{Claim, Reservation, StorageClient, XmipStorage};
 use super::{Copies, DATABASES, StorageNode};
 use crate::PersistError;
-use std::sync::{Condvar, Mutex};
-use std::time::{Duration, Instant};
-use xcore::JourneyId;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+use xcore::clock::{between, nanos};
 use xcore::lock::{Locked, Waited};
+use xcore::{Clock, JourneyId};
 
 pub(super) struct Witness {
     client: StorageClient,
+    /// Its node's Clock, which each reading below is of.
+    clock: Arc<dyn Clock>,
     pub(super) set: u128,
     pub(super) address: String,
     state: Mutex<State>,
@@ -19,9 +22,11 @@ pub(super) struct Witness {
 
 #[derive(Default)]
 struct State {
-    grant: Option<(Claim, Instant)>,
+    /// The claim it holds, and the reading its authority ends at.
+    grant: Option<(Claim, i128)>,
     renew_after: Duration,
-    retry: Option<Instant>,
+    /// The reading before which it is not asked again.
+    retry: Option<i128>,
     round_trip: Duration,
     // Epoch and durable next numbers on the authenticated peer.
     replica: Option<(u64, [u64; DATABASES])>,
@@ -74,6 +79,7 @@ impl StorageNode {
             .witness
             .set(Witness {
                 client,
+                clock: Arc::clone(&self.clock),
                 address: address.to_owned(),
                 set,
                 state: Mutex::default(),
@@ -123,12 +129,19 @@ impl StorageNode {
 }
 
 impl Witness {
+    fn now(&self) -> i128 {
+        self.clock.monotonic_nanos()
+    }
+
+    /// What is left until the reading `until`.
+    fn left(&self, until: i128) -> Duration {
+        between(self.now(), until)
+    }
+
     pub(super) fn renew_after(&self) -> Duration {
         let state = self.state.locked();
         state.grant.as_ref().map_or(Duration::ZERO, |(_, until)| {
-            state
-                .renew_after
-                .min(until.saturating_duration_since(Instant::now()))
+            state.renew_after.min(self.left(*until))
         })
     }
 
@@ -137,7 +150,7 @@ impl Witness {
             .locked()
             .grant
             .as_ref()
-            .is_some_and(|(_, until)| Instant::now() < *until)
+            .is_some_and(|(_, until)| self.now() < *until)
     }
 
     // Give discovery the same time as the outstanding reservation. A live
@@ -145,11 +158,7 @@ impl Witness {
     fn probe_budget(&self, node: &StorageNode) -> Duration {
         let silence = node.silence();
         let retry = self.state.locked().retry;
-        retry.map_or(silence, |due| {
-            due.saturating_duration_since(Instant::now())
-                .max(node.beat())
-                .min(silence)
-        })
+        retry.map_or(silence, |due| self.left(due).max(node.beat()).min(silence))
     }
 
     pub(super) fn following(&self) {
@@ -159,9 +168,7 @@ impl Witness {
     fn await_retry(&self, node: &StorageNode) -> Result<(), PersistError> {
         let retry = self.state.locked().retry.take();
         if let Some(due) = retry {
-            if let Some(left) = due.checked_duration_since(Instant::now()) {
-                node.rest(left);
-            }
+            node.rest(self.left(due));
             if node.stopping() {
                 return Err(refused("stopped before witness retry"));
             }
@@ -175,7 +182,7 @@ impl Witness {
         self.await_retry(node)?;
         let process = node.process;
         let interval = node.witness_renewal(self.state.locked().round_trip);
-        let start = Instant::now();
+        let start = self.now();
         let budget = interval.saturating_mul(3);
         let token = u128::from_be_bytes(codec::random::array());
         let asked = Claim::asked(
@@ -187,17 +194,17 @@ impl Witness {
             Reservation::Granted(grant) => grant,
             Reservation::Busy(left) => {
                 let delay = node.witness_retry(left);
-                self.state.locked().retry = Instant::now().checked_add(delay);
+                self.state.locked().retry = Some(self.now().saturating_add(nanos(delay)));
                 return Err(refused("the witness still holds another writer"));
             }
         };
         let mut state = self.state.locked();
-        state.observed(start.elapsed());
-        if start.elapsed() >= budget {
+        state.observed(between(start, self.now()));
+        if between(start, self.now()) >= budget {
             return Err(refused("late witness grant"));
         }
         state.renew_after = interval;
-        state.grant = Some((grant, start + budget));
+        state.grant = Some((grant, start.saturating_add(nanos(budget))));
         state.replica = None;
         state.active = None;
         drop(state);
@@ -209,7 +216,7 @@ impl Witness {
         let Some((claim, until)) = self.state.locked().grant.clone() else {
             return false;
         };
-        let start = Instant::now();
+        let start = self.now();
         if start >= until {
             return false;
         }
@@ -220,15 +227,15 @@ impl Witness {
         match result {
             Ok(held) if held.len() == 1 => {
                 let mut state = self.state.locked();
-                state.observed(start.elapsed());
-                if Instant::now() >= until || start.elapsed() >= budget {
+                state.observed(between(start, self.now()));
+                if self.now() >= until || between(start, self.now()) >= budget {
                     return false;
                 }
                 state.renew_after = interval;
-                state.grant = Some((claim, start + budget));
+                state.grant = Some((claim, start.saturating_add(nanos(budget))));
                 true
             }
-            Err(_) => start.elapsed() < budget && self.valid(),
+            Err(_) => between(start, self.now()) < budget && self.valid(),
             _ => false,
         }
     }
@@ -245,13 +252,17 @@ impl Witness {
         self.moved.notify_all();
     }
 
-    pub(super) fn confirmed(&self, epoch: u64, next: [u64; DATABASES]) {
+    /// The standby holds each write before `next`, durable. Whether it is
+    /// its first receipt since it began following: writes go on from it.
+    pub(super) fn confirmed(&self, epoch: u64, next: [u64; DATABASES]) -> bool {
         let mut state = self.state.locked();
-        if state.active == Some(epoch) {
-            state.replica = Some((epoch, next));
-            drop(state);
-            self.moved.notify_all();
+        if state.active != Some(epoch) {
+            return false;
         }
+        let first = state.replica.replace((epoch, next)).is_none();
+        drop(state);
+        self.moved.notify_all();
+        first
     }
 
     pub(super) fn disconnected(&self, epoch: u64) {
@@ -272,7 +283,7 @@ impl Witness {
             // A transport timeout cannot undo a local commit. The same owner
             // can still replicate it after reconnect. Wake on a receipt or
             // fencing, and recheck authority at each grant's own deadline.
-            let left = until.saturating_duration_since(Instant::now());
+            let left = self.left(*until);
             if left.is_zero() || state.active != Some(epoch) {
                 return Err(refused(
                     "no current witness grant and durable standby confirmation",

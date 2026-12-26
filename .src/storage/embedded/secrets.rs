@@ -91,7 +91,7 @@ mod tests {
     use super::*;
     use crate::EncryptedStore;
     use crate::fixture::Memory;
-    use crate::storage::XmipStorage;
+    use crate::storage::AdministrationStorage;
 
     fn node() -> Embedded<Memory, Memory> {
         let keys = Held::new(secret::fixture::Memory::default());

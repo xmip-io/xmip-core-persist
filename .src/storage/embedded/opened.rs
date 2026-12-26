@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use secret::{KekName, KeyStore};
+use xcore::told::told;
 use xcore::{Clock, SystemClock};
 
 use super::super::columns::Columns;
@@ -13,7 +14,7 @@ use super::super::monotonic_clock::MonotonicClock;
 use super::super::row;
 use super::super::schema::Database;
 use super::super::watch::Watch;
-use super::{Embedded, versioned};
+use super::{Embedded, XmipStorage, versioned};
 use crate::{EncryptedStore, Engine, PersistError};
 
 /// How many bytes of the records it wrote a Storage node's writer keeps
@@ -78,7 +79,10 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
     }
 
     /// The node over three stores already open, its time `clock` counted on
-    /// monotonically (`MonotonicClock`), each brought to this build's schema.
+    /// monotonically (`MonotonicClock`), each brought to this build's schema,
+    /// and the children of every Debatch sealed before it stopped published
+    /// before anyone is answered: what sealed them may be gone, and nothing
+    /// else would publish them (`super::super::commit::spool`).
     ///
     /// # Errors
     ///
@@ -86,6 +90,20 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
     /// ([`PersistError::Schema`]), a store cannot record its version, or
     /// the writer cannot start.
     pub fn over(
+        runtime: EncryptedStore<R>,
+        administration: EncryptedStore<A>,
+        audit: EncryptedStore<A>,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, PersistError> {
+        let node = Self::unreleased(runtime, administration, audit, clock)?;
+        node.release_sealed();
+        Ok(node)
+    }
+
+    /// [`Embedded::over`] with nothing published: a Storage node of several
+    /// publishes them once it is the primary, a page at a time, so its
+    /// promotion waits for none of them (`super::super::standby`).
+    pub(in crate::storage) fn unreleased(
         runtime: EncryptedStore<R>,
         administration: EncryptedStore<A>,
         audit: EncryptedStore<A>,
@@ -126,5 +144,13 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
             kept,
             standbys: AtomicU64::new(0),
         })
+    }
+
+    /// Every sealed Debatch's children published, to the last page. One that
+    /// cannot be is told, and the node opens: the next page asked for, by a
+    /// receive or as a connection ends, goes on from where it stopped.
+    fn release_sealed(&self) {
+        let what = "children of sealed Debatches published as Storage opens";
+        while let Some(true) = told(self.release_children(), what) {}
     }
 }

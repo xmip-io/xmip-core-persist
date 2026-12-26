@@ -372,6 +372,9 @@ pub(super) fn again(error: &PersistError) -> PersistError {
             engine,
             reason: reason.clone(),
         },
+        PersistError::Standby { reason } => PersistError::Standby {
+            reason: reason.clone(),
+        },
         other => super::malformed(other.to_string()),
     }
 }
@@ -380,6 +383,20 @@ pub(super) fn again(error: &PersistError) -> PersistError {
 mod tests {
     use super::*;
     use crate::fixture::Memory;
+
+    /// One failure answers every operation of its batch. Until 2026-12-25 a
+    /// standby's refusal reached all but the first as a malformed record, so
+    /// their clients never asked the next node.
+    #[test]
+    fn a_standbys_refusal_told_again_is_a_standbys_refusal() {
+        let refused = PersistError::Standby {
+            reason: "another node writes".to_string(),
+        };
+        std::assert_matches!(
+            again(&refused),
+            PersistError::Standby { reason } if reason == "another node writes"
+        );
+    }
 
     #[test]
     fn a_record_is_read_from_the_store_once_a_batch_and_as_the_batch_left_it() {

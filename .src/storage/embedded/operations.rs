@@ -1,10 +1,9 @@
 //! The Storage interface over the embedded engines and their shared committer.
 use super::{
-    ActOutcome, ActRecord, AdministrationKind, AdministrationRecord, Arc, AuditEntry, AuditId,
-    CHUNK, Claim, DeadEntry, DeadQueue, DuePart, DueQueue, Durable, Duration, Embedded, Engine,
-    FailedQueue, HandOn, Head, HeldQueue, InstanceRecord, JOURNEY, JourneyId, JourneyRecord,
-    KeptAudit, MESSAGE, MessageId, MessageRecord, Moved, Op, PersistError, Position, Publication,
-    Query, Replay, Replayed, STREAM, SecretEntry, SecretName, SecretRecord, StreamChunk, StreamId,
+    Arc, AuditEntry, AuditId, CHUNK, Claim, DeadEntry, DeadQueue, DuePart, DueQueue, Durable,
+    Duration, Embedded, Engine, FailedQueue, HandOn, Head, HeldQueue, InstanceRecord, JOURNEY,
+    JourneyId, JourneyRecord, KeptAudit, MESSAGE, MessageId, MessageRecord, Moved, Op,
+    PersistError, Position, Publication, Query, Replay, Replayed, STREAM, StreamChunk, StreamId,
     StreamRecord, Turn, Waiter, XmipStorage, chunk_key, dead, due, nanos, row, watch,
 };
 use crate::storage::Reservation;
@@ -372,63 +371,6 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
         index: u32,
     ) -> Result<Option<Vec<u8>>, PersistError> {
         self.kept_beside(id, stream, index)
-    }
-
-    fn write_administration(&self, record: &AdministrationRecord) -> Result<(), PersistError> {
-        self.administered(record.kind, record.id, Some(record.bytes()))
-    }
-
-    fn read_administration(
-        &self,
-        kind: AdministrationKind,
-        id: u128,
-    ) -> Result<Option<AdministrationRecord>, PersistError> {
-        self.administration_record(kind, id)
-    }
-
-    fn remove_administration(
-        &self,
-        kind: AdministrationKind,
-        id: u128,
-    ) -> Result<(), PersistError> {
-        self.administered(kind, id, None)
-    }
-
-    fn write_secret(&self, secret: &SecretRecord) -> Result<(), PersistError> {
-        self.secret_set(secret)
-    }
-
-    fn read_secret(&self, name: &SecretName) -> Result<Option<SecretRecord>, PersistError> {
-        self.secret_read(name)
-    }
-
-    fn list_secrets(&self) -> Result<Vec<SecretEntry>, PersistError> {
-        self.secret_list()
-    }
-
-    fn write_member(&self, member: &super::super::MemberRecord) -> Result<(), PersistError> {
-        self.member_written(member)
-    }
-
-    fn read_members(&self) -> Result<Vec<super::super::MemberRecord>, PersistError> {
-        self.members_now()
-    }
-
-    fn ask_act(&self, act: &ActRecord) -> Result<ActRecord, PersistError> {
-        self.act_asked(act)
-    }
-
-    fn decide_act(&self, act: u128, said: (ActOutcome, &str)) -> Result<ActRecord, PersistError> {
-        self.act_decided(act, said)
-    }
-
-    fn read_acts(
-        &self,
-        node: &str,
-        page: (u64, u32),
-        open: bool,
-    ) -> Result<Vec<ActRecord>, PersistError> {
-        self.acts_read(node, page, open)
     }
 
     fn query(&self, query: &Query) -> Result<Vec<u128>, PersistError> {

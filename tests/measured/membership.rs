@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use xcore::latency::{Rounds, spread};
 use xmip_core_persist::fixture::crowd::node;
 use xmip_core_persist::storage::{
-    AdministrationKind, AdministrationRecord, MemberRecord, Position, Watched, XmipStorage,
+    AdministrationKind, AdministrationRecord, AdministrationStorage, MemberRecord, Position,
+    Watched,
 };
 
 use super::{ROUNDS, WAKES, Waiting};
@@ -122,8 +123,9 @@ fn a_wait_on_the_membership_is_woken_within_a_millisecond_of_a_row_s_write() {
         };
         let place = usize::try_from(round).expect("a place");
         let process = u128::from(round) + 1;
+        let row = start(process, place);
         let moved = waiting.round(&mut rounds, seen, || {
-            node.write_member(&start(process, place)).expect("written");
+            node.write_member(&row).expect("written");
         });
         assert!(moved[0].position.at > stands, "{moved:?}");
         stands = moved[0].position.at;
