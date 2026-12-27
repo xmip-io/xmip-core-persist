@@ -63,7 +63,7 @@ impl Request {
             }
             Self::ReadInstanceFor(keys, fallback) => {
                 out.byte(51);
-                out.u32_be(u32::try_from(keys.len()).unwrap_or(u32::MAX));
+                out.how_many(keys.len());
                 for key in keys {
                     out.u128_be(*key);
                 }

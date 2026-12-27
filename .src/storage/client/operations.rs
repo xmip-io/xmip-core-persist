@@ -201,6 +201,10 @@ impl XmipStorage for StorageClient {
         self.waited(seen, asked, waiter)
     }
 
+    fn serving(&self, within: Duration, waiter: &Arc<Waiter>) -> Result<()> {
+        self.served(within, waiter)
+    }
+
     fn read_dead(&self, queue: u128, from: u64, most: u32) -> Result<DeadQueue> {
         self.request(&Request::ReadDead(queue, from, most), dead_queue)
     }

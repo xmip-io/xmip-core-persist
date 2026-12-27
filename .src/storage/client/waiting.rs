@@ -203,7 +203,7 @@ impl StorageClient {
     /// What ends the wait asked with `token` of the Storage node listed at
     /// `index` as its waiter stops: that end asked over another connection,
     /// on a thread of its own, so a stop waits on no Storage node.
-    fn ending(&self, index: usize, token: u128) -> Ending {
+    pub(super) fn ending(&self, index: usize, token: u128) -> Ending {
         let client = self.pinned_to(index);
         Box::new(move || {
             let ending = std::thread::Builder::new()
@@ -223,7 +223,7 @@ impl StorageClient {
 
 /// `request` sent on `connection` and its answer read for at most `within`,
 /// its reads bounded by `timeout` again once answered.
-fn awaited(
+pub(super) fn awaited(
     connection: &mut Connection,
     request: &Request,
     (within, timeout): (Duration, Duration),

@@ -29,6 +29,7 @@ mod searched;
 
 use super::row::{Columned, Row, Value};
 use super::schema::{Database, Index, TABLES, Table};
+use codec::writer::ByteWriter as _;
 use std::borrow::Cow;
 use std::hash::BuildHasherDefault;
 
@@ -333,9 +334,7 @@ fn encode(value: &Value, key: &mut Vec<u8>) {
 /// `bytes` written after `key` after their length, so what follows them
 /// sorts after them.
 fn counted(bytes: &[u8], key: &mut Vec<u8>) {
-    let length = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
-    key.extend_from_slice(&length.to_be_bytes());
-    key.extend_from_slice(bytes);
+    key.how_many(bytes.len()).bytes(bytes);
 }
 
 /// The value `row` holds in `column`, where it holds one.

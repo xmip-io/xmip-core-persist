@@ -219,7 +219,7 @@ fn read_change(cursor: &mut Cursor<'_>) -> codec::Result<Change> {
 }
 
 fn write_count(out: &mut Vec<u8>, count: usize) {
-    out.u32_be(u32::try_from(count).unwrap_or(u32::MAX));
+    out.how_many(count);
 }
 
 /// Encode directly from the primary's retained changes, one page at a time.

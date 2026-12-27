@@ -496,6 +496,18 @@ pub trait XmipStorage: AdministrationStorage {
         waiter: &Arc<Waiter>,
     ) -> Result<Vec<Moved>, PersistError>;
 
+    /// Wait until a Storage node serves, `within` at the longest, or until
+    /// `waiter` is stopped: what one does whose operation none answered,
+    /// told as a standby is promoted, and asks again then. One that runs
+    /// here serves already.
+    ///
+    /// # Errors
+    ///
+    /// Where no Storage node listed is left that could say it serves.
+    fn serving(&self, _within: Duration, _waiter: &Arc<Waiter>) -> Result<(), PersistError> {
+        Ok(())
+    }
+
     /// A node's Dead Message Queue, `queue` ([`dead_message_queue`]): its
     /// places, how many it holds, and up to `most` entries from the place
     /// `from` on, oldest first, as [`XmipStorage::read_held`] reads a queue.

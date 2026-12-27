@@ -4,14 +4,17 @@
 //! it, and what it says of itself.
 
 use core::mem::DropGuard;
+use std::cell::Cell;
 use std::ops::Deref;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 use xcore::lock::Locked;
 
 use super::super::XmipStorage;
 use super::super::client::StorageClient;
 use super::super::schema::DatabaseVersion;
+use super::super::watch::Waiter;
 use super::{DATABASES, Delegated, Follower, Lent, Role, Standing, StorageNode};
 use crate::PersistError;
 
@@ -64,6 +67,37 @@ impl StorageNode {
                 self.succeeding.load(Ordering::SeqCst) && !self.is_primary()
             });
         }
+    }
+
+    /// Wait until it serves — the primary, its writes confirmed — or begins
+    /// to follow one that does, `most` at the longest, or until `waiter` or
+    /// it is stopped: whether one serves. Told as its role, its primary's
+    /// first frame and its standby's first receipt come (`super::role`).
+    pub(in crate::storage) fn serves_within(
+        self: &Arc<Self>,
+        most: Duration,
+        waiter: &Waiter,
+    ) -> bool {
+        let following = || self.is_following();
+        // The primary it follows as it is asked may be the one that died:
+        // only one it begins to follow from here on is news.
+        let apart = Cell::new(!following());
+        let serves = || {
+            if !following() {
+                apart.set(true);
+                return self.is_primary() && self.confirmed();
+            }
+            apart.get()
+        };
+        let node = Arc::clone(self);
+        if !waiter.ending(Box::new(move || node.notify_settled())) {
+            return false;
+        }
+        self.settle_while(most, || {
+            !serves() && !self.stopping() && !waiter.is_stopped()
+        });
+        waiter.ended();
+        !self.stopping() && serves()
     }
 
     /// Whether it is a standby its primary hands writes to now: it stands by

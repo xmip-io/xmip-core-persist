@@ -31,7 +31,7 @@ pub struct KeptAudit {
 impl Form for KeptAudit {
     fn write(&self, out: &mut Vec<u8>) {
         out.u128_be(self.id.value());
-        out.u32_be(u32::try_from(self.streams.len()).unwrap_or(u32::MAX));
+        out.how_many(self.streams.len());
         for stream in &self.streams {
             out.u128_be(stream.value());
         }
@@ -40,7 +40,7 @@ impl Form for KeptAudit {
 
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         let id = AuditId::new(cursor.u128_be()?);
-        let streams = (0..cursor.u32_be()?)
+        let streams = (0..cursor.how_many()?)
             .map(|_| cursor.u128_be().map(StreamId::new))
             .collect::<Result<_, _>>()?;
         Ok(Self {

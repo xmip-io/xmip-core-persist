@@ -89,7 +89,7 @@ pub(crate) fn stream_key(audit: AuditId, stream: StreamId) -> Vec<u8> {
 impl Form for Audited {
     fn write(&self, out: &mut Vec<u8>) {
         field::counted(out, &self.message);
-        out.u32_be(u32::try_from(self.streams.len()).unwrap_or(u32::MAX));
+        out.how_many(self.streams.len());
         for stream in &self.streams {
             out.u128_be(stream.value());
         }
@@ -97,7 +97,7 @@ impl Form for Audited {
 
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         let message = field::read_counted(cursor)?.to_vec();
-        let streams = (0..cursor.u32_be()?)
+        let streams = (0..cursor.how_many()?)
             .map(|_| cursor.u128_be().map(StreamId::new))
             .collect::<Result<_, _>>()?;
         Ok(Self { message, streams })

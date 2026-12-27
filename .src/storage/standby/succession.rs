@@ -227,6 +227,11 @@ impl StorageNode {
                 // silence counted from now, here and by the stop.
                 Ok(Some(Succeeding::Keeping)) => self.heard_successor(),
                 Ok(Some(Succeeding::Kept(kept))) => {
+                    // It holds every write, and this node takes none more: the
+                    // witness is free before the successor hears it may go on.
+                    if let Some(witness) = self.witness() {
+                        witness.give_back();
+                    }
                     // It kept the epoch: this node, started again, finds it
                     // kept and is never promoted in it, so its successor need
                     // not ask.

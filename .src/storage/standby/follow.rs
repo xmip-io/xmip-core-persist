@@ -176,6 +176,7 @@ impl StorageNode {
             // Handed its first frame, it is following: told, so its node
             // publishes it at once.
             if !self.followed.heard.swap(true, Ordering::SeqCst) {
+                self.notify_settled();
                 self.tell();
             }
             if taking.pages.is_some() && !matches!(frame, Shipped::Part(..)) {

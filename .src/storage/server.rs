@@ -438,6 +438,13 @@ fn serve(
                 (Answer::Failed(only.into()), None)
             }
             Request::ClaimAhead(claim, lease) => ahead(serving.storage.as_ref(), &claim, lease),
+            Request::Wait(named, holder, seen, bound, _) if seen.is_empty() => {
+                let waiting = serving.waiters.waiting(named, &holder);
+                (
+                    answer::serving(serving.node.as_ref(), bound, &waiting),
+                    None,
+                )
+            }
             request => (
                 answer(serving.storage.as_ref(), request, &serving.waiters),
                 None,

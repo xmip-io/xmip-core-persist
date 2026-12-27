@@ -45,7 +45,7 @@ struct Origin {
 impl Form for Origin {
     fn write(&self, out: &mut Vec<u8>) {
         out.u32_be(self.open);
-        out.u32_be(u32::try_from(self.queues.len()).unwrap_or(u32::MAX));
+        out.how_many(self.queues.len());
         for queue in &self.queues {
             out.u128_be(*queue);
         }
@@ -54,7 +54,7 @@ impl Form for Origin {
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         Ok(Self {
             open: cursor.u32_be()?,
-            queues: (0..cursor.u32_be()?)
+            queues: (0..cursor.how_many()?)
                 .map(|_| cursor.u128_be())
                 .collect::<Result<_, _>>()?,
         })

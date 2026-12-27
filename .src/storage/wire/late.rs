@@ -99,7 +99,7 @@ impl Request {
                 cursor.u128_be()?,
             ),
             51 => {
-                let keys = (0..cursor.u32_be()?)
+                let keys = (0..cursor.how_many()?)
                     .map(|_| cursor.u128_be())
                     .collect::<codec::Result<Vec<_>>>()?;
                 Self::ReadInstanceFor(keys, cursor.u128_be()?)

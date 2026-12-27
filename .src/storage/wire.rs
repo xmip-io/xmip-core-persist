@@ -422,16 +422,20 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_request_and_an_answer_cross_a_frame_as_they_were() {
-        let claim = Claim {
+    /// The claim the requests and answers below are of, `holder`'s.
+    fn claimed(holder: String) -> Claim {
+        Claim {
             journey: JourneyId::new(5),
-            holder: configure::fixture::test_cluster().node_scope(0),
+            holder,
             token: 9,
             until_unix_nanos: 0,
             fence: 0,
-        };
-        let requests = [
+        }
+    }
+
+    /// A request of each kind of record a node and Storage hand each other.
+    fn requests(claim: &Claim) -> Vec<Request> {
+        vec![
             Request::claim(claim.clone(), Duration::from_secs(30)),
             Request::Reserve(claim.clone(), u64::MAX),
             Request::renew(vec![claim.clone(), claim.clone()], Duration::from_secs(30)),
@@ -456,7 +460,7 @@ mod tests {
             Request::ReadHead(7, 2),
             Request::ReadFailed(7, 2, 64),
             Request::ReadDue(7, DuePart::Waiting, (3, 2), 64),
-            Request::HandOn(delivered(&claim)),
+            Request::HandOn(delivered(claim)),
             Request::RemoveAdministration(AdministrationKind::Operator, 3),
             Request::Publish(Box::new(Publication {
                 message: MessageRecord {
@@ -499,21 +503,15 @@ mod tests {
                 most: 64,
                 newest_first: true,
             }),
-        ];
-        let mut wire = Vec::new();
-        for request in &requests {
-            send(&mut wire, request).expect("sent");
-        }
-        let mut reading = wire.as_slice();
-        for request in requests {
-            let back: Request = receive(&mut reading).expect("read").expect("a frame");
-            assert_eq!(back, request);
-        }
-        assert_eq!(receive::<Request>(&mut reading).expect("clean"), None);
-        let answers = [
+        ]
+    }
+
+    /// An answer of each kind.
+    fn answers(claim: &Claim) -> Vec<Answer> {
+        vec![
             Answer::Claim(Some(claim.clone())),
             Answer::Remaining(u64::MAX),
-            Answer::Claims(vec![claim]),
+            Answer::Claims(vec![claim.clone()]),
             Answer::Refused("rocksdb record".to_string(), "its tag".to_string()),
             Answer::Count(3),
             Answer::Held(HeldQueue {
@@ -534,8 +532,51 @@ mod tests {
             Answer::Dead(DeadEntry::Replayed),
             Answer::Replayed(Replayed::Before),
             Answer::Records(vec![1, 2, 3]),
-        ];
-        for answer in answers {
+        ]
+    }
+
+    /// The layout the requests and answers above are written in, held to the
+    /// number both ends say ([`super::super::server::ALPN`]): a layout that
+    /// changes fails here, naming what to do. The schema is held the same
+    /// way by its releases (`schema::upgrade::RELEASED`; open problem 704).
+    #[test]
+    fn the_layout_is_the_one_recorded_for_the_protocols_number() {
+        const RECORDED: (&[u8], &str) = (
+            b"xmip-storage/1",
+            "449656cbc9047986eb460a16b3aa7d84211e85cb6a23ebb98c140669a31a487e",
+        );
+        let claim = claimed("holder".to_string());
+        let mut out = Vec::new();
+        for request in requests(&claim) {
+            out.extend(request.bytes());
+        }
+        for answer in answers(&claim) {
+            out.extend(answer.bytes());
+        }
+        let layout = codec::hex::encode(&codec::digest::sha256(&out));
+        assert_eq!(
+            (super::super::server::ALPN, layout.as_str()),
+            RECORDED,
+            "the layout of the Storage wire changed: before the first release record the new one \
+             here; after it raise ALPN's number too, so two builds refuse each other in words"
+        );
+    }
+
+    #[test]
+    fn a_request_and_an_answer_cross_a_frame_as_they_were() {
+        let claim = claimed(configure::fixture::test_cluster().node_scope(0));
+        let requests = requests(&claim);
+        let mut wire = Vec::new();
+        for request in &requests {
+            send(&mut wire, request).expect("sent");
+        }
+        let mut reading = wire.as_slice();
+        for request in requests {
+            let back: Request = receive(&mut reading).expect("read").expect("a frame");
+            assert_eq!(back, request);
+        }
+        assert_eq!(receive::<Request>(&mut reading).expect("clean"), None);
+        for answer in answers(&claim) {
             assert_eq!(Answer::from_bytes(&answer.bytes()).expect("answer"), answer);
         }
     }

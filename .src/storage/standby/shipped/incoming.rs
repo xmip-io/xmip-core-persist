@@ -39,7 +39,7 @@ impl Header {
 
 pub(super) fn changes(cursor: &mut Cursor<'_>, tag: u8) -> codec::Result<Shipped> {
     let header = Header::read(cursor, tag)?;
-    let changes = (0..cursor.u32_be()?)
+    let changes = (0..cursor.how_many()?)
         .map(|_| read_change(cursor))
         .collect::<codec::Result<_>>()?;
     Ok(header.finish(changes))
@@ -51,7 +51,7 @@ pub(super) fn snapshot(cursor: &mut Cursor<'_>, tag: u8) -> codec::Result<Shippe
     Ok(match tag {
         2 | 9 => {
             let (history, epoch) = (cursor.u128_be()?, cursor.u64_be()?);
-            let keys = (0..cursor.u32_be()?)
+            let keys = (0..cursor.how_many()?)
                 .map(|_| field::read_counted(cursor).map(<[u8]>::to_vec))
                 .collect::<Result<_, _>>()?;
             if tag == 2 {
@@ -62,7 +62,7 @@ pub(super) fn snapshot(cursor: &mut Cursor<'_>, tag: u8) -> codec::Result<Shippe
         }
         3 | 10 => {
             let database = database(cursor)?;
-            let count = cursor.u32_be()?;
+            let count = cursor.how_many()?;
             if tag == 10 && count as usize > super::super::ship::PAGE {
                 return Err(CodecError::new("oversized replication inventory"));
             }
@@ -120,7 +120,7 @@ fn read(connection: &mut impl Read, limit: usize, threshold: usize) -> io::Resul
         let fixed = pages.take(5)?;
         let mut cursor = Cursor::new(&fixed);
         let db = database(&mut cursor).map_err(invalid)?;
-        let count = cursor.u32_be().map_err(invalid)?;
+        let count = cursor.how_many().map_err(invalid)?;
         let mut entries = Vec::new();
         for _ in 0..count {
             entries.push((counted(&mut pages)?, counted(&mut pages)?));
@@ -141,7 +141,7 @@ fn replica(pages: &mut wire::Pages<'_, impl Read>, tag: u8) -> io::Result<Shippe
     let fixed = pages.take(1 + 8 + position + 4)?;
     let mut cursor = Cursor::new(&fixed);
     let header = Header::read(&mut cursor, tag).map_err(invalid)?;
-    let count = cursor.u32_be().map_err(invalid)?;
+    let count = cursor.how_many().map_err(invalid)?;
     let mut changes = Vec::new();
     for _ in 0..count {
         let key = counted(pages)?;

@@ -140,7 +140,7 @@ impl StorageNode {
     }
 
     /// Whether its standby confirms its writes now.
-    fn confirmed(&self) -> bool {
+    pub(super) fn confirmed(&self) -> bool {
         self.copies
             .confirm(self.copies.active_epoch(), None)
             .is_ok()

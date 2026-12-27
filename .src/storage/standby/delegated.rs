@@ -191,6 +191,12 @@ impl XmipStorage for Delegated {
         self.now()?.storage.read_claimed(queue, at, journey)
     }
 
+    fn serving(&self, within: Duration, waiter: &Arc<Waiter>) -> Result<()> {
+        // The loan given back before the wait, as below.
+        let asked = self.now()?.storage;
+        asked.serving(within, waiter)
+    }
+
     /// Not lent for the wait: a primary stopping waits for no one waiting
     /// on its queues. One that steps down or stops refuses each wait on
     /// them (`super::super::watch`), and the wait is asked again at once of

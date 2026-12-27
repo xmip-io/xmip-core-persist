@@ -58,7 +58,7 @@ pub fn canonical_form(kept: &KeptAudit, streams: &[StreamRecord]) -> Vec<u8> {
     unsealed.facts.digest = [0; DIGEST];
     unsealed.facts.kept_unix_nanos = 0;
     let mut out = unsealed.bytes();
-    out.u32_be(u32::try_from(streams.len()).unwrap_or(u32::MAX));
+    out.how_many(streams.len());
     for stream in streams {
         stream.write(&mut out);
     }

@@ -8,6 +8,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use xcore::clock::{between, nanos};
 use xcore::lock::{Locked, Waited};
+use xcore::told::told;
 use xcore::{Clock, JourneyId};
 
 pub(super) struct Witness {
@@ -228,7 +229,11 @@ impl Witness {
             Ok(held) if held.len() == 1 => {
                 let mut state = self.state.locked();
                 state.observed(between(start, self.now()));
-                if self.now() >= until || between(start, self.now()) >= budget {
+                // Given back or fenced while it was asked: no grant again.
+                if state.grant.is_none()
+                    || self.now() >= until
+                    || between(start, self.now()) >= budget
+                {
                     return false;
                 }
                 state.renew_after = interval;
@@ -250,6 +255,23 @@ impl Witness {
         state.replica = None;
         drop(state);
         self.moved.notify_all();
+    }
+
+    /// The claim given back, its writer fenced first: the last act of a
+    /// primary stopped in order once its successor holds every write and
+    /// kept the next epoch, so the witness grants that one at once. Where the
+    /// witness does not take it, the claim lapses as one of a primary gone.
+    /// Until 2026-12-27 a planned stop always waited that out (open problem
+    /// 705).
+    pub(super) fn give_back(&self) {
+        let held = self.state.locked().grant.take();
+        self.fence();
+        if let Some((claim, _)) = held {
+            told(
+                self.client.release(&claim),
+                "a stopped primary's claim given back to its witness",
+            );
+        }
     }
 
     /// The standby holds each write before `next`, durable. Whether it is

@@ -1,10 +1,12 @@
 //! What a Storage node answers each request on the wire: the one place an
 //! operation on the wire becomes a call of the operations.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::super::durable::Durable;
 use super::super::record::Claim;
+use super::super::standby::StorageNode;
 use super::super::watch::Position;
 use super::super::wire::{Answer, Request};
 use super::super::{Reservation, XmipStorage, row::span_nanos};
@@ -317,6 +319,21 @@ fn waits(
         _ => Err(PersistError::Failed {
             reason: "no wait was asked".to_string(),
         }),
+    }
+}
+
+/// A wait that names nothing: answered as `node`, or the one Storage node
+/// there is, serves, and refused as a standby's where it does not within
+/// `bound` or the server's most (`XmipStorage::serving`).
+pub(crate) fn serving(
+    node: Option<&Arc<StorageNode>>,
+    bound: u64,
+    waiting: &Waiting<'_>,
+) -> Answer {
+    let most = Duration::from_nanos(bound).min(waiting.most);
+    match node {
+        Some(node) if !node.serves_within(most, &waiting.waiter) => Answer::Standby(node.said()),
+        _ => Answer::Moved(Vec::new()),
     }
 }
 

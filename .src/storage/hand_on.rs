@@ -128,14 +128,14 @@ impl Form for HandOn {
 }
 
 fn write_queues(out: &mut Vec<u8>, queues: &[u128]) {
-    out.u32_be(u32::try_from(queues.len()).unwrap_or(u32::MAX));
+    out.how_many(queues.len());
     for queue in queues {
         out.u128_be(*queue);
     }
 }
 
 fn read_queues(cursor: &mut Cursor<'_>) -> codec::Result<Vec<u128>> {
-    (0..cursor.u32_be()?).map(|_| cursor.u128_be()).collect()
+    (0..cursor.how_many()?).map(|_| cursor.u128_be()).collect()
 }
 
 #[cfg(test)]

@@ -280,7 +280,7 @@ impl Form for Answer {
             }
             Self::Records(records) => {
                 out.byte(16);
-                out.u32_be(u32::try_from(records.len()).unwrap_or(u32::MAX));
+                out.how_many(records.len());
                 for record in records {
                     out.u128_be(*record);
                 }
@@ -329,7 +329,7 @@ impl Form for Answer {
             14 => Self::Replayed(Replayed::read(cursor)?),
             15 => Self::Claims(Vec::read(cursor)?),
             16 => Self::Records(
-                (0..cursor.u32_be()?)
+                (0..cursor.how_many()?)
                     .map(|_| cursor.u128_be())
                     .collect::<Result<_, _>>()?,
             ),

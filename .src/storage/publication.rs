@@ -178,11 +178,11 @@ fn identity(publication: &Publication) -> [u8; codec::sha1::DIGEST_LENGTH] {
         + 8;
     let mut out = Vec::with_capacity(room);
     out.u128_be(publication.message.message.value());
-    out.u32_be(count(publication.journeys.len()));
+    out.how_many(publication.journeys.len());
     for journey in &publication.journeys {
         out.u128_be(journey.journey.value());
     }
-    out.u32_be(count(publication.held.len()));
+    out.how_many(publication.held.len());
     for kept in &publication.held {
         out.u128_be(kept.queue);
         out.u128_be(kept.journey.value());
@@ -192,7 +192,7 @@ fn identity(publication: &Publication) -> [u8; codec::sha1::DIGEST_LENGTH] {
         out.u128_be(dead.queue);
     }
     out.u128_be(publication.audit.id.value());
-    out.u32_be(count(publication.claims.len()));
+    out.how_many(publication.claims.len());
     for asked in &publication.claims {
         out.u128_be(asked.journey.value());
         field::counted(&mut out, asked.holder.as_bytes());
@@ -200,11 +200,6 @@ fn identity(publication: &Publication) -> [u8; codec::sha1::DIGEST_LENGTH] {
     }
     out.u64_be(publication.lease_nanos);
     codec::sha1::digest(&out)
-}
-
-/// A length as a count of four bytes, at most what it holds.
-fn count(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
 }
 
 /// The places `publication` makes new, kept as found empty in `batch`
