@@ -316,7 +316,7 @@ pub(crate) fn turn<R: Engine>(
     let Some(previous) = current(store, batch, &turn.instances, &turn.keys)? else {
         return Ok(false);
     };
-    if !super::claim::hand_on(store, batch, turn.hand_on, now)? {
+    if super::claim::hand_on(store, batch, turn.hand_on, now)? == super::claim::Handed::Refused {
         return Ok(false);
     }
     write(

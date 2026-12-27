@@ -65,6 +65,7 @@ pub(super) fn turned(
             cleared: Vec::new(),
             waits: None,
             kept_for_nanos: None,
+            audit: None,
             hop: None,
         },
         instances: vec![InstanceWrite {

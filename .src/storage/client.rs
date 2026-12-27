@@ -525,6 +525,7 @@ mod tests {
             cleared: Vec::new(),
             waits: None,
             kept_for_nanos: None,
+            audit: None,
             hop: None,
         };
         let (taken, durable) = client.hand_on(hand_on).expect("handed on");
@@ -934,6 +935,7 @@ mod tests {
                 cleared: Vec::new(),
                 waits: None,
                 kept_for_nanos: None,
+                audit: None,
                 hop: None,
             };
             assert!(storage.hand_on(hand_on).expect("sent").0);

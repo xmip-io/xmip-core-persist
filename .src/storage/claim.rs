@@ -201,30 +201,40 @@ pub(crate) fn stored<R: Engine>(
         .transpose()
 }
 
+/// What became of a hand-on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Handed {
+    /// Written, in this batch.
+    Now,
+    /// Written before under the same token, its answer lost: nothing more is
+    /// written.
+    Before,
+    /// The claim is not its holder's: nothing is written.
+    Refused,
+}
+
 /// `hand_on` decided in `batch` at `now`: its result, what it made and what
 /// follows written, the places it leaves let go of and the ones it takes
 /// kept, its Message entered in or taken out of a queue's index of failed
 /// Messages, and its claim ended handed on — or kept, where the step waits —
-/// `true`, where the claim is its holder's; `true` and nothing written
-/// where it was handed on already under its token, an answer that was
-/// lost; `false` otherwise. Each Journey it writes is laid out once, over
-/// the one it replaces (`Batch::replaced`).
+/// where the claim is its holder's ([`Handed`]). Each Journey it writes is laid
+/// out once, over the one it replaces (`Batch::replaced`).
 pub(crate) fn hand_on<R: Engine>(
     store: &EncryptedStore<R>,
     batch: &mut Batch<'_>,
     hand_on: HandOn,
     now: i128,
-) -> Result<bool, PersistError> {
+) -> Result<Handed, PersistError> {
     let Some(stored) = stored(store, batch, &hand_on.claim)? else {
-        return Ok(false);
+        return Ok(Handed::Refused);
     };
     let ours = stored.claim.is(&hand_on.claim);
     match stored.standing {
         // Handed on already under this token: an answer that was lost.
-        Standing::HandedOn => return Ok(ours),
-        // Given back, its step not done: nothing to answer for.
-        Standing::Released => return Ok(false),
-        Standing::Held if !ours => return Ok(false),
+        Standing::HandedOn if ours => return Ok(Handed::Before),
+        // Another's, or given back, its step not done: nothing to answer for.
+        Standing::HandedOn | Standing::Released => return Ok(Handed::Refused),
+        Standing::Held if !ours => return Ok(Handed::Refused),
         Standing::Held => {}
     }
     let journey = hand_on.claim.journey;
@@ -272,7 +282,7 @@ pub(crate) fn hand_on<R: Engine>(
         }
         None => end(batch, stored.claim, Standing::HandedOn),
     }
-    Ok(true)
+    Ok(Handed::Now)
 }
 
 /// `record` counted for each holder it names (`super::origin::counted`)

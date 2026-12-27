@@ -34,6 +34,25 @@ use crate::{Engine, PersistError, RecordChange};
 type Kept = (Vec<RecordChange<'static>>, Vec<StreamRecord>);
 
 impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
+    /// Each audit record the keeper has not moved yet, oldest first: what a
+    /// check of a stopped node's audit reads (`runtime::storage::stopped`).
+    ///
+    /// # Errors
+    ///
+    /// Where one cannot be read, or is gone.
+    pub fn waiting_audit(&self, mut each: impl FnMut(AuditEntry)) -> Result<(), PersistError> {
+        let _keeping = self.keeping.locked();
+        for number in sequence(&self.runtime, KEPT)?..sequence(&self.runtime, NEXT)? {
+            each(self.waiting(number)?);
+        }
+        Ok(())
+    }
+
+    fn waiting(&self, number: u64) -> Result<AuditEntry, PersistError> {
+        self.read(AUDIT, &number.to_be_bytes())?
+            .ok_or_else(|| malformed(format!("audit record {number} is gone")))
+    }
+
     /// Move up to `most` audit records, oldest first, each body in chunks
     /// of `chunk` bytes: `keep_audit`.
     pub(super) fn keep(&self, most: u32, chunk: usize) -> Result<u32, PersistError> {
@@ -42,9 +61,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
         let next = sequence(&self.runtime, NEXT)?;
         let mut moved = 0;
         for number in kept..next.min(kept.saturating_add(u64::from(most))) {
-            let mut entry: AuditEntry = self
-                .read(AUDIT, &number.to_be_bytes())?
-                .ok_or_else(|| malformed(format!("audit record {number} is gone")))?;
+            let mut entry = self.waiting(number)?;
             // Kept by its identifier, once, with its index entries: a
             // record already there — this move cut short before, or the
             // same record written twice — is not kept again.

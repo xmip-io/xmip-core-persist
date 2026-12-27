@@ -6,6 +6,7 @@ use codec::cursor::Cursor;
 use codec::form::Form;
 use codec::writer::ByteWriter;
 
+use super::audit_entry::AuditEntry;
 use super::claimed::{read_optional, write_optional};
 use super::failed::Failure;
 use super::hold::Hold;
@@ -61,6 +62,11 @@ pub struct HandOn {
     /// a send — kept as its hop on its Journey in the same write
     /// (`super::hop`); none for a hand-on that is no such step.
     pub hop: Option<Hop>,
+    /// The audit record of the act the step was — a send, sent or failed —
+    /// written in the same write, and once however often it is asked: what
+    /// happened and its record are kept together or not at all (ADR-0070,
+    /// amendment 2026-12-27).
+    pub audit: Option<Box<AuditEntry>>,
 }
 
 /// Where a Message waits for a retry: its queue, and how long from Xmip
@@ -95,6 +101,7 @@ impl Form for HandOn {
             out.u64_be(nanos);
         }
         write_optional(out, self.hop.as_ref());
+        write_optional(out, self.audit.as_deref());
     }
 
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
@@ -123,6 +130,7 @@ impl Form for HandOn {
                 _ => Some(cursor.u64_be()?),
             },
             hop: read_optional(cursor)?,
+            audit: read_optional(cursor)?.map(Box::new),
         })
     }
 }
@@ -189,6 +197,7 @@ mod tests {
                 definition: "BillingHttps".to_string(),
                 port: "Billing".to_string(),
             }),
+            audit: Some(Box::new(crate::fixture::crowd::publication(1..2).audit)),
         };
         assert_eq!(
             HandOn::from_bytes(&hand_on.bytes()).expect("hand-on"),
@@ -197,6 +206,7 @@ mod tests {
         let waits_not = HandOn {
             kept_for_nanos: None,
             hop: None,
+            audit: None,
             failed: None,
             waits: None,
             ..hand_on

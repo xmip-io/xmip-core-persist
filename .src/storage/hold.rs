@@ -417,6 +417,7 @@ mod tests {
             cleared: Vec::new(),
             waits: None,
             kept_for_nanos: None,
+            audit: None,
             hop: None,
         };
         assert!(node.hand_on(retried).expect("handed on").0);

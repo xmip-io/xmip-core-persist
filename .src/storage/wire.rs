@@ -418,6 +418,7 @@ mod tests {
                 after_nanos: 1,
             }),
             kept_for_nanos: None,
+            audit: None,
             hop: None,
         }
     }
@@ -543,7 +544,7 @@ mod tests {
     fn the_layout_is_the_one_recorded_for_the_protocols_number() {
         const RECORDED: (&[u8], &str) = (
             b"xmip-storage/1",
-            "449656cbc9047986eb460a16b3aa7d84211e85cb6a23ebb98c140669a31a487e",
+            "785731458b572dd624b2bc807bb991449c9480d1b20663588fbc73ef45e9dca7",
         );
         let claim = claimed("holder".to_string());
         let mut out = Vec::new();

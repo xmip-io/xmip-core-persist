@@ -334,6 +334,7 @@ mod tests {
             cleared: Vec::new(),
             waits: None,
             kept_for_nanos: None,
+            audit: None,
             hop: None,
         };
         assert!(!node.hand_on(late).expect("hand-on").0);
@@ -397,6 +398,7 @@ mod tests {
             cleared: Vec::new(),
             waits: None,
             kept_for_nanos: Some(300_000_000_000),
+            audit: None,
             hop: None,
         };
         assert!(node.hand_on(kept).expect("kept to its due time").0);
@@ -439,6 +441,7 @@ mod tests {
             cleared: Vec::new(),
             waits: None,
             kept_for_nanos: None,
+            audit: None,
             hop: None,
         };
         let (taken, durable) = node.hand_on(hand_on.clone()).expect("handed on");
@@ -1084,6 +1087,7 @@ mod tests {
             cleared: Vec::new(),
             waits: None,
             kept_for_nanos: None,
+            audit: None,
             hop: None,
         }
     }
@@ -1273,6 +1277,7 @@ mod tests {
             cleared: Vec::new(),
             waits: None,
             kept_for_nanos: None,
+            audit: None,
             hop: None,
         };
         assert!(!node.hand_on(hand_on).expect("hand-on").0, "only released");
