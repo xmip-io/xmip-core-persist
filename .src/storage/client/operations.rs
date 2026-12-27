@@ -97,6 +97,13 @@ impl XmipStorage for StorageClient {
         Ok((answer, Durable::kept()))
     }
 
+    fn publish_inputs(
+        &self,
+        inputs: Vec<crate::storage::BatchInput>,
+    ) -> Result<(Vec<Claim>, Durable)> {
+        self.published(&Request::PublishInputs(inputs))
+    }
+
     fn publish_batch(
         &self,
         parent: MessageId,

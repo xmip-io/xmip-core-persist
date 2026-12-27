@@ -69,7 +69,9 @@ mod membership;
 mod monotonic_clock;
 mod origin;
 mod source;
-pub use source::{PRIVATE_IDLE, ReceiptPolicy, ReceiveInput, ReceiveStreams, SourceWrite};
+pub use source::{
+    BatchInput, PRIVATE_IDLE, ReceiptPolicy, ReceiveInput, ReceiveStreams, SourceWrite,
+};
 mod publication;
 mod query;
 mod queue;
@@ -270,6 +272,23 @@ pub trait XmipStorage: AdministrationStorage {
     ) -> Result<(Option<Vec<Claim>>, Durable), PersistError> {
         Err(PersistError::Failed {
             reason: "atomic source receipts unsupported".into(),
+        })
+    }
+
+    /// Every input of a batch its far end sends again whole, published in
+    /// one write or not at all, in the order given. Asked again after a lost
+    /// answer, it writes nothing and answers the claims its node still
+    /// holds, as one Publication does ([`XmipStorage::publish`]).
+    ///
+    /// # Errors
+    /// No input, one that cannot be published, or a failed write: nothing of
+    /// any is written then.
+    fn publish_inputs(
+        &self,
+        _inputs: Vec<BatchInput>,
+    ) -> Result<(Vec<Claim>, Durable), PersistError> {
+        Err(PersistError::Failed {
+            reason: "a batch published in one write is unsupported".into(),
         })
     }
 

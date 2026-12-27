@@ -1,6 +1,6 @@
 //! A source key and content digest precede the usual publication fields.
 use super::{Request, late};
-use crate::storage::{Publication, SourceWrite, stream::read_digest};
+use crate::storage::{BatchInput, Publication, SourceWrite, stream::read_digest};
 use crate::storage::{ReceiveInput, StreamChunk, StreamRecord};
 use codec::{cursor::Cursor, field, form::Form, writer::ByteWriter};
 use xcore::{MessageId, StreamId};
@@ -94,6 +94,39 @@ pub(super) fn read(tag: u8, cursor: &mut Cursor<'_>) -> codec::Result<Request> {
         input,
         Box::new(write),
     ))
+}
+
+/// The number of a batch published whole: how many inputs, then each as the
+/// decision it would be alone.
+pub(super) const BATCH: u8 = 89;
+
+pub(super) fn write_batch(out: &mut Vec<u8>, inputs: &[BatchInput]) {
+    out.byte(BATCH);
+    out.how_many(inputs.len());
+    for one in inputs {
+        write(out, None, &one.digest, Some(&one.streams), &one.write);
+    }
+}
+
+pub(super) fn read_batch(cursor: &mut Cursor<'_>) -> codec::Result<Request> {
+    let count = cursor.how_many()?;
+    let mut inputs = Vec::new();
+    for _ in 0..count {
+        let tag = cursor.byte()?;
+        match read(tag, cursor)? {
+            Request::PublishSource(None, digest, Some(streams), write) => inputs.push(BatchInput {
+                digest,
+                streams,
+                write: *write,
+            }),
+            _ => {
+                return Err(codec::CodecError::new(
+                    "an input of a batch says no more than its Streams",
+                ));
+            }
+        }
+    }
+    Ok(Request::PublishInputs(inputs))
 }
 
 pub(super) fn append(out: &mut Vec<u8>, input: &ReceiveInput) {

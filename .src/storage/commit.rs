@@ -472,6 +472,7 @@ impl<R: Engine> Writer<R> {
             Op::PublishRecords(parent, children, streams) => {
                 self.publish_batch(parent, children, Some(streams), now, batch)
             }
+            Op::PublishInputs(inputs) => self.receive_batch(batch, now, inputs),
             Op::PublishSource(source, digest, input, asked) => {
                 self.receive_once(batch, now, source, digest, input, *asked)
             }

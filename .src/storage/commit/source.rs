@@ -1,9 +1,31 @@
 //! A broker record and its first Publication share one atomic Ledger decision.
 use super::{Batch, Done, Op, PUBLICATION, Writer};
-use crate::storage::SourceWrite;
+use crate::storage::{BatchInput, SourceWrite};
 use crate::{Engine, PersistError};
 
 impl<R: Engine> Writer<R> {
+    /// Every one of `inputs` decided in the one operation, whose stage is
+    /// dropped whole where any is refused (`super::batch`).
+    pub(super) fn receive_batch(
+        &mut self,
+        batch: &mut Batch<'_>,
+        now: i128,
+        inputs: Vec<BatchInput>,
+    ) -> Result<Done, PersistError> {
+        if inputs.is_empty() {
+            return Err(super::malformed("a batch holds no input to publish"));
+        }
+        let mut claims = Vec::new();
+        for one in inputs {
+            let streams = Some(one.streams);
+            match self.receive_once(batch, now, None, one.digest, streams, one.write)? {
+                Done::Claims(held) => claims.extend(held),
+                _ => return Err(super::malformed("an input of a batch was received before")),
+            }
+        }
+        Ok(Done::Claims(claims))
+    }
+
     pub(super) fn receive_once(
         &mut self,
         batch: &mut Batch<'_>,
@@ -141,3 +163,6 @@ fn ordinal(bytes: &[u8]) -> Result<Ordinal<'_>, PersistError> {
     }
     Ok((first.len(), first, second.len(), second))
 }
+
+#[cfg(test)]
+mod tests;

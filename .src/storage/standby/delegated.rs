@@ -88,6 +88,13 @@ impl XmipStorage for Delegated {
             .publish_source(source, digest, input, publication)
     }
 
+    fn publish_inputs(
+        &self,
+        inputs: Vec<crate::storage::BatchInput>,
+    ) -> Result<(Vec<Claim>, Durable)> {
+        self.now()?.storage.publish_inputs(inputs)
+    }
+
     fn publish_batch(
         &self,
         parent: MessageId,

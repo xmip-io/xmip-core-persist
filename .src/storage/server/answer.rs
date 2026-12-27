@@ -156,6 +156,9 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
         Request::PublishBatch(parent, children) => storage
             .publish_batch(parent, children)
             .and_then(|(held, durable)| durable.wait().map(|()| Answer::Claims(held))),
+        Request::PublishInputs(inputs) => storage
+            .publish_inputs(inputs)
+            .and_then(|(held, durable)| durable.wait().map(|()| Answer::Claims(held))),
         Request::PublishSource(source, digest, input, publication) => storage
             .publish_source(source, digest, input, *publication)
             .and_then(|(held, durable)| {

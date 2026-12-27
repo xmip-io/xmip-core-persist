@@ -81,6 +81,7 @@ pub(crate) enum Request {
         Option<crate::storage::ReceiveStreams>,
         Box<crate::storage::SourceWrite>,
     ),
+    PublishInputs(Vec<crate::storage::BatchInput>),
     PublishBatch(MessageId, Vec<Publication>),
     PublishRecords(MessageId, Vec<Publication>, Vec<u128>),
     StageRecord(MessageId, StreamChunk),
@@ -279,6 +280,7 @@ impl Form for Request {
             Self::PublishSource(source, digest, input, publication) => {
                 source::write(out, source.as_ref(), digest, input.as_ref(), publication);
             }
+            Self::PublishInputs(inputs) => source::write_batch(out, inputs),
             Self::Publish(publication) => {
                 out.byte(17);
                 publication.write(out);
@@ -321,6 +323,7 @@ impl Form for Request {
             84 => Self::ReadCheckpoint(super::stream::read_digest(cursor)?),
             tag @ 79..=83 => source::input(tag, cursor)?,
             tag @ (75..=78 | 85..=88) => source::read(tag, cursor)?,
+            source::BATCH => source::read_batch(cursor)?,
             71 => Self::HasPublication(MessageId::new(cursor.u128_be()?)),
             4 => Self::ReadMessage(MessageId::new(cursor.u128_be()?)),
             5 => Self::WriteJourney(JourneyRecord::read(cursor)?),
@@ -454,6 +457,16 @@ mod tests {
                 }),
                 Box::new(crate::storage::SourceWrite::Seal(MessageId::new(1), 5)),
             ),
+            Request::PublishInputs(vec![crate::storage::BatchInput {
+                digest: [8; 32],
+                streams: crate::storage::ReceiveStreams {
+                    original: StreamId::new(1),
+                    converted: None,
+                    received: None,
+                    checkpoint: None,
+                },
+                write: crate::storage::SourceWrite::Seal(MessageId::new(1), 5),
+            }]),
             Request::KeepAudit(64, 4096),
             Request::TurnSummary(claim.holder.clone(), None),
             Request::TurnSummary(claim.holder.clone(), Some(u128::MAX)),
@@ -544,7 +557,7 @@ mod tests {
     fn the_layout_is_the_one_recorded_for_the_protocols_number() {
         const RECORDED: (&[u8], &str) = (
             b"xmip-storage/1",
-            "785731458b572dd624b2bc807bb991449c9480d1b20663588fbc73ef45e9dca7",
+            "cb1ac28dbe1f256ce74a0c03912274192fc8a7c8a9ffd48f282a41f8fc92c15c",
         );
         let claim = claimed("holder".to_string());
         let mut out = Vec::new();

@@ -83,6 +83,17 @@ impl SourceWrite {
     }
 }
 
+/// One input of a batch its far end sends again whole
+/// (`XmipStorage::publish_inputs`): one with no record its broker assigned,
+/// which would be known when it returns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BatchInput {
+    /// Of the original.
+    pub digest: [u8; 32],
+    pub streams: ReceiveStreams,
+    pub write: SourceWrite,
+}
+
 impl From<Publication> for SourceWrite {
     fn from(value: Publication) -> Self {
         Self::One(Box::new(value))

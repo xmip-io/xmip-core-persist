@@ -102,6 +102,13 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
         }
     }
 
+    fn publish_inputs(
+        &self,
+        inputs: Vec<crate::storage::BatchInput>,
+    ) -> Result<(Vec<Claim>, Durable), PersistError> {
+        self.held_ahead(Op::PublishInputs(inputs))
+    }
+
     fn publish_batch(
         &self,
         parent: MessageId,

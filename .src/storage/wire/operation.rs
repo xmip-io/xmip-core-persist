@@ -57,7 +57,9 @@ impl Request {
             Self::ReleasePage => ("write", "release-page"),
             Self::RenewRecords(..) => ("write", "renew-records"),
             Self::DiscardRecord(..) => ("write", "discard-record"),
-            Self::PublishBatch(..) | Self::PublishRecords(..) => ("write", "publish-batch"),
+            Self::PublishBatch(..) | Self::PublishRecords(..) | Self::PublishInputs(_) => {
+                ("write", "publish-batch")
+            }
             Self::ReadHeld(..) => ("read", "read_held"),
             Self::ReadHead(..) => ("read", "read_head"),
             Self::ReadHeads(..) => ("read", "read_heads"),

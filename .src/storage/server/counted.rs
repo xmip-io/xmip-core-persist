@@ -40,6 +40,7 @@ impl Asked {
         match request {
             Request::Publish(_)
             | Request::PublishSource(..)
+            | Request::PublishInputs(_)
             | Request::PublishBatch(..)
             | Request::PublishRecords(..) => Self::Publish,
             Request::Turn(_) => Self::Turn,

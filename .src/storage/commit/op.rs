@@ -37,6 +37,7 @@ pub(crate) enum Op {
         Option<crate::storage::ReceiveStreams>,
         Box<crate::storage::SourceWrite>,
     ),
+    PublishInputs(Vec<crate::storage::BatchInput>),
     PublishBatch(xcore::MessageId, Vec<Publication>),
     PublishRecords(xcore::MessageId, Vec<Publication>, Vec<u128>),
     StageRecord(xcore::MessageId, super::super::record::StreamChunk),
