@@ -76,7 +76,7 @@ pub(crate) enum Request {
     Publish(Box<Publication>),
     ReceiveInput(crate::storage::ReceiveInput),
     PublishSource(
-        Option<[u8; 32]>,
+        Option<crate::storage::Receipt>,
         [u8; 32],
         Option<crate::storage::ReceiveStreams>,
         Box<crate::storage::SourceWrite>,
@@ -447,7 +447,10 @@ mod tests {
             Request::ReadChunk(StreamId::new(1), 2),
             Request::ReadCheckpoint([9; 32]),
             Request::PublishSource(
-                Some([7; 32]),
+                Some(crate::storage::Receipt {
+                    source: [7; 32],
+                    kept: Duration::from_hours(24),
+                }),
                 [8; 32],
                 Some(crate::storage::ReceiveStreams {
                     original: StreamId::new(1),
@@ -557,7 +560,7 @@ mod tests {
     fn the_layout_is_the_one_recorded_for_the_protocols_number() {
         const RECORDED: (&[u8], &str) = (
             b"xmip-storage/1",
-            "cb1ac28dbe1f256ce74a0c03912274192fc8a7c8a9ffd48f282a41f8fc92c15c",
+            "d4ac95626973e6951cb12d07498eba70fa174e5b5f1ec117500c010256f0c208",
         );
         let claim = claimed("holder".to_string());
         let mut out = Vec::new();

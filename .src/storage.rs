@@ -69,9 +69,7 @@ mod membership;
 mod monotonic_clock;
 mod origin;
 mod source;
-pub use source::{
-    BatchInput, PRIVATE_IDLE, ReceiptPolicy, ReceiveInput, ReceiveStreams, SourceWrite,
-};
+pub use source::{BatchInput, PRIVATE_IDLE, Receipt, ReceiveInput, ReceiveStreams, SourceWrite};
 mod publication;
 mod query;
 mod queue;
@@ -168,7 +166,7 @@ pub trait XmipStorage: AdministrationStorage {
     /// Stage a Receive or discard one page of its private chunks.
     /// True means another discard page remains.
     /// # Errors
-    /// An unsupported store, exhausted receipt capacity or failed write.
+    /// An unsupported store or a failed write.
     fn receive_input(&self, _input: ReceiveInput) -> Result<bool, PersistError> {
         Err(PersistError::Failed {
             reason: "private Receive staging unsupported".into(),
@@ -265,7 +263,7 @@ pub trait XmipStorage: AdministrationStorage {
     /// Unsupported stores, a changed payload or a failed commit leave the input unacknowledged.
     fn publish_source(
         &self,
-        _source: Option<[u8; 32]>,
+        _source: Option<Receipt>,
         _digest: [u8; 32],
         _input: Option<ReceiveStreams>,
         _publication: SourceWrite,

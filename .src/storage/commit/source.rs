@@ -1,4 +1,5 @@
 //! A broker record and its first Publication share one atomic Ledger decision.
+use super::retention::receipt_key;
 use super::{Batch, Done, Op, PUBLICATION, Writer};
 use crate::storage::{BatchInput, SourceWrite};
 use crate::{Engine, PersistError};
@@ -30,7 +31,7 @@ impl<R: Engine> Writer<R> {
         &mut self,
         batch: &mut Batch<'_>,
         now: i128,
-        source: Option<[u8; 32]>,
+        receipt: Option<crate::storage::Receipt>,
         digest: [u8; 32],
         input: Option<crate::storage::ReceiveStreams>,
         asked: SourceWrite,
@@ -50,9 +51,9 @@ impl<R: Engine> Writer<R> {
             batch.put(PUBLICATION, key.clone(), Some(published));
             return Ok(Done::Written);
         }
-        let mut receipt = None;
-        let fresh = if let Some(source) = source {
-            let key = [b"receive/v1/".as_slice(), &source].concat();
+        let mut known = None;
+        let fresh = if let Some(receipt) = receipt {
+            let key = receipt_key(&receipt.source);
             if let Some(original) = batch.read(&self.store, PUBLICATION, &key)? {
                 if original.len() != 48 || original[..32] != digest {
                     return Err(PersistError::Failed {
@@ -65,11 +66,11 @@ impl<R: Engine> Writer<R> {
                     batch.put(PUBLICATION, key, Some(original));
                     return Ok(Done::Written);
                 }
-                receipt = Some((key, original));
+                known = Some((key, original));
                 false
             } else {
-                self.reserve_receipt(batch, source)?;
-                receipt = Some((key, [digest.as_slice(), &id].concat()));
+                self.keep_receipt(batch, &receipt)?;
+                known = Some((key, [digest.as_slice(), &id].concat()));
                 true
             }
         } else {
@@ -84,7 +85,7 @@ impl<R: Engine> Writer<R> {
         if fresh && let Some(streams) = input {
             if let Some((key, position)) = streams.checkpoint.as_deref() {
                 let key = crate::storage::source::checkpoint_key(key);
-                if source.is_none() || position.is_empty() || position.len() > 129 {
+                if known.is_none() || position.is_empty() || position.len() > 129 {
                     return Err(super::malformed("invalid ordered source position"));
                 }
                 let previous = batch.read(&self.store, PUBLICATION, &key)?;
@@ -135,7 +136,7 @@ impl<R: Engine> Writer<R> {
             Done::Written => Done::Claims(Vec::new()),
             other => other,
         };
-        if let Some((key, value)) = receipt {
+        if let Some((key, value)) = known {
             batch.put(PUBLICATION, key, Some(value));
         }
         if let Some(key) = received {

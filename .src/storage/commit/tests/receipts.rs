@@ -1,124 +1,114 @@
-//! Admission, recovery and expiry share the durable writer.
+//! A receipt's time, recovery and retirement share the durable writer.
 use super::*;
-use crate::storage::ReceiptPolicy;
+use crate::storage::Receipt;
 use xcore::clock::Stepped;
 
-fn ask(source: u8, id: u128) -> Op {
+/// `source` publishing the Message `id`, its receipt kept for `kept`.
+fn ask(source: u8, id: u128, kept: Duration) -> Op {
     let mut publication = crate::fixture::crowd::publication(1..2);
     publication.message.message = xcore::MessageId::new(id);
+    let source = [source; 32];
     Op::PublishSource(
-        Some([source; 32]),
+        Some(Receipt { source, kept }),
         [1; 32],
         None,
         Box::new(publication.into()),
     )
 }
 
+const MINUTE: Duration = Duration::from_mins(1);
+
 #[test]
-fn full_survives_restart_without_expiry_and_still_recognizes_replays() {
+fn a_receipt_survives_a_restart_and_ends_at_its_time() {
     let (memory, hooks, keys) = (Arc::default(), Arc::default(), keys());
     let clock = Arc::new(Stepped::at(1_000));
-    let open = || {
-        let (writer, _) = writer_at(&memory, &hooks, &keys, Arc::clone(&clock) as Arc<dyn Clock>);
-        writer
-            .receipts
-            .set(ReceiptPolicy {
-                limit: 1,
-                window: None,
-            })
-            .expect("policy");
-        writer
-    };
+    let open = || writer_at(&memory, &hooks, &keys, Arc::clone(&clock) as Arc<dyn Clock>).0;
     let first = open();
-    assert!(matches!(first.submit(ask(1, 1)), Ok(Done::Claims(_))));
+    assert!(matches!(
+        first.submit(ask(1, 1, MINUTE)),
+        Ok(Done::Claims(_))
+    ));
     drop(first);
-    clock.pass(Duration::from_hours(8760));
+    clock.pass(MINUTE.saturating_sub(Duration::from_nanos(1)));
     let again = open();
     again.submit(Op::Maintenance).expect("maintenance");
     assert!(
-        again
-            .submit(ask(2, 2))
-            .is_err_and(|e| e.to_string().contains("receipt limit"))
+        matches!(again.submit(ask(1, 2, MINUTE)), Ok(Done::Written)),
+        "a nanosecond short, and still known"
     );
-    assert!(matches!(again.submit(ask(1, 3)), Ok(Done::Written)));
-    assert!(again.submit(ask(2, 4)).is_err());
-}
-
-#[test]
-fn only_an_explicit_window_recycles_a_slot_at_its_boundary() {
-    let (memory, hooks, keys) = (Arc::default(), Arc::default(), keys());
-    let clock = Arc::new(Stepped::at(1_000));
-    let open = || {
-        let (writer, _) = writer_at(&memory, &hooks, &keys, Arc::clone(&clock) as Arc<dyn Clock>);
-        writer
-            .receipts
-            .set(ReceiptPolicy {
-                limit: 1,
-                window: Some(Duration::from_secs(60)),
-            })
-            .expect("policy");
-        writer
-    };
-    let first = open();
-    first.submit(ask(1, 1)).expect("first");
-    drop(first);
-    let again = open();
-    clock.pass(Duration::from_secs(59));
-    assert!(again.submit(ask(2, 2)).is_err());
-    assert!(matches!(again.submit(ask(1, 3)), Ok(Done::Written)));
-    clock.pass(Duration::from_secs(1));
-    assert!(matches!(again.submit(ask(2, 4)), Ok(Done::Claims(_))));
-    assert!(again.submit(ask(1, 5)).is_err());
-    assert!(matches!(again.submit(ask(2, 6)), Ok(Done::Written)));
-}
-
-#[test]
-fn an_incomplete_seal_consumes_no_slot_and_racing_sources_share_the_limit() {
-    let (writer, _) = writer(&Arc::default(), &Arc::default(), &keys());
-    writer
-        .receipts
-        .set(ReceiptPolicy {
-            limit: 1,
-            window: None,
-        })
-        .expect("policy");
-    let incomplete = crate::storage::SourceWrite::Seal(xcore::MessageId::new(1), 2);
+    clock.pass(Duration::from_nanos(1));
+    again.submit(Op::Maintenance).expect("maintenance");
     assert!(
-        writer
-            .submit(Op::PublishSource(
-                Some([0; 32]),
-                [1; 32],
-                None,
-                Box::new(incomplete)
-            ))
-            .is_err()
+        matches!(again.submit(ask(1, 3, MINUTE)), Ok(Done::Claims(_))),
+        "a repeat does not lengthen it"
     );
-    let ready = std::sync::Barrier::new(8);
-    std::thread::scope(|scope| {
-        let contenders: Vec<_> = (1_u8..=8)
-            .map(|id| {
-                let ready = &ready;
-                let writer = &writer;
-                scope.spawn(move || {
-                    ready.wait();
-                    match writer.submit(ask(id, u128::from(id))) {
-                        Ok(Done::Claims(_)) => Some(id),
-                        Err(why) if why.to_string().contains("receipt limit") => None,
-                        _ => panic!("unexpected admission result"),
-                    }
-                })
+}
+
+#[test]
+fn receipts_kept_for_unlike_times_never_wait_on_each_other() {
+    let clock = Arc::new(Stepped::at(1_000));
+    let told = Arc::clone(&clock) as Arc<dyn Clock>;
+    let (writer, _) = writer_at(&Arc::default(), &Arc::default(), &keys(), told);
+    writer.submit(ask(1, 1, MINUTE * 60)).expect("an hour");
+    writer.submit(ask(2, 2, MINUTE)).expect("a minute");
+    clock.pass(MINUTE);
+    writer.submit(Op::Maintenance).expect("maintenance");
+    assert!(matches!(
+        writer.submit(ask(2, 3, MINUTE)),
+        Ok(Done::Claims(_))
+    ));
+    assert!(matches!(
+        writer.submit(ask(1, 4, MINUTE * 60)),
+        Ok(Done::Written)
+    ));
+}
+
+#[test]
+fn each_publication_retires_more_than_it_adds() {
+    let clock = Arc::new(Stepped::at(1_000));
+    let told = Arc::clone(&clock) as Arc<dyn Clock>;
+    let (writer, store) = writer_at(&Arc::default(), &Arc::default(), &keys(), told);
+    let kept = |sources: std::ops::RangeInclusive<u8>| {
+        sources
+            .filter(|source| {
+                let key = super::super::retention::receipt_key(&[*source; 32]);
+                store
+                    .get(super::super::PUBLICATION, &key)
+                    .expect("read")
+                    .is_some()
             })
-            .collect();
-        let admitted: Vec<_> = contenders
-            .into_iter()
-            .filter_map(|task| task.join().expect("receiver"))
-            .collect();
-        assert_eq!(admitted.len(), 1);
-        assert!(matches!(
-            writer.submit(ask(admitted[0], 10)),
-            Ok(Done::Written)
-        ));
-    });
+            .count()
+    };
+    for source in 1..=6 {
+        writer
+            .submit(ask(source, source.into(), MINUTE))
+            .expect("published");
+    }
+    assert_eq!(kept(1..=6), 6);
+    clock.pass(MINUTE);
+    for (source, left) in [(7, 4), (8, 2), (9, 0)] {
+        writer
+            .submit(ask(source, source.into(), MINUTE))
+            .expect("published");
+        assert_eq!(kept(1..=6), left);
+    }
+    assert_eq!(kept(7..=9), 3);
+}
+
+#[test]
+fn an_incomplete_seal_leaves_no_receipt() {
+    let (writer, _) = writer(&Arc::default(), &Arc::default(), &keys());
+    let incomplete = crate::storage::SourceWrite::Seal(xcore::MessageId::new(1), 2);
+    let receipt = Receipt {
+        source: [1; 32],
+        kept: MINUTE,
+    };
+    let sealed = Op::PublishSource(Some(receipt), [1; 32], None, Box::new(incomplete));
+    assert!(writer.submit(sealed).is_err());
+    assert!(matches!(
+        writer.submit(ask(1, 2, MINUTE)),
+        Ok(Done::Claims(_))
+    ));
 }
 
 #[test]

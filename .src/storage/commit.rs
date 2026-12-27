@@ -86,7 +86,6 @@ const GROUP: usize = 1024;
 
 /// The one writer, and the writes waiting for its next batch.
 pub(crate) struct Committer {
-    pub(super) receipts: Arc<std::sync::OnceLock<super::ReceiptPolicy>>,
     waiting: Waiting,
     pub(super) admission: Option<(Arc<super::standby::Copies>, u64)>,
     /// Each sequence's head a batch under way moved, with when it is
@@ -112,7 +111,6 @@ impl Committer {
         let moving = Arc::new(Moving::default());
         let writer = Writer::start(store, told, (most, Arc::clone(&moving)))?;
         Ok(Self {
-            receipts: Arc::clone(&writer.receipts),
             waiting: Waiting::new(Box::new(writer)),
             admission: None,
             moving,
@@ -160,7 +158,6 @@ impl Committer {
 }
 
 struct Writer<R> {
-    receipts: Arc<std::sync::OnceLock<super::ReceiptPolicy>>,
     store: Arc<EncryptedStore<R>>,
     clock: Arc<dyn Clock>,
     opening: claim::Opening,
@@ -234,7 +231,6 @@ impl<R: Engine> Writer<R> {
         R: 'static,
     {
         Ok(Self {
-            receipts: Arc::default(),
             next: sequence(&store, NEXT)?,
             syncer: Syncer::start(Arc::clone(&store))?,
             store,
@@ -264,20 +260,6 @@ impl<R: Engine> Writer<R> {
         let mut batch = Batch::over(row::nanos(now), std::mem::take(&mut self.kept));
         let mut decided = Vec::with_capacity(group.len());
         for (op, reply) in group {
-            if matches!(
-                op,
-                Op::PublishSource(Some(_), ..)
-                    | Op::Maintenance
-                    | Op::ReceiveInput(crate::storage::ReceiveInput::Append(
-                        crate::storage::StreamChunk { index: 0, .. },
-                        _,
-                        Some(_)
-                    ))
-            ) && let Err(why) = self.expire_receipt(&mut batch)
-            {
-                decided.push((reply, Err(why)));
-                continue;
-            }
             // Each operation decided on a stage of its own: all of it
             // taken into the batch, or none of it.
             let next = self.next;
@@ -461,7 +443,11 @@ impl<R: Engine> Writer<R> {
             Op::Seal(parent, count) => self.seal(batch, parent, count),
             Op::PrepareChunk(piece, end) => self.prepare_chunk(batch, &piece, end, false),
             Op::ReceiveInput(input) => self.receive_input(batch, input),
-            Op::ReleasePage | Op::Maintenance => self.release_page(batch, now, None),
+            Op::ReleasePage => self.release_page(batch, now, None),
+            Op::Maintenance => {
+                self.retire_receipts(batch)?;
+                self.release_page(batch, now, None)
+            }
             Op::HasPublication(id) => self.has_publication(batch, id),
             Op::ReleaseThrough(parent) => self.release_page(batch, now, Some(parent)),
             Op::RenewRecords(parent) => staging::renew(&self.store, batch, parent),

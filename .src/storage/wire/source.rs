@@ -1,13 +1,15 @@
-//! A source key and content digest precede the usual publication fields.
+//! A source's receipt and content digest precede the usual publication fields.
 use super::{Request, late};
+use crate::storage::row::span_nanos;
 use crate::storage::{BatchInput, Publication, SourceWrite, stream::read_digest};
-use crate::storage::{ReceiveInput, StreamChunk, StreamRecord};
+use crate::storage::{Receipt, ReceiveInput, StreamChunk, StreamRecord};
 use codec::{cursor::Cursor, field, form::Form, writer::ByteWriter};
+use std::time::Duration;
 use xcore::{MessageId, StreamId};
 
 pub(super) fn write(
     out: &mut Vec<u8>,
-    key: Option<&[u8; 32]>,
+    receipt: Option<&Receipt>,
     digest: &[u8; 32],
     input: Option<&crate::storage::ReceiveStreams>,
     write: &SourceWrite,
@@ -22,7 +24,10 @@ pub(super) fn write(
                 SourceWrite::Seal(..) => 78,
             },
     );
-    field::optional(out, key, |out, k| out.extend_from_slice(k));
+    field::optional(out, receipt, |out, receipt| {
+        out.extend_from_slice(&receipt.source);
+        out.u64_be(span_nanos(receipt.kept));
+    });
     out.extend_from_slice(digest);
     field::optional(out, input, |out, streams| {
         if let Some((key, position)) = streams.checkpoint.as_deref() {
@@ -58,7 +63,12 @@ pub(super) fn write(
 }
 
 pub(super) fn read(tag: u8, cursor: &mut Cursor<'_>) -> codec::Result<Request> {
-    let source = field::read_optional(cursor, read_digest)?;
+    let source = field::read_optional(cursor, |c| {
+        Ok(Receipt {
+            source: read_digest(c)?,
+            kept: Duration::from_nanos(c.u64_be()?),
+        })
+    })?;
     let digest = read_digest(cursor)?;
     let input = field::read_optional(cursor, |c| {
         Ok(crate::storage::ReceiveStreams {
@@ -131,11 +141,10 @@ pub(super) fn read_batch(cursor: &mut Cursor<'_>) -> codec::Result<Request> {
 
 pub(super) fn append(out: &mut Vec<u8>, input: &ReceiveInput) {
     match input {
-        ReceiveInput::Append(piece, end, key) => {
+        ReceiveInput::Append(piece, end) => {
             out.byte(79);
             piece.write(out);
             field::optional(out, end.as_ref(), |out, record| record.write(out));
-            field::optional(out, key.as_ref(), |out, key| out.extend_from_slice(key));
         }
         ReceiveInput::Renew(original, converted) => {
             out.byte(83);
@@ -166,7 +175,6 @@ pub(super) fn input(tag: u8, cursor: &mut Cursor<'_>) -> codec::Result<Request> 
         ReceiveInput::Append(
             StreamChunk::read(cursor)?,
             field::read_optional(cursor, StreamRecord::read)?,
-            field::read_optional(cursor, read_digest)?,
         )
     } else if tag == 83 {
         ReceiveInput::Renew(

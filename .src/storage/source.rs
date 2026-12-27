@@ -28,9 +28,8 @@ pub struct ReceiveStreams {
 /// One bounded step in the lifetime of a Receive Stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReceiveInput {
-    /// Append a chunk. Supply a scoped source on the first chunk only
-    /// when transport authentication settles the accountable Party.
-    Append(StreamChunk, Option<super::StreamRecord>, Option<[u8; 32]>),
+    /// Append a chunk, and with the last one the Stream's record.
+    Append(StreamChunk, Option<super::StreamRecord>),
     /// Remove one page of an unpublished attempt. Published Streams are protected.
     Discard(xcore::StreamId),
     /// Refresh the private originals and prepared input on processing progress.
@@ -44,22 +43,13 @@ pub enum ReceiveInput {
 /// Shared idle allowance for abandoned private Ledger data.
 pub const PRIVATE_IDLE: std::time::Duration = std::time::Duration::from_secs(300);
 
-/// Admission and minimum replay protection for one Ledger.
+/// What makes a record its source sends again known: the record's key,
+/// scoped to its Location, and how long the Location keeps it, at least
+/// (`receive_locations.limits`, `receipts_kept`; open problem 698).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ReceiptPolicy {
-    /// Maximum number of indexed source records.
-    pub limit: usize,
-    /// Absent means receipts never expire.
-    pub window: Option<std::time::Duration>,
-}
-
-impl ReceiptPolicy {
-    /// One million entries use 88 MB for the two fixed-width values per
-    /// receipt, before keys, database overhead and encryption.
-    pub const DEFAULT: Self = Self {
-        limit: 1_000_000,
-        window: None,
-    };
+pub struct Receipt {
+    pub source: [u8; 32],
+    pub kept: std::time::Duration,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

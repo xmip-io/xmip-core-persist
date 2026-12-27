@@ -44,6 +44,12 @@ fn writer_at(
     (committer, store)
 }
 
+/// The receipt of `source`, kept for a day.
+fn receipt(source: [u8; 32]) -> crate::storage::Receipt {
+    let kept = Duration::from_hours(24);
+    crate::storage::Receipt { source, kept }
+}
+
 #[test]
 fn a_new_writer_reclaims_a_private_stream_after_its_worker_disappears() {
     use crate::storage::StreamChunk;
@@ -158,7 +164,7 @@ fn racing_receivers_publish_a_record_only_once() {
                     let mut publication = crate::fixture::crowd::publication(1..2);
                     publication.message.message = xcore::MessageId::new(id);
                     let op = Op::PublishSource(
-                        Some([9; 32]),
+                        Some(receipt([9; 32])),
                         [1; 32],
                         None,
                         Box::new(publication.into()),
@@ -187,7 +193,7 @@ fn source_receipts_survive_reopen_and_distinguish_retries_from_conflicts() {
         let mut publication = crate::fixture::crowd::publication(1..2);
         publication.message.message = xcore::MessageId::new(id);
         Op::PublishSource(
-            Some([9; 32]),
+            Some(receipt([9; 32])),
             [hash; 32],
             None,
             Box::new(publication.into()),

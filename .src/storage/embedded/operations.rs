@@ -88,7 +88,7 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
 
     fn publish_source(
         &self,
-        source: Option<[u8; 32]>,
+        source: Option<crate::storage::Receipt>,
         digest: [u8; 32],
         input: Option<crate::storage::ReceiveStreams>,
         publication: crate::storage::SourceWrite,

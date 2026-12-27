@@ -57,12 +57,7 @@ impl<R: Engine> Writer<R> {
     ) -> Result<Done, PersistError> {
         use crate::storage::ReceiveInput;
         match input {
-            ReceiveInput::Append(piece, end, source) => {
-                if piece.index == 0
-                    && let Some(key) = source
-                {
-                    self.check_input(batch, &key)?;
-                }
+            ReceiveInput::Append(piece, end) => {
                 self.prepare_chunk(batch, &piece, end, true)?;
                 Ok(Done::Yes(false))
             }

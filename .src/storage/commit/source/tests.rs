@@ -27,7 +27,7 @@ fn input(storage: &dyn XmipStorage, id: u128) -> BatchInput {
         written_unix_nanos: 0,
     };
     storage
-        .receive_input(ReceiveInput::Append(piece, Some(end), None))
+        .receive_input(ReceiveInput::Append(piece, Some(end)))
         .expect("received");
     let mut publication = publication(id..id + 1);
     publication.message.message = MessageId::new(1000 + id);

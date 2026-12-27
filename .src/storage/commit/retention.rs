@@ -1,41 +1,64 @@
-//! A FIFO of source keys in the same encrypted Ledger as the receipts.
-//! Admission stages the slot and counter with the Publication. A failed
-//! publication consumes neither. Reclamation is independent of admission,
-//! so lowering the limit can drain old slots even while new work waits.
+//! How long a receipt is kept: a queue of source keys for each length of
+//! time a Receive Location keeps its own (`receive_locations.limits`,
+//! `receipts_kept`; open problem 698), in the same encrypted Ledger as the
+//! receipts. All in one queue are kept as long, so its first is always the
+//! next to go, and nothing is searched for.
+//!
+//! The slot and the counter are staged with the Publication: one that failed
+//! consumes neither. Each Publication retires at most [`PACE`] of its own
+//! queue, more than it adds, so a queue never grows past what its time
+//! holds; a queue no Publication comes to any more is retired by Storage
+//! maintenance, a page at a time. No scan, and no timer.
 use super::{Batch, PUBLICATION, Writer, malformed};
-use crate::storage::ReceiptPolicy;
+use crate::storage::Receipt;
+use crate::storage::row::span_nanos;
 use crate::{Engine, PersistError};
 
-pub(super) const STATE: &[u8] = b"receive/order/v1/state";
+/// Every length of time a queue is kept for, eight bytes each.
+const WINDOWS: &[u8] = b"receive/order/v2/windows";
+const STATE: &[u8] = b"receive/order/v2/state/";
 
-#[derive(Default)]
+/// The most one Publication retires.
+const PACE: usize = 2;
+/// The most of one queue a maintenance retires.
+const PAGE: usize = 64;
+
+/// Whether `key` holds a queue's counters, which each Publication moves.
+pub(super) fn counts(key: &[u8]) -> bool {
+    key.starts_with(STATE)
+}
+
 struct Queue {
+    /// How long its receipts are kept, in nanoseconds.
+    window: u64,
     head: u64,
     next: u64,
 }
 
-fn slot(position: u64) -> Vec<u8> {
-    [b"receive/slot/".as_slice(), &position.to_be_bytes()].concat()
-}
-
 impl Queue {
+    fn key(window: u64) -> Vec<u8> {
+        [STATE, &window.to_be_bytes()].concat()
+    }
+
+    fn slot(&self, position: u64) -> Vec<u8> {
+        let (window, position) = (self.window.to_be_bytes(), position.to_be_bytes());
+        [b"receive/slot/v2/".as_slice(), &window, &position].concat()
+    }
+
     fn save(&self, batch: &mut Batch<'_>) {
         let state = [self.head.to_be_bytes(), self.next.to_be_bytes()].concat();
-        batch.put(PUBLICATION, STATE.to_vec(), Some(state));
+        batch.put(PUBLICATION, Self::key(self.window), Some(state));
     }
+}
+
+pub(super) fn receipt_key(source: &[u8]) -> Vec<u8> {
+    [b"receive/v1/".as_slice(), source].concat()
 }
 
 impl<R: Engine> Writer<R> {
-    fn receipt_policy(&self) -> ReceiptPolicy {
-        self.receipts
-            .get()
-            .copied()
-            .unwrap_or(ReceiptPolicy::DEFAULT)
-    }
-
-    fn receipt_queue(&self, batch: &Batch<'_>) -> Result<Queue, PersistError> {
-        let Some(state) = batch.read(&self.store, PUBLICATION, STATE)? else {
-            return Ok(Queue::default());
+    fn receipt_queue(&self, batch: &Batch<'_>, window: u64) -> Result<Option<Queue>, PersistError> {
+        let Some(state) = batch.read(&self.store, PUBLICATION, &Queue::key(window))? else {
+            return Ok(None);
         };
         let invalid = || malformed("invalid Receive receipt counters");
         let (head, next) = state.split_first_chunk::<8>().ok_or_else(invalid)?;
@@ -44,47 +67,34 @@ impl<R: Engine> Writer<R> {
         if head > next {
             return Err(invalid());
         }
-        Ok(Queue { head, next })
+        Ok(Some(Queue { window, head, next }))
     }
 
-    fn admit(&self, queue: &Queue) -> Result<(), PersistError> {
-        let limit = self.receipt_policy().limit;
-        if queue.next - queue.head >= limit as u64 {
-            return Err(PersistError::Failed {
-                reason: format!(
-                    "Receive receipt limit {limit} reached. New identified inputs must retry. \
-                     Check storage_receipt_limit and the source replay guarantee."
-                ),
-            });
-        }
-        Ok(())
-    }
-
-    /// Check the counter before storing the first chunk. Only a full Ledger
-    /// needs a receipt lookup here. Publication still makes the final decision.
-    pub(super) fn check_input(
-        &self,
-        batch: &Batch<'_>,
-        source: &[u8; 32],
-    ) -> Result<(), PersistError> {
-        if let Err(full) = self.admit(&self.receipt_queue(batch)?) {
-            let key = [b"receive/v1/".as_slice(), source].concat();
-            if batch.read(&self.store, PUBLICATION, &key)?.is_none() {
-                return Err(full);
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) fn reserve_receipt(
+    /// Keep `receipt` from now, last in the queue of those kept as long, and
+    /// retire what is due at its head.
+    pub(super) fn keep_receipt(
         &self,
         batch: &mut Batch<'_>,
-        source: [u8; 32],
+        receipt: &Receipt,
     ) -> Result<(), PersistError> {
-        let mut queue = self.receipt_queue(batch)?;
-        self.admit(&queue)?;
-        let entry = [batch.timestamp().to_be_bytes().as_slice(), &source].concat();
-        batch.put(PUBLICATION, slot(queue.next), Some(entry));
+        let window = span_nanos(receipt.kept);
+        let mut queue = if let Some(queue) = self.receipt_queue(batch, window)? {
+            queue
+        } else {
+            let mut windows = batch
+                .read(&self.store, PUBLICATION, WINDOWS)?
+                .unwrap_or_default();
+            windows.extend_from_slice(&window.to_be_bytes());
+            batch.put(PUBLICATION, WINDOWS.to_vec(), Some(windows));
+            Queue {
+                window,
+                head: 0,
+                next: 0,
+            }
+        };
+        self.retire(batch, &mut queue, PACE)?;
+        let entry = [batch.timestamp().to_be_bytes().as_slice(), &receipt.source].concat();
+        batch.put(PUBLICATION, queue.slot(queue.next), Some(entry));
         queue.next = queue
             .next
             .checked_add(1)
@@ -93,33 +103,55 @@ impl<R: Engine> Writer<R> {
         Ok(())
     }
 
-    /// Retire at most one slot per event. No scan or background timer.
-    pub(super) fn expire_receipt(&self, batch: &mut Batch<'_>) -> Result<(), PersistError> {
-        let Some(window) = self.receipt_policy().window else {
-            return Ok(());
+    /// Retire a page of what is due in every queue: Storage maintenance,
+    /// for a queue no Publication comes to any more.
+    pub(super) fn retire_receipts(&self, batch: &mut Batch<'_>) -> Result<(), PersistError> {
+        let windows = batch
+            .read(&self.store, PUBLICATION, WINDOWS)?
+            .unwrap_or_default();
+        let (windows, []) = windows.as_chunks::<8>() else {
+            return Err(malformed("invalid Receive receipt queues"));
         };
-        let mut queue = self.receipt_queue(batch)?;
-        if queue.head == queue.next || window.is_zero() {
-            return Ok(());
+        for window in windows {
+            let window = u64::from_be_bytes(*window);
+            if let Some(mut queue) = self.receipt_queue(batch, window)?
+                && self.retire(batch, &mut queue, PAGE)?
+            {
+                queue.save(batch);
+            }
         }
-        let oldest = slot(queue.head);
-        let invalid = || malformed("missing or invalid Receive receipt slot");
-        let entry = batch
-            .read(&self.store, PUBLICATION, &oldest)?
-            .ok_or_else(invalid)?;
-        let (stamp, source) = entry.split_first_chunk::<8>().ok_or_else(invalid)?;
-        if source.len() != 32 {
-            return Err(invalid());
-        }
-        let age = batch.timestamp().saturating_sub(u64::from_be_bytes(*stamp));
-        if u128::from(age) < window.as_nanos() {
-            return Ok(());
-        }
-        let key = [b"receive/v1/".as_slice(), source].concat();
-        batch.put(PUBLICATION, key, None);
-        batch.put(PUBLICATION, oldest, None);
-        queue.head += 1;
-        queue.save(batch);
         Ok(())
+    }
+
+    /// Retire at most `most` due at the head of `queue`, and say whether any
+    /// was.
+    fn retire(
+        &self,
+        batch: &mut Batch<'_>,
+        queue: &mut Queue,
+        most: usize,
+    ) -> Result<bool, PersistError> {
+        let from = queue.head;
+        let invalid = || malformed("missing or invalid Receive receipt slot");
+        for _ in 0..most {
+            if queue.head == queue.next {
+                break;
+            }
+            let oldest = queue.slot(queue.head);
+            let entry = batch
+                .read(&self.store, PUBLICATION, &oldest)?
+                .ok_or_else(invalid)?;
+            let (stamp, source) = entry.split_first_chunk::<8>().ok_or_else(invalid)?;
+            if source.len() != 32 {
+                return Err(invalid());
+            }
+            if batch.timestamp().saturating_sub(u64::from_be_bytes(*stamp)) < queue.window {
+                break;
+            }
+            batch.put(PUBLICATION, receipt_key(source), None);
+            batch.put(PUBLICATION, oldest, None);
+            queue.head += 1;
+        }
+        Ok(queue.head != from)
     }
 }

@@ -1,7 +1,5 @@
 use crate::fixture::crowd::{QUEUE, node, publication};
-use crate::storage::{
-    ReceiptPolicy, ReceiveInput, StreamChunk, StreamDigest, StreamRecord, XmipStorage,
-};
+use crate::storage::{Receipt, ReceiveInput, StreamChunk, StreamDigest, StreamRecord, XmipStorage};
 use std::time::Duration;
 use xcore::{MessageId, StreamId};
 
@@ -109,28 +107,27 @@ fn progress_renews_a_preparation_and_completion_survives_sweeps_and_retries() {
 }
 
 #[test]
-fn admission_races_are_decided_at_publication_and_cleanup_cannot_touch_the_winner() {
+fn a_repeat_is_decided_at_publication_and_cleanup_cannot_touch_the_winner() {
     let (storage, clock) = node();
-    storage.configure_receipts(ReceiptPolicy {
-        limit: 1,
-        window: None,
-    });
     for id in 1..=3 {
         for index in 0..2 {
             storage
                 .receive_input(ReceiveInput::Append(
                     piece(id, index),
                     (index == 1).then(|| end(id)),
-                    None,
                 ))
                 .expect("temporary input");
         }
     }
     let publish = |key: u8, id| {
         let mut publication = publication(1..2);
+        publication.message.message = MessageId::new(id);
         publication.message.facts.stream = Some(id);
         storage.publish_source(
-            Some([key; 32]),
+            Some(Receipt {
+                source: [key; 32],
+                kept: Duration::from_hours(24),
+            }),
             end(id).digest,
             Some(crate::storage::ReceiveStreams {
                 checkpoint: Some(Box::new(([9; 32], id.to_string()))),
@@ -142,7 +139,8 @@ fn admission_races_are_decided_at_publication_and_cleanup_cannot_touch_the_winne
         )
     };
     assert!(publish(1, 1).expect("winner").0.is_some());
-    assert!(publish(2, 2).is_err_and(|e| e.to_string().contains("receipt limit")));
+    let repeat = publish(1, 2).expect("the same record");
+    assert!(repeat.0.is_none(), "published once");
     assert_eq!(
         storage.read_checkpoint([9; 32]).expect("checkpoint"),
         Some(b"1".to_vec())
@@ -190,7 +188,7 @@ fn a_claimed_message_published_under_another_id_is_found_and_published_once() {
         for index in 0..2 {
             let end = (index == 1).then(|| end(id));
             storage
-                .receive_input(ReceiveInput::Append(piece(id, index), end, None))
+                .receive_input(ReceiveInput::Append(piece(id, index), end))
                 .expect("input");
         }
         let mut made = publication(id..id + 1);
@@ -219,7 +217,7 @@ fn interrupted_discard_leaves_a_bounded_cursor_for_maintenance() {
     let stream = StreamId::new(8);
     for index in 0..70 {
         storage
-            .receive_input(ReceiveInput::Append(piece(8, index), None, None))
+            .receive_input(ReceiveInput::Append(piece(8, index), None))
             .expect("append");
     }
     assert!(
@@ -245,7 +243,6 @@ fn processing_progress_keeps_both_private_streams_until_the_worker_stops() {
                 .receive_input(ReceiveInput::Append(
                     piece(id, index),
                     (index == 1).then(|| end(id)),
-                    None,
                 ))
                 .expect("stage");
         }

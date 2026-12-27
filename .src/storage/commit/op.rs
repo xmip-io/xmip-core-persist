@@ -32,7 +32,7 @@ pub(crate) enum Op {
     Publish(Box<Publication>),
     ReceiveInput(crate::storage::ReceiveInput),
     PublishSource(
-        Option<[u8; 32]>,
+        Option<crate::storage::Receipt>,
         [u8; 32],
         Option<crate::storage::ReceiveStreams>,
         Box<crate::storage::SourceWrite>,
