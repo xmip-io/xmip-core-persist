@@ -43,6 +43,7 @@ use crate::{EncryptedStore, Engine, PersistError};
 mod acts;
 mod administered;
 mod administration;
+mod archiving;
 mod crossing;
 mod epoch;
 mod held;
@@ -95,6 +96,8 @@ pub struct Embedded<R: Engine + 'static, A: Engine> {
     /// The most bytes of the records it wrote its writer keeps.
     kept: Arc<AtomicUsize>,
     standbys: AtomicU64, // who follows it, its changes counted (`watched`)
+    /// Where its audit goes once kept its window, and which waits for it.
+    archiving: archiving::Archiving,
 }
 
 impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
@@ -109,7 +112,8 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
     }
 
     /// Every wait on its queues refused from now on, `why`, the one under
-    /// way among them, and its audit keeper ended: as a Storage node of several is the primary no more,
+    /// way among them, and its audit keeper ended: as a Storage node of
+    /// several is the primary no more,
     /// so each node waiting asks the next at once (`super::watch`).
     pub(crate) fn refuse_waits(&self, why: &str) {
         self.end_audit();

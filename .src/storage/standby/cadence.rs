@@ -1,6 +1,7 @@
 //! Idle heartbeats and failure detection share the same peer measurements.
 use super::StorageNode;
-use std::sync::Mutex;
+use crate::storage::AuditArchive;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use xcore::clock::between;
 use xcore::lock::Locked;
@@ -92,6 +93,12 @@ impl Measured {
 }
 
 impl StorageNode {
+    /// Its audit archived once kept `window`, while it is the primary. Said
+    /// once, before [`StorageNode::start`].
+    pub fn archive_audit(&self, window: Duration, archive: Arc<dyn AuditArchive>) {
+        self.archiving.get_or_init(|| (window, archive));
+    }
+
     /// Install once before starting peer discovery. Explicit timings supplied
     /// to the constructor continue to apply when no policy is installed.
     pub fn configure_cadence(&self, policy: Cadence) {

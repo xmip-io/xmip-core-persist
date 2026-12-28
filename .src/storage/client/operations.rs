@@ -375,6 +375,16 @@ impl XmipStorage for StorageClient {
         self.request(&Request::ReadKeptAuditChunk(id, stream, index), bytes)
     }
 
+    fn archived_audit(&self, writer: &str) -> Result<Option<xcore::audit_chain::Head>> {
+        let held = self.request(&Request::ArchivedAudit(writer.to_string()), bytes)?;
+        held.map(|held| {
+            xcore::audit_chain::Head::from_bytes(&held).ok_or_else(|| PersistError::Failed {
+                reason: "a Storage node answered no head of an audit chain".to_string(),
+            })
+        })
+        .transpose()
+    }
+
     fn query(&self, query: &Query) -> Result<Vec<u128>> {
         self.request(&Request::Query(query.clone()), records)
     }

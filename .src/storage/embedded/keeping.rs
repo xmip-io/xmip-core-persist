@@ -13,6 +13,9 @@
 //! **What fails is told, and tried again at the next record written.** The
 //! records stay where they were written meanwhile, each still read by who
 //! checks the audit ([`Embedded::written_audit`]); none is passed over.
+//!
+//! **Each page kept has the audit past its retention window archived**, where
+//! the node was given an archive (`super::archiving`).
 
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -103,7 +106,10 @@ impl<R: Engine + 'static, A: Engine + 'static> Embedded<R, A> {
             let Some(under_way) = lend() else {
                 return;
             };
-            let kept = self.page_kept(PAGE, chunk);
+            let kept = self.page_kept(PAGE, chunk).and_then(|kept| {
+                self.archive_pages(|| !recorded.ended())?;
+                Ok(kept)
+            });
             drop(under_way);
             full = match kept {
                 Err(error) if !failed(&error) => next + 1,

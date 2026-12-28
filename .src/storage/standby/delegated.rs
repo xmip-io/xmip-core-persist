@@ -365,6 +365,10 @@ impl XmipStorage for Delegated {
         self.now()?.storage.read_kept_audit_stream(id, stream)
     }
 
+    fn archived_audit(&self, writer: &str) -> Result<Option<xcore::audit_chain::Head>> {
+        self.now()?.storage.archived_audit(writer)
+    }
+
     fn read_kept_audit_chunk(
         &self,
         id: AuditId,

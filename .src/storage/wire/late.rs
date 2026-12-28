@@ -48,6 +48,7 @@ impl Request {
                 let id = AuditId::new(cursor.u128_be()?);
                 Self::ReadKeptAuditStream(id, StreamId::new(cursor.u128_be()?))
             }
+            90 => Self::ArchivedAudit(field::read_text(cursor)?),
             27 => Self::ReadFailed(cursor.u128_be()?, cursor.u64_be()?, cursor.u32_be()?),
             28 => Self::ReadDue(
                 cursor.u128_be()?,
@@ -186,6 +187,10 @@ impl Request {
                 out.byte(26);
                 out.u128_be(id.value());
                 out.u128_be(stream.value());
+            }
+            Self::ArchivedAudit(writer) => {
+                out.byte(90);
+                field::text(out, writer);
             }
             Self::ReadFailed(queue, from, most) => {
                 out.byte(27);

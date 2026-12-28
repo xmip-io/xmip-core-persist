@@ -71,6 +71,7 @@ impl Request {
             Self::ReadStream(_) => ("read", "read_stream"),
             Self::ReadKeptAuditChunk(..) => ("read", "read_kept_audit_chunk"),
             Self::ReadKeptAuditStream(..) => ("read", "read_kept_audit_stream"),
+            Self::ArchivedAudit(_) => ("read", "archived_audit"),
             Self::ReadFailed(..) => ("read", "read_failed"),
             Self::ReadDue(..) => ("read", "read_due"),
             Self::Standing => ("read", "standing"),

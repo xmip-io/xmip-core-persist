@@ -371,6 +371,13 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
         self.kept_stream(id, stream)
     }
 
+    fn archived_audit(
+        &self,
+        writer: &str,
+    ) -> Result<Option<xcore::audit_chain::Head>, PersistError> {
+        self.archived(writer)
+    }
+
     fn read_kept_audit_chunk(
         &self,
         id: AuditId,

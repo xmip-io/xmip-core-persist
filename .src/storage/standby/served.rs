@@ -15,6 +15,7 @@ use super::super::XmipStorage;
 use super::super::client::StorageClient;
 use super::super::schema::DatabaseVersion;
 use super::super::watch::Waiter;
+use super::shipped::total;
 use super::{DATABASES, Delegated, Follower, Lent, Role, Standing, StorageNode};
 use crate::PersistError;
 
@@ -198,7 +199,7 @@ impl StorageNode {
     pub fn said(&self) -> String {
         let held = self.held();
         let next = self.copies.standing();
-        let writes: u64 = next.iter().map(|next| next - 1).sum();
+        let writes: u64 = total(next.map(|next| next.saturating_sub(1)));
         let bootstrap = self.bootstrap().said(next);
         let what = match &held.role {
             Role::Finding => format!(

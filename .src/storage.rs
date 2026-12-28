@@ -41,6 +41,7 @@
 
 mod act;
 mod administration;
+mod archived;
 mod audit_entry;
 mod audited;
 #[cfg(test)]
@@ -87,6 +88,7 @@ mod wire;
 
 pub use act::{ActOutcome, ActRecord};
 pub use administration::AdministrationStorage;
+pub use archived::{ArchivedAudit, ArchivedStream, AuditArchive, AuditPage, INLINE_STREAM};
 pub use audit_entry::{AuditBody, AuditEntry};
 pub use audited::{Audited, KeptStream};
 pub use chain::{canonical_form, carried_streams, chain_digest};
@@ -866,6 +868,19 @@ pub trait XmipStorage: AdministrationStorage {
         stream: Option<StreamId>,
         index: u32,
     ) -> Result<Option<Vec<u8>>, PersistError>;
+
+    /// How far `writer`'s audit chain is archived — the number and the
+    /// digest of the last record taken out of the audit database — or `None`
+    /// where all of it is there (ADR-0040, amendment 2026-12-28): what the
+    /// first record kept is chained to.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be read, or fails its tag.
+    fn archived_audit(
+        &self,
+        writer: &str,
+    ) -> Result<Option<xcore::audit_chain::Head>, PersistError>;
 
     /// The identifiers of the records `query` finds, up to its most, in
     /// its index's order or the reverse: one index of one table read, a

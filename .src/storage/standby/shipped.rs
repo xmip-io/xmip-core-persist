@@ -44,8 +44,13 @@ impl Standing {
     /// of two standbys of one history, the one holding more is promoted.
     #[must_use]
     pub fn held(&self) -> u64 {
-        self.next.iter().sum()
+        total(self.next)
     }
+}
+
+/// `numbers` together, a peer's, and `u64::MAX` where that is past it.
+pub(super) fn total(numbers: impl IntoIterator<Item = u64>) -> u64 {
+    numbers.into_iter().fold(0, u64::saturating_add)
 }
 
 impl Form for Standing {

@@ -77,6 +77,11 @@ impl Recorded {
         self.woken.notify_all();
     }
 
+    /// Whether the keeper was told to end.
+    pub(crate) fn ended(&self) -> bool {
+        self.stands.locked().ended
+    }
+
     /// The number the next audit record takes, once every record before it
     /// is durable.
     ///

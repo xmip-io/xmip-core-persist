@@ -109,6 +109,7 @@ use xcore::{Clock, SystemClock};
 
 use secret::{KekName, KeyStore};
 
+use super::archived::AuditArchive;
 use super::client::StorageClient;
 use super::embedded::Embedded;
 use super::server::ALPN;
@@ -198,6 +199,8 @@ pub struct StorageNode {
     /// What it tells each time its standing changes: its node publishes at
     /// once (open problem 140).
     telling: Mutex<Option<Told>>,
+    /// Where its audit goes once kept its window, while it is the primary.
+    archiving: OnceLock<(Duration, Arc<dyn AuditArchive>)>,
 }
 
 /// Who it is among those listed and how far its work is — never its keys
@@ -329,6 +332,7 @@ impl StorageNode {
             presented: Mutex::new(vec![None; listed.len()]),
             asked_again: proven::AskedAgain::default(),
             telling: Mutex::new(None),
+            archiving: OnceLock::new(),
         }))
     }
 

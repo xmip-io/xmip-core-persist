@@ -83,7 +83,7 @@ impl StorageNode {
             return false;
         }
         let latest = answered.iter().map(|a| a.standing.epoch).max();
-        let next = latest.unwrap_or(0).max(epoch) + 1;
+        let next = latest.unwrap_or(0).max(epoch).saturating_add(1);
         // Never advance the local epoch for a refused witness claim. A
         // partitioned follower must still be able to rejoin the live writer.
         let promoted = if self.witness().is_some() {
@@ -252,6 +252,9 @@ impl StorageNode {
         primary.in_epoch(epoch);
         primary.keep_unwaited(self.timings.unwaited);
         primary.keep_written(self.timings.writer_kept);
+        if let Some((window, archive)) = self.archiving.get() {
+            primary.archive_audit(*window, Arc::clone(archive));
+        }
         if let Some(witness) = self.witness() {
             witness.activate(epoch);
             primary.require_replica(Arc::clone(&self.copies), epoch);

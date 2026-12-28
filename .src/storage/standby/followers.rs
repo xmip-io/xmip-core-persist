@@ -29,6 +29,7 @@ use codec::form::Form;
 use codec::writer::ByteWriter;
 
 use super::copies::DATABASES;
+use super::shipped::total;
 
 /// A standby its primary hands writes to now, as the primary knows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,10 +152,7 @@ impl Handed {
             return None;
         }
         let read = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
-        let behind = holds
-            .iter()
-            .sum::<u64>()
-            .saturating_sub(now.next.iter().sum());
+        let behind = total(holds).saturating_sub(total(now.next));
         Some(Follower {
             node: match &self.known {
                 Known::Node(node) => Some(node.clone()),
@@ -242,7 +240,25 @@ impl Followers {
 
 #[cfg(test)]
 mod tests {
+    use super::super::bootstrap::Bootstrap;
     use super::*;
+
+    /// What a peer says its writes are numbered is not to be summed as told.
+    #[test]
+    fn write_numbers_past_what_a_sum_holds_are_said_and_never_panic() {
+        let followers = Followers::default();
+        let one = followers.began((None, "127.0.0.1:5001"), ([1, 1, 1], None));
+        one.reached([u64::MAX, u64::MAX, 1]);
+        assert_eq!(followers.following([1, 1, 1])[0].behind, 0);
+        one.reached([0, 0, 0]);
+        assert_eq!(followers.following([u64::MAX, 9, 9])[0].behind, u64::MAX);
+        let said = Bootstrap::CatchingUp {
+            epoch: 1,
+            through: [u64::MAX; DATABASES],
+        };
+        assert!(said.said([0; DATABASES]).contains(&u64::MAX.to_string()));
+        assert_eq!(total([0, 1, u64::MAX]), u64::MAX);
+    }
 
     #[test]
     fn a_standby_is_known_by_its_node_across_its_connections_and_counted_on() {

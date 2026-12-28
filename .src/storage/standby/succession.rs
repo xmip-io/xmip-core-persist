@@ -275,19 +275,20 @@ impl StorageNode {
         if self.place().and_then(|place| u32::try_from(place).ok()) != Some(successor) {
             return Ended::Deferring;
         }
-        let kept = self.kept_saying_so(connection, epoch + 1, || {
+        let after = epoch.saturating_add(1);
+        let kept = self.kept_saying_so(connection, after, || {
             self.synced(&mut taking.dirty)?;
             self.may_succeed(epoch, next)?;
-            self.keep_epoch(epoch + 1)?;
+            self.keep_epoch(after)?;
             Ok(())
         });
         match kept {
             Ok(()) => {
                 let acknowledged = matches!(
                     wire::receive::<Shipped>(connection),
-                    Ok(Some(Shipped::Acknowledged(acknowledged))) if acknowledged == epoch + 1
+                    Ok(Some(Shipped::Acknowledged(acknowledged))) if acknowledged == after
                 );
-                Ended::Succeeding(epoch + 1, acknowledged)
+                Ended::Succeeding(after, acknowledged)
             }
             Err(why) => {
                 self.told(&format!("could not succeed its primary: {why}"));

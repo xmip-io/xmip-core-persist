@@ -103,6 +103,7 @@ pub(crate) enum Request {
     ReadStream(StreamId),
     ReadKeptAuditChunk(AuditId, Option<StreamId>, u32),
     ReadKeptAuditStream(AuditId, StreamId),
+    ArchivedAudit(String),
     ReadFailed(u128, u64, u32),
     ReadDue(u128, DuePart, (u64, u64), u32),
     /// What the Storage node is now: primary or standby, in which epoch
@@ -722,6 +723,7 @@ mod tests {
             Request::ReadKeptAuditChunk(AuditId::new(2), Some(StreamId::new(1)), 3),
             Request::ReadKeptAuditChunk(AuditId::new(2), None, 3),
             Request::ReadKeptAuditStream(AuditId::new(2), StreamId::new(1)),
+            Request::ArchivedAudit("cluster/node".to_string()),
             Request::WriteAudit(AuditEntry {
                 id: AuditId::new(2),
                 body: b"published".to_vec(),

@@ -28,6 +28,7 @@ use xcore::lock::Locked;
 
 use super::StorageNode;
 use super::copies::DATABASES;
+use super::shipped::total;
 use crate::{Change, Engine, PersistError, borrowed};
 
 /// Where a Storage node keeps, in its runtime database, how far its
@@ -72,11 +73,11 @@ impl Bootstrap {
             Self::Ready => "ready".to_string(),
             Self::Copying => "copying, not promoted until ready".to_string(),
             Self::CatchingUp { through, .. } => {
-                let left: u64 = through
+                let left = through
                     .iter()
                     .zip(next)
-                    .map(|(through, next)| through.saturating_sub(next))
-                    .sum();
+                    .map(|(through, next)| through.saturating_sub(next));
+                let left = total(left);
                 format!("catching up, {left} writes to go, not promoted until ready")
             }
         }

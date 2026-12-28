@@ -814,6 +814,13 @@ mod tests {
             self.beneath.read_kept_audit_chunk(id, stream, index)
         }
 
+        fn archived_audit(
+            &self,
+            writer: &str,
+        ) -> Result<Option<xcore::audit_chain::Head>, PersistError> {
+            self.beneath.archived_audit(writer)
+        }
+
         fn query(&self, query: &super::super::Query) -> Result<Vec<u128>, PersistError> {
             self.beneath.query(query)
         }

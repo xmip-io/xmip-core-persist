@@ -197,6 +197,9 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
         Request::ReadKeptAuditChunk(id, stream, index) => storage
             .read_kept_audit_chunk(id, stream, index)
             .map(Answer::Bytes),
+        Request::ArchivedAudit(writer) => storage
+            .archived_audit(&writer)
+            .map(|head| Answer::Bytes(head.map(|head| head.bytes().to_vec()))),
         // The server's own to answer, never an operation's (`serve`).
         Request::Standing | Request::Follow(..) | Request::Standbys => Err(PersistError::Failed {
             reason: "a Storage node's standing is its server's to answer".to_string(),

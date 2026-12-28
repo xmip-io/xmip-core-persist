@@ -301,7 +301,7 @@ impl Copies {
         changes: Arc<[Change]>,
     ) -> Result<(), PersistError> {
         let mut kept = self.kept(database);
-        if number != kept.next {
+        if number != kept.next || number == u64::MAX {
             return Err(PersistError::Failed {
                 reason: format!(
                     "a copy numbered {number} where the next is {}: one was lost on the way",

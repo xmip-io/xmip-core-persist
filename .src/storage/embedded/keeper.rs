@@ -44,7 +44,7 @@ pub(super) const PAGE: u32 = 256;
 
 /// The bytes of bodies and Streams a page is ended by: the record that
 /// reaches them is its last.
-const PAGE_BYTES: usize = 4 * 1024 * 1024;
+pub(super) const PAGE_BYTES: usize = 4 * 1024 * 1024;
 
 /// The bytes of chunks held before they are written, unsynced, ahead of the
 /// page's own write.
@@ -151,7 +151,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
         }
         // The chains' heads moved in the records' own write (`chain`).
         let mut changes = page.changes;
-        changes.extend(page.heads.moved());
+        changes.extend(page.heads.moved(&self.audit)?);
         if !changes.is_empty() {
             self.indexed((&self.audit, &self.audit_columns), changes)?;
         }

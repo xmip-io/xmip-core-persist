@@ -35,8 +35,10 @@
 //! here is found by the kept table's index on the writer and the number
 //! ([`super::Ask::AuditChain`]) and digested by [`chain_digest`].
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
+use codec::cursor::Cursor;
+use codec::field;
 use codec::form::Form;
 use codec::writer::ByteWriter;
 use xcore::StreamId;
@@ -51,6 +53,25 @@ use crate::{EncryptedStore, Engine, PersistError, RecordChange};
 /// Where the audit database keeps the head of each writer's
 /// chain, by the writer: the number of its last record and its digest.
 pub(crate) const CHAIN: &str = "audit-chain-head";
+
+/// Where it keeps the writers whose chains it holds, each name once: what
+/// goes over every chain finds them by it (`super::embedded::archiving`).
+const WRITERS: &str = "audit-chain-writers";
+
+/// The writers whose chains `store` holds.
+///
+/// # Errors
+///
+/// Where they cannot be read, or are not names.
+pub(crate) fn writers<A: Engine>(store: &EncryptedStore<A>) -> Result<Vec<String>, PersistError> {
+    let Some(bytes) = store.get(WRITERS, &[])? else {
+        return Ok(Vec::new());
+    };
+    Ok(field::read_many(
+        &mut Cursor::new(&bytes),
+        field::read_text,
+    )?)
+}
 
 /// The canonical form of the kept record `kept`, which carries `streams`
 /// (ADR-0070 clause 5): what its digest is taken over.
@@ -89,7 +110,7 @@ pub fn carried_streams(entry: &AuditEntry) -> Vec<StreamId> {
 /// read once from the store, each record of the write linked to the one
 /// before it, and moved in that write.
 #[derive(Debug, Default)]
-pub(crate) struct Heads(HashMap<String, Head>);
+pub(crate) struct Heads(BTreeMap<String, Head>);
 
 impl Heads {
     /// `kept`, which carries `streams`, given its place in its writer's
@@ -119,12 +140,32 @@ impl Heads {
         Ok(())
     }
 
-    /// Each head moved, to go in the write of the records linked.
-    pub(crate) fn moved(self) -> impl Iterator<Item = RecordChange<'static>> {
-        self.0.into_iter().map(|(writer, head)| {
+    /// Each head moved, to go in the write of the records linked, and the
+    /// writers with them where `store` did not hold one yet.
+    ///
+    /// # Errors
+    ///
+    /// Where the writers held cannot be read.
+    pub(crate) fn moved<A: Engine>(
+        self,
+        store: &EncryptedStore<A>,
+    ) -> Result<Vec<RecordChange<'static>>, PersistError> {
+        let mut held = writers(store)?;
+        let before = held.len();
+        let mut changes: Vec<RecordChange<'static>> = Vec::with_capacity(self.0.len() + 1);
+        for (writer, head) in self.0 {
+            if !held.contains(&writer) {
+                held.push(writer.clone());
+            }
             let bytes = Some(head.bytes().to_vec());
-            (CHAIN, writer.into_bytes(), bytes)
-        })
+            changes.push((CHAIN, writer.into_bytes(), bytes));
+        }
+        if held.len() > before {
+            let mut out = Vec::new();
+            field::many(&mut out, &held, |out, writer| field::text(out, writer));
+            changes.push((WRITERS, Vec::new(), Some(out)));
+        }
+        Ok(changes)
     }
 }
 

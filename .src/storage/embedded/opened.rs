@@ -14,6 +14,7 @@ use super::super::monotonic_clock::MonotonicClock;
 use super::super::row;
 use super::super::schema::Database;
 use super::super::watch::Watch;
+use super::archiving::Archiving;
 use super::{Embedded, XmipStorage, versioned};
 use crate::{EncryptedStore, Engine, PersistError};
 
@@ -139,6 +140,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
             watch,
             kept,
             standbys: AtomicU64::new(0),
+            archiving: Archiving::default(),
         })
     }
 

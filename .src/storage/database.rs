@@ -148,14 +148,16 @@ impl Connection {
     ///
     /// # Errors
     ///
-    /// What is wrong with it, in words naming the form it takes.
+    /// What is wrong with it, in words naming the form it takes and at most
+    /// the key at fault, never the text or a value in it: a password may be
+    /// written there, though none is read.
     pub fn read(server: Server, text: &str) -> Result<Self, String> {
         let form = match server {
             Server::PostgreSql => "host=<host> [port=<port>] dbname=<database> [user=<login>]",
             Server::SqlServer => "Server=<host>[,<port>];Database=<database>[;User Id=<login>]",
             Server::MariaDb => "Server=<host>[;Port=<port>];Database=<database>[;User=<login>]",
         };
-        let refused = |why: String| format!("'{text}' {why}; write {form}");
+        let refused = |why: String| format!("it {why}; write {form}");
         let pairs: Vec<&str> = match server {
             Server::PostgreSql => text.split_whitespace().collect(),
             Server::SqlServer | Server::MariaDb => text.split(';').map(str::trim).collect(),
@@ -165,7 +167,12 @@ impl Connection {
             let (key, value) = pair
                 .split_once('=')
                 .map(|(key, value)| (key.trim().to_ascii_lowercase(), value.trim()))
-                .ok_or_else(|| refused(format!("holds '{pair}', which is no key and value")))?;
+                .ok_or_else(|| refused("holds a part that is no key and value".to_string()))?;
+            // A URL's text before its first `=` is no key, and may hold a password.
+            let known = |c: char| c.is_ascii_alphanumeric() || c == ' ' || c == '_';
+            if !key.chars().all(known) {
+                return Err(refused("holds a part that opens with no key".to_string()));
+            }
             if value.is_empty() || value.contains(char::is_whitespace) {
                 return Err(refused(format!("leaves '{key}' empty or spaced")));
             }
@@ -404,6 +411,38 @@ mod tests {
         ] {
             let refused = Connection::read(server, connection).expect_err(connection);
             assert!(refused.contains(why), "{connection}: {refused}");
+        }
+    }
+
+    #[test]
+    fn a_refused_connection_never_says_the_password_in_it() {
+        for (server, connection, key) in [
+            (
+                Server::PostgreSql,
+                "host=h dbname=d password=hunter2",
+                "'password'",
+            ),
+            (
+                Server::PostgreSql,
+                "host=h hunter2 dbname=d",
+                "no key and value",
+            ),
+            (
+                Server::PostgreSql,
+                "postgresql://x:hunter2@h/d?a=b",
+                "no key",
+            ),
+            (
+                Server::SqlServer,
+                "Server=h;Password=hunter2;Database=d",
+                "'password'",
+            ),
+            (Server::SqlServer, "Server=h,hunter2;Database=d", "no port"),
+            (Server::MariaDb, "Server=h;Pwd=a;hunter2", "'pwd'"),
+        ] {
+            let refused = Connection::read(server, connection).expect_err(connection);
+            assert!(refused.contains(key), "{refused}");
+            assert!(!refused.contains("hunter2"), "{refused}");
         }
     }
 
