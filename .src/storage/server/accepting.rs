@@ -24,6 +24,7 @@ use std::time::Duration;
 use xcore::lock::Locked;
 
 use net::accepting::{Counts, Limits, Refused};
+use net::reads::{Cuts, Reads};
 
 use super::{Served, Serving, serve};
 
@@ -42,12 +43,13 @@ pub const LISTENER: Limits = Limits {
 
 /// What the accepting thread and its connections share: what is served,
 /// the TLS it is served in, what it takes at once, whether it is stopping,
-/// and the threads serving connections.
+/// what ends its connections' reads, and the threads serving them.
 pub(super) struct Accepting {
     pub(super) serving: Arc<Serving>,
     pub(super) config: Arc<tls::ServerConfig>,
     pub(super) counts: Arc<Counts>,
     pub(super) stopping: Arc<AtomicBool>,
+    pub(super) cuts: Arc<Cuts>,
     pub(super) served: Served,
 }
 
@@ -69,12 +71,19 @@ pub(super) fn accept(
             if connection.set_nodelay(true).is_err() {
                 return;
             }
+            let Ok(reads) = Reads::of(&connection) else {
+                return;
+            };
+            accepting.cuts.take(&reads);
             let serving = Arc::clone(&accepting.serving);
             let config = Arc::clone(&accepting.config);
             let stopping = Arc::clone(&accepting.stopping);
             let Ok(thread) = std::thread::Builder::new()
                 .name("xmip-storage-connection".to_string())
-                .spawn(move || serve((connection, peer), taken, &config, &serving, &stopping))
+                .spawn(move || {
+                    let ending = (reads, &*stopping);
+                    serve((connection, peer), taken, &config, &serving, ending);
+                })
             else {
                 return;
             };

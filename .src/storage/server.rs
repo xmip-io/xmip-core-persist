@@ -32,7 +32,9 @@ use xcore::lock::Locked;
 use xcore::told::{said, told};
 
 use authorize::plane;
-use net::accepting::{Counts, Limits, Taken};
+use net::accepting::{Counts, Door, Limits, Shuts, Taken};
+use net::reads::{Cuts, Reads};
+use net::watched::Watched;
 
 use super::XmipStorage;
 use super::standby::{Follower, Standing, StorageNode};
@@ -46,7 +48,6 @@ pub use counted::Peer;
 use counted::{Asked, Peers};
 pub use waiters::HOLD;
 use waiters::Waiters;
-use watched::Watched;
 
 /// The application protocol a node and a Storage node agree in the TLS
 /// handshake: this wire, its first version.
@@ -58,17 +59,6 @@ const WAKE: Duration = Duration::from_secs(1);
 /// What a server that could not start names as the engine that failed.
 const ENGINE: &str = "xmip-storage";
 
-/// How often a connection waiting for its next request looks whether the
-/// server is stopping; it looks before each read too, so a node asking
-/// again as soon as it is answered never holds a stop (2026-11-12). A
-/// request wakes it at once; this bounds only how long a stop waits for an
-/// idle connection. A shutdown of the socket would not do it: Windows
-/// leaves a blocked receive waiting until the peer closes, and a node keeps
-/// its connections open. A standby waiting for its primary's next frame
-/// looks as often (`standby::follow`), and so does a handshake in progress
-/// (`tls::bounded`).
-pub(crate) const WATCH: Duration = Duration::from_millis(50);
-
 /// The most a write of an answer waits on a node that does not read it.
 const WRITE: Duration = Duration::from_secs(30);
 
@@ -79,19 +69,19 @@ mod counted;
 #[cfg(test)]
 mod tests;
 mod waiters;
-mod watched;
 
 /// The threads serving connections, so a stop can wait for each.
 type Served = Arc<Mutex<Vec<JoinHandle<()>>>>;
 
 /// A Storage node's server, running until it is stopped.
 pub struct StorageServer {
-    address: SocketAddr,
+    shuts: Shuts,
     peers: Arc<Peers>,
     waiters: Arc<Waiters>,
     counts: Arc<Counts>,
     stopping: Arc<AtomicBool>,
-    accepting: Option<JoinHandle<()>>,
+    cuts: Arc<Cuts>,
+    accepting: Option<net::accepting::Accepting<()>>,
     served: Served,
 }
 
@@ -99,7 +89,7 @@ impl std::fmt::Debug for StorageServer {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("StorageServer")
-            .field("address", &self.address)
+            .field("address", &self.address())
             .field("stopping", &self.stopping)
             .finish_non_exhaustive()
     }
@@ -166,32 +156,33 @@ impl StorageServer {
             .server()
             .map_err(|e| PersistError::engine(ENGINE, e.message))?;
         let config = tls::alpn::selecting(presenting, &[ALPN]);
-        let address = listener
-            .local_addr()
-            .map_err(|e| PersistError::engine(ENGINE, e))?;
+        let (door, shuts) = Door::of(listener).map_err(|e| PersistError::engine(ENGINE, e))?;
         let accepting = Accepting {
             serving: Arc::new(serving),
             config: Arc::new(config),
             counts: Arc::new(Counts::new(LISTENER)),
             stopping: Arc::new(AtomicBool::new(false)),
+            cuts: Arc::default(),
             served: Arc::default(),
         };
-        let (counts, stopping) = (
+        let (counts, stopping, cuts) = (
             Arc::clone(&accepting.counts),
             Arc::clone(&accepting.stopping),
+            Arc::clone(&accepting.cuts),
         );
         let served = Arc::clone(&accepting.served);
-        let thread = std::thread::Builder::new()
-            .name("xmip-storage-accept".to_string())
-            // bounded: a listening Storage node waits as long as it runs; a stop wakes it
-            .spawn(move || accept(|| listener.accept(), &accepting))
-            .map_err(|e| PersistError::engine(ENGINE, e))?;
+        // bounded: a listening Storage node waits as long as it runs; a stop wakes it
+        let thread = net::accepting::started("xmip-storage-accept", move || {
+            accept(|| door.accept(), &accepting);
+        })
+        .map_err(|e| PersistError::engine(ENGINE, e))?;
         Ok(Self {
-            address,
+            shuts,
             peers,
             waiters,
             counts,
             stopping,
+            cuts,
             accepting: Some(thread),
             served,
         })
@@ -200,7 +191,7 @@ impl StorageServer {
     /// Where it listens.
     #[must_use]
     pub const fn address(&self) -> SocketAddr {
-        self.address
+        self.shuts.address()
     }
 
     /// What each node that called it wrote and took on, by the node its
@@ -244,12 +235,9 @@ impl StorageServer {
     /// thread it started finished, and one that panicked told.
     pub fn stop(mut self) {
         self.ask_to_stop();
-        // The accept is woken by a connection of its own, knocked until it
-        // has heard (`net::accepting`).
+        // Its door is shut until the accept has heard (`net::accepting`).
         if let Some(accepting) = self.accepting.take() {
-            let address = self.address;
-            let woken =
-                net::accepting::woken(accepting, WAKE, || net::accepting::knock(address, WAKE));
+            let woken = net::accepting::woken(accepting, WAKE, || self.shuts.shut(WAKE));
             told(
                 woken.map_err(|thrown| said(thrown.as_ref())),
                 "a Storage node's accepting thread",
@@ -265,28 +253,31 @@ impl StorageServer {
     }
 
     /// Ask every thread it started to end, once: no connection accepted
-    /// after, and every wait held ended now, refused, so its node asks the
-    /// next. Whether this was the first asking.
+    /// after, every connection waiting for its next request ended now
+    /// (`net::reads`), one being answered once it is, and every wait held
+    /// ended now, refused, so its node asks the next. Whether this was the
+    /// first asking.
     fn ask_to_stop(&self) -> bool {
         let first = !self.stopping.swap(true, Ordering::SeqCst);
         if first {
+            self.cuts.end();
             self.waiters.stop();
         }
         first
     }
 }
 
-/// A server dropped unstopped asks its threads to end and knocks its accept
-/// awake once, waiting for none of them: [`StorageServer::stop`] waits.
+/// A server dropped unstopped asks its threads to end and shuts its door
+/// once, waiting for none of them: [`StorageServer::stop`] waits.
 impl Drop for StorageServer {
     fn drop(&mut self) {
         if self.ask_to_stop() && self.accepting.is_some() {
             #[expect(
                 clippy::let_underscore_must_use,
                 reason = "a drop asks once and waits on nothing; an accept that did not hear \
-                          ends with the process, and a stop knocks until it has"
+                          ends with the process, and a stop asks until it has"
             )]
-            let _ = net::accepting::knock(self.address, WAKE);
+            let _ = self.shuts.shut(WAKE);
         }
     }
 }
@@ -348,7 +339,7 @@ impl Serving {
 
 /// One connection, its handshake finished within `taken`'s deadline in
 /// all and counted until it has, then one request after another until the
-/// node hangs up or the server stops, each admitted by [`RULES`] before it
+/// node hangs up or the server ends its `reads`, each admitted by [`RULES`] before it
 /// is read further; the connection counted until it ends. A standby asking
 /// to follow is handed the primary's writes on it until either ends it.
 fn serve(
@@ -356,7 +347,7 @@ fn serve(
     taken: Taken,
     config: &Arc<tls::ServerConfig>,
     serving: &Serving,
-    stopping: &AtomicBool,
+    (reads, stopping): (Reads, &AtomicBool),
 ) {
     let Taken {
         connection: _counted,
@@ -366,26 +357,26 @@ fn serve(
     let Ok(mut guarded) = tls::server(connection, Arc::clone(config)) else {
         return;
     };
-    let stopped = || stopping.load(Ordering::SeqCst);
-    if tls::bounded::handshaken(&mut guarded, within, (WATCH, &stopped)).is_err() {
+    if tls::bounded::handshaken(&mut guarded, within, &reads).is_err() {
         return;
     }
     drop(handshake);
     let _ended = serving.releasing(stopping);
     let settled = guarded
         .sock
-        .set_read_timeout(Some(WATCH))
+        .set_read_timeout(None)
         .and_then(|()| guarded.sock.set_write_timeout(Some(WRITE)));
     if settled.is_err() {
         return;
     }
-    let mut watched = Watched { guarded, stopping };
+    // A node may say nothing for as long as it likes: no clock is read.
+    let mut watched = Watched::new(guarded, reads, || 0);
     let mut proven = None;
     while let Ok(Some(request)) = wire::request(&mut watched) {
         // Read once the first request is, so a connection that asks
         // nothing is counted against no node.
         let ((who, standing), counted) = proven.get_or_insert_with(|| {
-            let (who, standing) = caller(&watched.guarded, &serving.nodes);
+            let (who, standing) = caller(&watched.reading, &serving.nodes);
             let counted = serving.peers.of(who.as_deref(), standing);
             ((who, standing), counted)
         });
@@ -394,7 +385,7 @@ fn serve(
         // and only a node is looked for among those listed (open problem 160).
         let (asking, place) = match (&request, &serving.node) {
             (Request::Follow(..), Some(node)) => {
-                admitted::storage_node(&watched.guarded, node, *standing)
+                admitted::storage_node(&watched.reading, node, *standing)
             }
             _ => (*standing, None),
         };
@@ -413,7 +404,7 @@ fn serve(
                 reason = "the connection closes after its refusal, whether or not the refusal \
                           reached the caller"
             )]
-            let _ = wire::send(&mut watched.guarded, &Answer::Failed(refused));
+            let _ = wire::send(&mut watched, &Answer::Failed(refused));
             return;
         }
         let kind = Asked::of(&request);
@@ -427,11 +418,8 @@ fn serve(
                     let standby = admitted::node(who.as_deref(), *standing);
                     let at = peer.to_string();
                     let standby = (standby.as_deref(), at.as_str());
-                    node.ship(
-                        &mut watched.guarded,
-                        (&asked, place, incremental),
-                        (standby, stopping),
-                    );
+                    let following = (watched.reading, watched.reads);
+                    node.ship(following, (&asked, place, incremental), (standby, stopping));
                     return;
                 }
                 let only = "this Storage node is the only one: it hands its writes to none";
@@ -454,14 +442,14 @@ fn serve(
         if let Some(counted) = counted {
             counted.count(kind, &answer);
         }
-        if wire::send(&mut watched.guarded, &answer).is_err() {
+        if wire::send(&mut watched, &answer).is_err() {
             return;
         }
         // A claim asked ahead: its second frame once it is durable here, or
         // why it is not, before the connection is read again (ADR-0018,
         // amendment 2026-11-12).
         if let Some(durable) = durable
-            && wire::send(&mut watched.guarded, &kept(&durable)).is_err()
+            && wire::send(&mut watched, &kept(&durable)).is_err()
         {
             return;
         }

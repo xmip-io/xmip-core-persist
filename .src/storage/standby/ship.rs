@@ -8,20 +8,27 @@
 //! begins or ends following is told to every wait on the primary
 //! (`Watched::Standbys`).
 
+mod encoded;
 mod output;
+
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
+
+use net::reads::Reads;
+use net::watched::Watched;
 
 use super::super::wire;
 use super::copies::DATABASES;
 use super::error::StandbyError;
 use super::follow::LAST;
 use super::followers::Handed;
-use super::replay::{CatchUp, Replay, Stored};
+use super::replay::{CatchUp, Stored};
 use super::succession::shipping;
 use super::{Follow, Shipped, StorageNode};
 use crate::Engine;
 use crate::encrypted_store::{DATA_KEY, OWN};
+use encoded::emit;
+pub(super) use encoded::{encode, encode_page};
 
 /// The most bytes of copies one turn hands on of a database.
 pub(super) const TURN: usize = 4 * 1024 * 1024;
@@ -31,14 +38,15 @@ pub(super) const PAGE: usize = 256;
 
 impl StorageNode {
     /// Hand this node's writes to the standby that asked `asked` on
-    /// `connection` — the node its certificate names, where it names one,
-    /// from the address it connected from, at `place` among the Storage
-    /// nodes listed as its certificate proves it (`super::proven`) — until
-    /// it is no longer the primary, the standby goes or the node or `server`
-    /// stops; what declines it is said to it.
+    /// `connection`, its `reads` its server's to end and each waiting for
+    /// the standby within the silence — the node its certificate names,
+    /// where it names one, from the address it connected from, at `place`
+    /// among the Storage nodes listed as its certificate proves it
+    /// (`super::proven`) — until it is no longer the primary, the standby
+    /// goes or the node or `server` stops; what declines it is said to it.
     pub(crate) fn ship(
         &self,
-        connection: &mut (impl Read + Write),
+        (connection, reads): (tls::GuardedServer, Reads),
         (asked, place, incremental): (&Follow, usize, bool),
         (standby, server): ((Option<&str>, &str), &AtomicBool),
     ) {
@@ -46,6 +54,7 @@ impl StorageNode {
             self.told("replication refused: witness settings differ");
             return;
         }
+        let connection = &mut Watched::new(connection, reads, || self.clock.monotonic_nanos());
         let epoch = self.held().epoch;
         let _shipping = shipping(self);
         let at = u32::try_from(place).ok();
@@ -75,27 +84,41 @@ impl StorageNode {
         }
     }
 
-    // A socket poll is a chance to notice shutdown. Only the runtime
-    // silence budget should end a wait for a standby's reply.
-    fn replies(&self, connection: impl Read + Write, server: &AtomicBool) -> impl Read + Write {
-        let stopped = move || self.stopping() || server.load(Ordering::SeqCst);
-        net::watched::Watched {
-            silence: Some(self.silence()),
-            ..net::watched::Watched::new(connection, stopped, move || self.clock.monotonic_nanos())
+    /// The standby's answer waited for on `connection` for the silence as it
+    /// is now, counted from now.
+    ///
+    /// # Errors
+    ///
+    /// Where the socket takes no timeout: the standby went.
+    pub(super) fn awaited(
+        &self,
+        connection: &mut Watched<tls::GuardedServer, impl Fn() -> i128>,
+    ) -> Result<(), StandbyError> {
+        let silence = Some(self.silence());
+        if connection.silence != silence {
+            let within = silence.map(net::watched::timeout);
+            let sock = &connection.reading.sock;
+            sock.set_read_timeout(within).map_err(StandbyError::Io)?;
+            connection.silence = silence;
         }
+        connection.heard = (connection.now)();
+        Ok(())
     }
 
+    /// A beat, and where a witness is kept the standby's receipt of it, its
+    /// silence counted from the beat. A stop leaves a receipt on its way to
+    /// come, since the writes handed on after it need the connection.
     fn checkpoint(
         &self,
-        connection: &mut (impl Read + Write),
-        server: &AtomicBool,
+        connection: &mut Watched<tls::GuardedServer, impl Fn() -> i128>,
         epoch: u64,
         next: [u64; DATABASES],
     ) -> Result<(), StandbyError> {
         send(connection, &Shipped::Beat(epoch))?;
         if let Some(witness) = self.witness() {
             let mut receipt = [0];
-            self.replies(connection, server)
+            self.awaited(connection)?;
+            connection
                 .read_exact(&mut receipt)
                 .map_err(StandbyError::Io)?;
             match receipt[0] {
@@ -110,7 +133,7 @@ impl StorageNode {
 
     fn shipping(
         &self,
-        connection: &mut (impl Read + Write),
+        connection: &mut Watched<tls::GuardedServer, impl Fn() -> i128>,
         (asked, place, incremental): (&Follow, usize, bool),
         (handed, server): (&Handed, &AtomicBool),
     ) -> Result<(), StandbyError> {
@@ -130,18 +153,21 @@ impl StorageNode {
         } else {
             // Copied whole, it holds none of this history's writes yet.
             handed.reached([1; DATABASES]);
-            self.whole(
+            self.copying.take(&connection.reads);
+            let from = self.whole(
                 connection,
                 incremental,
                 (epoch, handed, server),
                 &mut guards,
-            )?
+            )?;
+            self.copying.release(&connection.reads);
+            from
         };
         // A frame at once, so it is following before this node has a write
         // to hand it: until 2026-11-24 an idle primary handed a new follower
         // its first beat a beat later, and its node said it ready that late
         // (open problem 140).
-        self.checkpoint(connection, server, epoch, next)?;
+        self.checkpoint(connection, epoch, next)?;
         loop {
             // What it waits on read first, then whether it stops: a stop
             // drains, then wakes it, so either it sees the stop or the wake
@@ -159,7 +185,7 @@ impl StorageNode {
             // Signal the end of a nonempty replication turn immediately.
             // The same frame already flushes a standby on an idle heartbeat.
             if moved && !stopping {
-                self.checkpoint(connection, server, epoch, next)?;
+                self.checkpoint(connection, epoch, next)?;
             }
             if stopping && !moved {
                 // The node stopped in order, not its server alone: it says
@@ -172,7 +198,7 @@ impl StorageNode {
             if !moved {
                 self.copies.wait(seen, self.beat());
                 if self.copies.count() == seen {
-                    self.checkpoint(connection, server, epoch, next)?;
+                    self.checkpoint(connection, epoch, next)?;
                 }
             }
         }
@@ -227,12 +253,13 @@ impl StorageNode {
     /// (`super::bootstrap`; ADR-0056, amendment 2026-11-12). Each page's
     /// entries are counted against the standby, `handed`, as it is sent.
     /// The node or its `server` stopping cuts it short before the next
-    /// page: the standby is copying still, never promoted, and copied whole
+    /// page, and ends a wait for the standby's answer to one: the standby
+    /// is copying still, never promoted, and copied whole
     /// again by the primary it follows next. Until 2026-11-22 a primary's
     /// stop lasted as long as the copy it was handing on.
     fn whole(
         &self,
-        connection: &mut (impl Read + Write),
+        connection: &mut Watched<tls::GuardedServer, impl Fn() -> i128>,
         incremental: bool,
         (epoch, handed, server): (u64, &Handed, &AtomicBool),
         guards: &mut [Option<CatchUp>; DATABASES],
@@ -272,8 +299,8 @@ impl StorageNode {
                 first = [last.as_slice(), &[0]].concat();
                 let entries = page.into_iter().filter(|(key, _)| !key.starts_with(OWN));
                 if incremental {
-                    let mut link = self.replies(&mut *connection, server);
-                    output::compare(&mut link, number, entries, handed)?;
+                    self.awaited(connection)?;
+                    output::compare(connection, number, entries, handed)?;
                 } else {
                     output::snapshot(connection, number, entries, handed)?;
                 }
@@ -298,89 +325,6 @@ impl StorageNode {
         }
         Ok(from)
     }
-}
-
-/// One sealed page of a larger transaction. A single large final value
-/// travels separately so that the frame encoder never copies it.
-pub(super) fn encode_page(
-    target: &mut impl Write,
-    (database, number): (u8, u64),
-    first: usize,
-    count: usize,
-    page: &crate::Sealed,
-) -> std::io::Result<(u64, u64)> {
-    let mut output = output::Output::default();
-    let mut start = 0;
-    while start < page.len() {
-        let mut end = start + 1;
-        let size =
-            |(key, value): crate::BorrowedChange<'_>| key.len() + value.map_or(0, <[u8]>::len);
-        if size(page.change(start)) < wire::WINDOW {
-            while end < page.len() && size(page.change(end)) < wire::WINDOW {
-                end += 1;
-            }
-        }
-        let position = (end - start != count).then_some(((first + start) as u64, count as u64));
-        output.send(
-            target,
-            database,
-            number,
-            position,
-            (start..end).map(|i| page.change(i)),
-        )?;
-        start = end;
-    }
-    output.complete(target)
-}
-
-/// Produce exactly the same frames for file-backed and live replay.
-pub(super) fn encode(
-    target: &mut impl Write,
-    database: u8,
-    number: u64,
-    changes: &Replay,
-) -> std::io::Result<(u64, u64)> {
-    let mut output = output::Output::default();
-    emit(&mut output, target, database, number, changes)?;
-    output.complete(target)
-}
-
-fn emit(
-    output: &mut output::Output,
-    connection: &mut impl Write,
-    database: u8,
-    number: u64,
-    changes: &Replay,
-) -> std::io::Result<()> {
-    let mut start = 0;
-    loop {
-        let end = boundary(changes, start, TURN);
-        let page =
-            (start != 0 || end != changes.len()).then_some((start as u64, changes.len() as u64));
-        output.send(
-            connection,
-            database,
-            number,
-            page,
-            changes.range(start..end),
-        )?;
-        if end == changes.len() {
-            return Ok(());
-        }
-        start = end;
-    }
-}
-
-/// Never split a database entry. One large value travels by itself.
-fn boundary(changes: &Replay, start: usize, limit: usize) -> usize {
-    let mut size = 0;
-    for (offset, (key, value)) in changes.range(start..changes.len()).enumerate() {
-        size += key.len() + value.map_or(0, <[u8]>::len) + 21;
-        if offset > 0 && size > limit {
-            return start + offset;
-        }
-    }
-    changes.len()
 }
 
 /// `frame` handed to the standby on `connection`, and how many bytes it

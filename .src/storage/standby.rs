@@ -150,8 +150,10 @@ pub struct StorageNode {
     /// passing over are counted on.
     clock: Arc<dyn Clock>,
     stopping: AtomicBool,
-    /// The socket it follows its primary on, which its stop shuts.
+    /// The connection it follows its primary on, whose reads its stop ends.
     followed: follow::Followed,
+    /// What ends the wait for a standby it is copying whole, as it stops.
+    copying: net::reads::Cuts,
     /// Each standby it hands writes to, by the node its certificate names,
     /// and what it handed each ([`followers`]).
     followers: followers::Followers,
@@ -312,6 +314,7 @@ impl StorageNode {
             clock,
             stopping: AtomicBool::new(false),
             followed: follow::Followed::default(),
+            copying: net::reads::Cuts::default(),
             followers: followers::Followers::default(),
             finding: Mutex::new(None),
             last: Mutex::new(None),

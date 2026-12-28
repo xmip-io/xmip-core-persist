@@ -27,11 +27,11 @@
 //!   within a millisecond of a row's write being asked (`membership`;
 //!   2026-11-13);
 //! - a standby stopped ends within a millisecond beyond the two threads its
-//!   stop wakes, following its primary and in the middle of a whole copy,
-//!   where the platform wakes a read blocked on a socket shut, Linux and
-//!   macOS; and a primary handing on a whole copy, stopped with its server,
+//!   stop wakes, following its primary and in the middle of a whole copy; a
+//!   server a node keeps an idle connection to, within a millisecond beyond
+//!   four; and a primary handing on a whole copy, stopped with its server,
 //!   within a millisecond beyond the six its stop wakes (`stopped`; open
-//!   problem 94, 2026-11-22);
+//!   problems 94, 100 and 342);
 //! - a primary stopped in order is succeeded by its standby, serving as the
 //!   primary within a millisecond beyond the four wakes its hand-over makes
 //!   in turn, over a rolling restart of two Storage nodes; and how long a

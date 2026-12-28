@@ -458,13 +458,12 @@ claim performs no reads. Update Storage servers before clients using this packet
   that doubles, 1 ms to 100 ms (`storage::LISTENER`, the defaults;
   `StorageServer::limit`, the node's). While it closes connections past a
   count it says so (`StorageServer::refusing`), which its node publishes
-  at `<node>/storage`. A stop ends a handshake in progress at its next
-  look, every 50 ms, and joins every connection's thread (ADR-0031,
-  amendment 2026-12-02). A stop ends
-  each connection at its next read,
-  the question in hand answered, so a node asking again as soon as it is
-  answered never holds the stop (ADR-0056, amendment 2026-11-12, *a
-  Storage node's stop ends a connection its node keeps asking on*). It
+  at `<node>/storage`. A stop ends every connection's reads
+  (`net::reads`), one that waits at once and any other at its next, and
+  joins every connection's thread: a handshake in progress and an idle
+  connection end there, and the question in hand is answered, so neither a
+  node that asks nothing nor one asking again as soon as it is answered
+  holds the stop (ADR-0018, amendment 2026-12-28). It
   counts what each node's requests came to, from their answers — the
   Publications it wrote (a Publish, a Work Process's
   Turn) and the Journeys it took and handed on (a HandOn, a Turn), never a
@@ -607,11 +606,12 @@ claim performs no reads. Update Storage servers before clients using this packet
   page, the standby copying still and never promoted. Each turn of the
   shipping hands its writes on in one write, a frame each
   (`wire::appended`). A standby's stop
-  shuts the socket it follows on, so a read of its primary's next frame ends
-  there on Linux and macOS, and within the server's watch of 50 ms on
-  Windows (open problem 100), which wakes such a read only as its peer
-  closes (the read is the estate's watched connection, `net::watched`, its
-  silence counted on the node's Clock); and its whole copy's wipe of its
+  ends the read of its primary's next frame at once, on every operating
+  system (`net::reads`; the read is the estate's watched connection,
+  `net::watched`, its silence counted on the node's Clock); a primary's
+  ends the wait for a whole copy's receipt the same way, and lets the
+  receipt of its last writes arrive within the silence, so the hand-over
+  is not lost; and a standby's whole copy's wipe of its
   own databases looks at the stop between pages, each scan on from the last
   key it removed. A primary knows each standby by the node its
   certificate names — read by the reading the traffic counts use, its

@@ -154,6 +154,7 @@ fn a_failed_accept_is_asked_again_after_a_pause_never_at_once() {
         config: Arc::new(config),
         counts: Arc::new(Counts::new(LISTENER)),
         stopping: Arc::new(AtomicBool::new(false)),
+        cuts: Arc::default(),
         served: Arc::default(),
     };
     let failed = AtomicU32::new(0);

@@ -105,7 +105,8 @@ impl StorageNode {
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::SeqCst);
         self.succeeding.store(false, Ordering::SeqCst);
-        self.followed.shut();
+        self.followed.end();
+        self.copying.end();
         let primary = self.primary();
         self.settle_while(self.timings.timeout, || {
             self.lent.load(Ordering::SeqCst) > 0
@@ -196,7 +197,7 @@ impl StorageNode {
     /// Where the frame could not be sent: the standby went.
     pub(super) fn hand_over(
         &self,
-        connection: &mut (impl Read + Write),
+        connection: &mut Watched<tls::GuardedServer, impl Fn() -> i128>,
         (place, handed): (usize, [u64; DATABASES]),
         epoch: u64,
     ) -> Result<(), StandbyError> {
@@ -217,12 +218,9 @@ impl StorageNode {
             .and_then(|place| usize::try_from(place).ok())
             .and_then(|place| self.listed.get(place))
             .map_or("its successor", String::as_str);
-        let mut answering = Watched {
-            silence: Some(self.silence()),
-            ..Watched::new(connection, || false, || self.clock.monotonic_nanos())
-        };
+        self.awaited(connection)?;
         let said = loop {
-            match wire::receive::<Succeeding>(&mut answering) {
+            match wire::receive::<Succeeding>(connection) {
                 // Its disk is taking its time, and it is there: read on, the
                 // silence counted from now, here and by the stop.
                 Ok(Some(Succeeding::Keeping)) => self.heard_successor(),
@@ -240,7 +238,7 @@ impl StorageNode {
                         reason = "a successor that does not hear it asks this node as it asks \
                                   every other"
                     )]
-                    let _ = send(&mut answering, &Shipped::Acknowledged(kept));
+                    let _ = send(connection, &Shipped::Acknowledged(kept));
                     break format!(
                         "stopped in order, handing over to {address}, which kept epoch {kept}"
                     );

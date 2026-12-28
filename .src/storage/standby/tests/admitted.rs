@@ -9,7 +9,6 @@
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::thread::JoinHandle;
 
 use super::*;
 use crate::storage::server::ALPN;
@@ -26,7 +25,7 @@ struct Unanswering {
     address: SocketAddr,
     asked: Arc<AtomicUsize>,
     stopping: Arc<AtomicBool>,
-    accepting: Option<JoinHandle<()>>,
+    accepting: Option<net::accepting::Accepting<()>>,
 }
 
 impl Unanswering {
@@ -37,7 +36,7 @@ impl Unanswering {
         let stopping = Arc::new(AtomicBool::new(false));
         let accepting = {
             let (asked, stopping) = (Arc::clone(&asked), Arc::clone(&stopping));
-            std::thread::spawn(move || {
+            net::accepting::started("a Storage node that answers nothing", move || {
                 // bounded: it listens as long as the test runs; its drop wakes it
                 for connection in listener.incoming() {
                     if stopping.load(Ordering::SeqCst) {
@@ -48,6 +47,7 @@ impl Unanswering {
                     }
                 }
             })
+            .expect("the thread started")
         };
         Self {
             address,

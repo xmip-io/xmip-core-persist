@@ -7,25 +7,23 @@
 //! is synced on a full batch, on each beat and when replay completes
 //! the whole copy. Only a synced standby can report that it is ready.
 //!
-//! **A stop ends it at once** (open problem 94): the stop shuts the socket
-//! it follows on ([`Followed`]), so a read waiting for the primary's next
-//! frame — a beat away, or its silence mid-copy — ends there, on Linux and
-//! macOS; Windows leaves such a read waiting, and the read looks at the stop
-//! each [`WATCH`] as the Storage server's connections do. A whole copy's
-//! wipe of its own databases looks at the stop between its pages. Until
-//! 2026-11-22 a stop waited out both, and a standby the service manager
-//! stopped while it was copied whole was killed 90 s later.
+//! **A stop ends it at once** (open problems 94 and 100): the stop ends the
+//! reads of the connection it follows on ([`Followed`], `net::reads`), so
+//! one waiting for the primary's next frame — a beat away, or its silence
+//! mid-copy — ends there on every operating system. A whole copy's wipe of
+//! its own databases looks at the stop between its pages. Until 2026-11-22
+//! a stop waited out both, and a standby the service manager stopped while
+//! it was copied whole was killed 90 s later.
 mod comparison;
 use comparison::Comparison;
-use std::net::{Shutdown, TcpStream};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use net::reads::{Cut, Reads};
 use net::watched::Watched;
 use secret::DataKey;
 use xcore::lock::Locked;
 
-use super::super::server::WATCH;
 use super::super::wire::{self, Request};
 use super::bootstrap::{BOOTSTRAP, Bootstrap};
 use super::copies::DATABASES;
@@ -68,39 +66,35 @@ pub(super) struct Taking {
     pages: Option<(u8, u64, u64, u64, Bootstrap)>,
 }
 
-/// The socket a standby follows its primary on, while it does: what its
-/// stop shuts, which ends a read blocked on it at once; and whether its
-/// primary has handed it anything on it yet.
+/// The connection a standby follows its primary on, while it does: what
+/// ends its reads as it stops; and whether its primary has handed it
+/// anything on it yet.
 #[derive(Default)]
 pub(super) struct Followed {
-    socket: Mutex<Option<TcpStream>>,
-    /// Set by the first frame its primary hands it on the socket held, so
+    cut: Mutex<Option<Cut>>,
+    /// Set by the first frame its primary hands it on the connection held, so
     /// it is following only once its primary hands it writes: a stop of
     /// that primary hands over to it (`super::succession`).
     heard: AtomicBool,
 }
 
 impl Followed {
-    /// `socket` the one followed on from now, or none: nothing heard on it
-    /// yet.
-    fn hold(&self, socket: Option<TcpStream>) {
+    /// The connection `cut` ends followed on from now, or none: nothing
+    /// heard on it yet.
+    fn hold(&self, cut: Option<Cut>) {
         self.heard.store(false, Ordering::SeqCst);
-        *self.socket.locked() = socket;
+        *self.cut.locked() = cut;
     }
 
-    /// The socket followed on shut, both ways, where there is one.
-    pub(super) fn shut(&self) {
-        let socket = self.socket.locked().take();
-        if let Some(socket) = socket {
-            #[expect(
-                clippy::let_underscore_must_use,
-                reason = "the read ends even if the peer already closed the socket"
-            )]
-            let _ = socket.shutdown(Shutdown::Both);
+    /// The reads of the connection followed on ended, where there is one.
+    pub(super) fn end(&self) {
+        let cut = self.cut.locked().take();
+        if let Some(cut) = cut {
+            cut.end();
         }
     }
 
-    /// Whether its primary has handed it a frame on the socket held.
+    /// Whether its primary has handed it a frame on the connection held.
     pub(super) fn heard(&self) -> bool {
         self.heard.load(Ordering::SeqCst)
     }
@@ -139,11 +133,8 @@ impl StorageNode {
 
     /// Its primary's frames taken until the primary falls silent for the
     /// silence, on the node's clock, stops in order, or the node stops: read
-    /// through the estate's watched connection (`net::watched`), which looks
-    /// at the stop each [`WATCH`] a read waits — Windows wakes a read blocked
-    /// on a socket shut from another thread only when its peer closes — and
-    /// the socket held for the stop to shut, which ends the read at once
-    /// where the platform wakes it, Linux and macOS.
+    /// through the estate's watched connection (`net::watched`), its reads
+    /// the stop's to end from the handshake on.
     fn following(
         &self,
         address: &str,
@@ -151,23 +142,27 @@ impl StorageNode {
         incremental: bool,
     ) -> Result<Ended, StandbyError> {
         let mut connection = self.connect(address, self.silence())?;
-        // Held before the stop is looked at, so a stop that shuts nothing
+        let reads = Reads::of(&connection.sock).map_err(StandbyError::Io)?;
+        // Held before the stop is looked at, so a stop that ends nothing
         // yet is seen before the first read.
-        self.followed.hold(connection.sock.try_clone().ok());
-        let asked = self.asked();
-        wire::send(&mut connection, &Request::Follow(asked, incremental))
+        self.followed.hold(Some(reads.cut()));
+        if self.stopping() {
+            return Ok(Ended::Lost);
+        }
+        let asked = Request::Follow(self.asked(), incremental);
+        // Its handshake is read as the first request is written.
+        reads
+            .waited(|| wire::send(&mut connection, &asked))
+            .unwrap_or_else(|| Err(std::io::ErrorKind::ConnectionAborted.into()))
             .map_err(StandbyError::Io)?;
+        let silent_after = net::watched::timeout(self.silence());
         connection
             .sock
-            .set_read_timeout(Some(WATCH))
+            .set_read_timeout(Some(silent_after))
             .map_err(StandbyError::Io)?;
         let mut watched = Watched {
             silence: Some(self.silence()),
-            ..Watched::new(
-                &mut connection,
-                || self.stopping(),
-                || self.clock.monotonic_nanos(),
-            )
+            ..Watched::new(&mut connection, reads, || self.clock.monotonic_nanos())
         };
         while !self.stopping() {
             let frame = super::shipped::receive(&mut watched)

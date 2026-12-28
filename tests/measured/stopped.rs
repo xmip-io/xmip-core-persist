@@ -5,11 +5,12 @@
 //! one following its primary, waiting for a beat ten seconds away, and one in
 //! the middle of a whole copy, its primary held between two pages. Until
 //! 2026-11-22 each waited out that read, and a standby the service manager
-//! stopped while it was copied whole was killed 90 s later. Held where the
-//! platform wakes a read blocked on a socket shut from another thread, Linux
-//! and macOS; Windows wakes it only as its peer closes, so a standby there
-//! ends within the Storage server's watch of 50 ms, the standby tests'
-//! outcome (`standby/tests/stopped.rs`), and is not held here. And a primary
+//! stopped while it was copied whole was killed 90 s later; and until
+//! 2026-12-28 one on Windows ended within the 50 ms at which its read looked
+//! at the stop (open problem 100). A Storage node's server a node keeps an
+//! idle connection to stops within a millisecond beyond the four wakes that
+//! stop makes, where it waited out those 50 ms on every operating system
+//! (open problem 342; `net::reads`). And a primary
 //! handing on a whole copy, stopped with its server, ends within a
 //! millisecond beyond the six wakes that stop makes, held by its wall clock
 //! alone (`woke_beside_a_plain_wake`): its standby, in the same process,
@@ -23,15 +24,15 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use xcore::JourneyId;
-#[cfg(unix)]
 use xcore::latency::Rounds;
 use xcore::latency::{PlainWake, spread, woke_beside_a_plain_wake};
 use xmip_core_persist::fixture::{Hooked, Hooks, Memory};
-#[cfg(unix)]
 use xmip_core_persist::storage::standby::Bootstrap;
-use xmip_core_persist::storage::{JourneyFacts, JourneyRecord};
+use xmip_core_persist::storage::{
+    Embedded, JourneyFacts, JourneyRecord, StorageClient, StorageServer, XmipStorage,
+};
 
-use super::authority::Authority;
+use super::authority::{Authority, nodes};
 use super::nodes::{Own, Served, listeners, timings};
 
 /// How many stops of each are timed.
@@ -39,8 +40,12 @@ const STOPS: usize = 25;
 
 /// The threads a stop wakes where a plain wake wakes one: the following
 /// thread, from its read, and the stopping thread, from its join.
-#[cfg(unix)]
 const WOKEN: u32 = 2;
+
+/// The threads a server's stop wakes: its accepting thread, knocked, and the
+/// one serving the connection, from its read; and the stopping thread from
+/// the join of each.
+const SERVER_WOKEN: u32 = 4;
 
 /// The threads a primary's stop with its server's wakes: its settling
 /// thread, from its rest, and its server's accepting thread, knocked; and
@@ -62,7 +67,6 @@ fn served(own: &Own, at: (TcpListener, &[String]), authority: &Authority) -> Ser
 }
 
 /// Until `holds`, or [`WITHIN`] passed.
-#[cfg(unix)]
 fn until(holds: impl Fn() -> bool) -> bool {
     let deadline = Instant::now() + WITHIN;
     while Instant::now() < deadline {
@@ -112,8 +116,28 @@ fn standby(listed: &[String], authority: &Authority) -> Served {
     late
 }
 
-// Linux and macOS: see the module's words on Windows.
-#[cfg(unix)]
+#[test]
+fn a_server_with_an_idle_connection_stops_within_a_millisecond_beyond_its_wakes() {
+    let authority = Authority::new();
+    let identity = authority.issue(&authority);
+    let mut rounds = Rounds::crossing(SERVER_WOKEN);
+    for _ in 0..STOPS {
+        let keys = secret::Held::new(secret::fixture::Memory::default());
+        let kek = secret::KekName::new("storage").expect("a name");
+        let engines = (Memory::default(), Memory::default(), Memory::default());
+        let storage = Embedded::open(engines.0, engines.1, engines.2, &keys, &kek);
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bound");
+        let address = listener.local_addr().expect("an address").to_string();
+        let storage = Arc::new(storage.expect("opened"));
+        let server = StorageServer::start(storage, listener, &identity, &nodes()).expect("served");
+        let node = StorageClient::new(&[address], &identity, WITHIN, WITHIN).expect("a node");
+        // Answered, and its connection kept for the next question.
+        node.read_journey(JourneyId::new(1)).expect("answered");
+        rounds.round(|| server.stop());
+    }
+    rounds.hold("a Storage node's server with an idle connection, stopped");
+}
+
 #[test]
 fn a_standby_following_its_primary_stops_within_a_millisecond_beyond_its_wakes() {
     let authority = Authority::new();
@@ -138,8 +162,6 @@ fn a_standby_following_its_primary_stops_within_a_millisecond_beyond_its_wakes()
     one_server.stop();
 }
 
-// Linux and macOS: see the module's words on Windows.
-#[cfg(unix)]
 #[test]
 fn a_standby_copied_whole_stops_within_a_millisecond_beyond_its_wakes() {
     let authority = Authority::new();
