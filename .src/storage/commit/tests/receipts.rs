@@ -51,6 +51,9 @@ fn receipts_kept_for_unlike_times_never_wait_on_each_other() {
     let (writer, _) = writer_at(&Arc::default(), &Arc::default(), &keys(), told);
     writer.submit(ask(1, 1, MINUTE * 60)).expect("an hour");
     writer.submit(ask(2, 2, MINUTE)).expect("a minute");
+    writer
+        .submit(ask(3, 5, Duration::MAX))
+        .expect("without end");
     clock.pass(MINUTE);
     writer.submit(Op::Maintenance).expect("maintenance");
     assert!(matches!(
@@ -59,6 +62,12 @@ fn receipts_kept_for_unlike_times_never_wait_on_each_other() {
     ));
     assert!(matches!(
         writer.submit(ask(1, 4, MINUTE * 60)),
+        Ok(Done::Written)
+    ));
+    clock.pass(MINUTE * 60 * 24 * 365);
+    writer.submit(Op::Maintenance).expect("maintenance");
+    assert!(matches!(
+        writer.submit(ask(3, 6, Duration::MAX)),
         Ok(Done::Written)
     ));
 }
