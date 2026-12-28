@@ -99,7 +99,7 @@ pub use dead::{
 };
 pub use due::{DuePart, DueQueue};
 pub use durable::Durable;
-pub use embedded::{Embedded, WRITER_KEPT};
+pub use embedded::{AuditKeeper, Embedded, WRITER_KEPT};
 pub use facts::{AuditFacts, JourneyFacts, MessageFacts};
 pub use failed::{Failed, FailedQueue, Failure};
 pub use hand_on::{HandOn, Wait};
@@ -820,7 +820,7 @@ pub trait XmipStorage: AdministrationStorage {
     fn write_audit(&self, entry: &AuditEntry) -> Result<(), PersistError>;
 
     /// The audit keeper: move up to `most` audit records, oldest first, to
-    /// the administration database, each once by its identifier, its body
+    /// the audit database, each once by its identifier, its body
     /// in chunks of `chunk` bytes — the size the runtime writes a Stream in
     /// — and each Stream it carries in chunks beside it with the Stream's
     /// record (ADR-0070; `audited`, `kept_audit`), chained in its writer's

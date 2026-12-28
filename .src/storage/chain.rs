@@ -35,6 +35,8 @@
 //! here is found by the kept table's index on the writer and the number
 //! ([`super::Ask::AuditChain`]) and digested by [`chain_digest`].
 
+use std::collections::HashMap;
+
 use codec::form::Form;
 use codec::writer::ByteWriter;
 use xcore::StreamId;
@@ -83,27 +85,47 @@ pub fn carried_streams(entry: &AuditEntry) -> Vec<StreamId> {
     carried
 }
 
-/// `kept`, which carries `streams`, given its place in its writer's
-/// chain after the head `store` holds; and the head moved to it, to go in
-/// the record's own write.
-///
-/// # Errors
-///
-/// A head that cannot be read, or is not one.
-pub(crate) fn link<A: Engine>(
-    store: &EncryptedStore<A>,
-    kept: &mut KeptAudit,
-    streams: &[StreamRecord],
-) -> Result<RecordChange<'static>, PersistError> {
-    let writer = kept.facts.writer.as_bytes().to_vec();
-    let head = match store.get(CHAIN, &writer)? {
-        Some(bytes) => Head::from_bytes(&bytes).ok_or_else(cut)?,
-        None => Head::GENESIS,
-    };
-    (kept.facts.position, kept.facts.previous) = head.next();
-    kept.facts.digest = chain_digest(kept, streams);
-    let moved = head.after(kept.facts.digest);
-    Ok((CHAIN, writer, Some(moved.bytes().to_vec())))
+/// The head of each writer's chain as one write of the keeper moves it:
+/// read once from the store, each record of the write linked to the one
+/// before it, and moved in that write.
+#[derive(Debug, Default)]
+pub(crate) struct Heads(HashMap<String, Head>);
+
+impl Heads {
+    /// `kept`, which carries `streams`, given its place in its writer's
+    /// chain, after the head `store` holds or the last one linked here.
+    ///
+    /// # Errors
+    ///
+    /// A head that cannot be read, or is not one.
+    pub(crate) fn link<A: Engine>(
+        &mut self,
+        store: &EncryptedStore<A>,
+        kept: &mut KeptAudit,
+        streams: &[StreamRecord],
+    ) -> Result<(), PersistError> {
+        let writer = kept.facts.writer.as_str();
+        let head = match self.0.get(writer) {
+            Some(head) => *head,
+            None => match store.get(CHAIN, writer.as_bytes())? {
+                Some(bytes) => Head::from_bytes(&bytes).ok_or_else(cut)?,
+                None => Head::GENESIS,
+            },
+        };
+        (kept.facts.position, kept.facts.previous) = head.next();
+        kept.facts.digest = chain_digest(kept, streams);
+        let moved = head.after(kept.facts.digest);
+        self.0.insert(kept.facts.writer.clone(), moved);
+        Ok(())
+    }
+
+    /// Each head moved, to go in the write of the records linked.
+    pub(crate) fn moved(self) -> impl Iterator<Item = RecordChange<'static>> {
+        self.0.into_iter().map(|(writer, head)| {
+            let bytes = Some(head.bytes().to_vec());
+            (CHAIN, writer.into_bytes(), bytes)
+        })
+    }
 }
 
 fn cut() -> PersistError {

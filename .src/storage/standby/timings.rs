@@ -42,4 +42,7 @@ pub struct Timings {
     /// The most bytes of the records it wrote its primary's writer keeps
     /// ([`crate::storage::WRITER_KEPT`] by default).
     pub writer_kept: usize,
+    /// The size its primary keeps an audit record's body in chunks of: the
+    /// one the runtime writes a Stream in.
+    pub chunk: usize,
 }

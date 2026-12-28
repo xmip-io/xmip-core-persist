@@ -44,6 +44,7 @@ pub(super) fn timings(beat: Duration, silence: Duration) -> Timings {
         kept: 1 << 20,
         unwaited: UNWAITED,
         writer_kept: WRITER_KEPT,
+        chunk: 40 * 1024,
     }
 }
 

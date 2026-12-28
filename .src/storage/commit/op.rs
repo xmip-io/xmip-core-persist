@@ -67,8 +67,8 @@ pub(crate) enum Op {
     /// An entry's Journeys written and the entry taken out, audited.
     Replay(Box<Replay>),
     Audit(Box<AuditEntry>),
-    /// The keeper moved audit record `sequence`: forget it here, where the
-    /// keeper has not moved past it already.
+    /// The keeper kept every audit record before this number: forget those
+    /// still here.
     Kept(u64),
     Delivered(String, u128),
 }

@@ -207,7 +207,9 @@ claim performs no reads. Update Storage servers before clients using this packet
   (`HandOn::kept_for_nanos`, a held Message moved to a Port its node
   sends), as one atomic write; write an
   audit record to the runtime database; `keep_audit`, the audit keeper,
-  moving each to the audit database exactly once, by its
+  which the primary runs itself, a page of 256 to a synced write, woken by
+  the write that fills it (`embedded::keeping`; ADR-0070, amendment
+  2026-12-27), moving each to the audit database exactly once, by its
   identifier — a record of an act on a Message, which carries the Message
   in full (`Audited`), with the bytes of every Stream its Sections are over
   copied beside it a chunk at a time, a Stream two Sections share once, and
@@ -793,7 +795,7 @@ never waits while another thread syncs the log, and goes with the process
 until then — and SQLite's
 write-ahead log committed under `synchronous = NORMAL`, synced with its next
 `FULL` commit. `Engine::sync` makes everything written before it durable on
-its own: RocksDB's `flush_wal`, a full checkpoint of SQLite's log. It is how
+its own: RocksDB's `flush_wal`, a synced commit of SQLite's. It is how
 `XmipStorage::write_chunk` writes a Stream's chunks, so
 a receive cycle costs one sync, its Publication's, and how
 `XmipStorage::write_crossings` writes a node's crossing counts, with their

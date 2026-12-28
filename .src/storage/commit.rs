@@ -43,6 +43,7 @@ mod kept;
 mod kinds;
 mod moving;
 mod op;
+mod recorded;
 mod retention;
 mod source;
 mod syncer;
@@ -56,6 +57,7 @@ pub(crate) use kinds::{
     KEPT, MESSAGE, NEXT, PLACES, PUBLICATION, SEQUENCE, STREAM,
 };
 pub(crate) use op::{Done, Op};
+pub(crate) use recorded::Recorded;
 
 use kept::Kept;
 use moving::Moving;
@@ -91,6 +93,8 @@ pub(crate) struct Committer {
     /// Each sequence's head a batch under way moved, with when it is
     /// durable, shared with the writer.
     moving: Arc<Moving>,
+    /// Where the audit sequence stands, told to the keeper ([`recorded`]).
+    pub(super) recorded: Arc<Recorded>,
 }
 
 impl Committer {
@@ -109,11 +113,14 @@ impl Committer {
         most: Arc<AtomicUsize>,
     ) -> Result<Self, PersistError> {
         let moving = Arc::new(Moving::default());
-        let writer = Writer::start(store, told, (most, Arc::clone(&moving)))?;
+        let recorded = Arc::new(Recorded::at(sequence(&store, NEXT)?));
+        let beside = (most, Arc::clone(&moving), Arc::clone(&recorded));
+        let writer = Writer::start(store, told, beside)?;
         Ok(Self {
             waiting: Waiting::new(Box::new(writer)),
             admission: None,
             moving,
+            recorded,
         })
     }
 
@@ -183,6 +190,10 @@ struct Writer<R> {
     under_way: Option<Durable>,
     /// Each sequence's head a batch under way moved ([`moving`]).
     moving: Arc<Moving>,
+    /// Who is told of each audit record written ([`recorded`]).
+    recorded: Arc<Recorded>,
+    /// Every audit record before this number is out of its database.
+    taken_out: u64,
 }
 
 impl<R: Engine> Decides for Writer<R> {
@@ -221,11 +232,12 @@ impl<R: Engine> Decides for Writer<R> {
 
 impl<R: Engine> Writer<R> {
     /// The writer over `store`, as [`Committer::start`] starts it, keeping
-    /// nothing yet, telling `moving` of each head a batch moves.
+    /// nothing yet, telling `moving` of each head a batch moves and
+    /// `recorded` of each audit record.
     fn start(
         store: Arc<EncryptedStore<R>>,
         (clock, columns, epoch, watch): (Arc<dyn Clock>, Arc<Columns>, Arc<AtomicU64>, Arc<Watch>),
-        (most, moving): (Arc<AtomicUsize>, Arc<Moving>),
+        (most, moving, recorded): (Arc<AtomicUsize>, Arc<Moving>, Arc<Recorded>),
     ) -> Result<Self, PersistError>
     where
         R: 'static,
@@ -245,6 +257,8 @@ impl<R: Engine> Writer<R> {
             sweep_after: 0,
             under_way: None,
             moving,
+            recorded,
+            taken_out: 0,
         })
     }
 
@@ -287,6 +301,14 @@ impl<R: Engine> Writer<R> {
                 batch.taken((staged.written, staged.changes, staged.laid));
             }
         }
+        let kept = self.recorded.kept();
+        if kept > self.taken_out && !batch.changes.is_empty() {
+            let mut staged = batch.staged();
+            let taken = recorded::taken_out(&self.store, &mut staged, kept);
+            if told(taken, "audit records kept taken out").is_some() {
+                batch.taken((staged.written, staged.changes, staged.laid));
+            }
+        }
         let settled = super::due::settle(&self.store, &mut batch);
         // Each queue it puts a Message in, as it found them.
         let moved = watch::moved(&self.store, &batch);
@@ -321,8 +343,14 @@ impl<R: Engine> Writer<R> {
         let written = match written {
             Ok(()) => {
                 self.kept.trim(most);
+                if !empty {
+                    self.taken_out = kept;
+                }
                 // Readable now: every node waiting on a queue it moved woken.
                 self.watch.moved(&moved);
+                if self.next != before {
+                    self.recorded.written(self.next, &durable);
+                }
                 Ok(())
             }
             Err(error @ PersistError::Unconfirmed { .. }) => {
@@ -486,26 +514,7 @@ impl<R: Engine> Writer<R> {
                 Ok(Done::Written)
             }
             Op::Delivered(location, id) => self.delivered(&location, id, batch),
-            Op::Kept(number) => {
-                let kept = match batch.read(&self.store, SEQUENCE, KEPT)? {
-                    Some(bytes) => {
-                        u64::from_be_bytes(*bytes.as_array::<8>().ok_or_else(|| {
-                            malformed("an audit sequence that is not eight bytes")
-                        })?)
-                    }
-                    None => 0,
-                };
-                if kept != number {
-                    return Ok(Done::Yes(false));
-                }
-                batch.put(AUDIT, number.to_be_bytes().to_vec(), None);
-                batch.put(
-                    SEQUENCE,
-                    KEPT.to_vec(),
-                    Some((number + 1).to_be_bytes().to_vec()),
-                );
-                Ok(Done::Yes(true))
-            }
+            Op::Kept(to) => recorded::taken_out(&self.store, batch, to).map(Done::Yes),
         }
     }
 }

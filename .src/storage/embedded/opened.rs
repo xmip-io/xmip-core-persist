@@ -9,7 +9,7 @@ use xcore::told::told;
 use xcore::{Clock, SystemClock};
 
 use super::super::columns::Columns;
-use super::super::commit::Committer;
+use super::super::commit::{Committer, KEPT, sequence};
 use super::super::monotonic_clock::MonotonicClock;
 use super::super::row;
 use super::super::schema::Database;
@@ -112,6 +112,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
         let epoch = Arc::new(AtomicU64::new(0));
         let watch = Arc::new(Watch::default());
         let kept = Arc::new(AtomicUsize::new(WRITER_KEPT));
+        let first = sequence(&runtime, KEPT)?;
         let committer = Committer::start(
             Arc::clone(&runtime),
             (
@@ -133,7 +134,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
             committer,
             clock,
             administering: Mutex::new(()),
-            keeping: Mutex::new(()),
+            keeping: Mutex::new(first),
             versions,
             watch,
             kept,

@@ -10,7 +10,7 @@ use secret::{Held, KekName};
 use xcore::{Clock, JourneyId, SystemClock};
 
 use super::super::waiting::Decides;
-use super::super::{Op, Writer};
+use super::super::{Op, Recorded, Writer};
 use super::*;
 use crate::EncryptedStore;
 use crate::fixture::crowd::{LEASE, QUEUE, hand_on, node, published};
@@ -111,7 +111,8 @@ fn writer(hooks: &Arc<Hooks>) -> Writer<Hooked<Memory>> {
     let columns = Arc::new(Columns::of(Database::Runtime));
     let told = (clock, columns, Arc::new(AtomicU64::new(1)), Arc::default());
     let most = Arc::new(AtomicUsize::new(crate::storage::WRITER_KEPT));
-    Writer::start(store, told, (most, Arc::default())).expect("the writer")
+    let recorded = Arc::new(Recorded::at(0));
+    Writer::start(store, told, (most, Arc::default(), recorded)).expect("the writer")
 }
 
 /// A claim on the Message of the Journey `number`.

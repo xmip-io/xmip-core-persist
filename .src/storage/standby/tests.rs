@@ -24,6 +24,7 @@ fn timings() -> Timings {
         kept: 1 << 20,
         unwaited: crate::storage::UNWAITED,
         writer_kept: crate::storage::WRITER_KEPT,
+        chunk: 4096,
     }
 }
 
@@ -254,6 +255,7 @@ fn until(within: Duration, holds: impl Fn() -> bool) -> bool {
 }
 
 mod admitted;
+mod audited;
 mod bootstrap;
 mod catch_up;
 mod costs;

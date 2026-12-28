@@ -7,43 +7,100 @@
 //! (ADR-0070, `super::super::audited`) — and its body, its record and the
 //! Message it carries, in chunks of its own beside its row, as a Stream is
 //! kept (ADR-0070, amendment 2026-10-10; `super::super::kept_audit`).
-use std::fmt;
+//!
+//! **A page at a time** (open problem 719; ADR-0070, amendment 2026-12-27):
+//! what waits is kept in one synced write, up to [`PAGE`] records or
+//! [`PAGE_BYTES`] of them, and taken out of the runtime database with the
+//! next write made there, so the audit costs a sync a page and never one a
+//! record. Cut short between the two, the next page finds each record kept by
+//! its identifier.
+use std::collections::HashSet;
+use std::io::Read as _;
 
 use xcore::lock::Locked;
 
 use codec::form::Form;
 use xcore::{AuditId, StreamId};
 
-use super::super::audit_entry::AuditEntry;
+use super::super::ChunkReader;
+use super::super::audit_entry::{AuditBody, AuditEntry};
 use super::super::audited::{
     KEPT_AUDIT_STREAM, KEPT_AUDIT_STREAMS, KeptStream, chunk_key as kept_chunk_key, stream_key,
 };
-use super::super::chain::{self, carried_streams};
+use super::super::chain::{Heads, carried_streams};
 use super::super::columns::KEPT_AUDIT;
 use super::super::commit::{AUDIT, CHUNK, KEPT, NEXT, Op, STREAM, sequence};
 use super::super::facts::AuditFacts;
 use super::super::kept_audit::{KEPT_AUDIT_BODY, KeptAudit, body_key};
+use super::super::query::{Ask, Query, Span};
 use super::super::record::{StreamChunk, malformed};
 use super::super::stream::{StreamDigest, StreamRecord};
-use super::Embedded;
+use super::{Embedded, XmipStorage};
 use crate::storage::stream::chunk_key;
 use crate::{Engine, PersistError, RecordChange};
 
-/// The `audit_stream` rows of the Streams a record carries, and their
-/// records.
-type Kept = (Vec<RecordChange<'static>>, Vec<StreamRecord>);
+/// The most records one page keeps.
+pub(super) const PAGE: u32 = 256;
+
+/// The bytes of bodies and Streams a page is ended by: the record that
+/// reaches them is its last.
+const PAGE_BYTES: usize = 4 * 1024 * 1024;
+
+/// The bytes of chunks held before they are written, unsynced, ahead of the
+/// page's own write.
+const HELD_BYTES: usize = 1024 * 1024;
+
+/// What one write of the keeper keeps.
+#[derive(Default)]
+struct Page {
+    /// Each record, its Streams' rows and the chunks not written yet.
+    changes: Vec<RecordChange<'static>>,
+    /// The bytes of the chunks among them.
+    held: usize,
+    /// The bytes of every chunk of the page, written or held.
+    bytes: usize,
+    /// The identifiers it keeps: a record written twice is kept once.
+    taken: HashSet<u128>,
+    heads: Heads,
+}
 
 impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
-    /// Each audit record the keeper has not moved yet, oldest first: what a
-    /// check of a stopped node's audit reads (`runtime::storage::stopped`).
+    /// Every audit record written, once: those the keeper kept, then those
+    /// it has not moved yet, oldest first. Each record's facts and its body
+    /// as its writer wrote it: what a check of a stopped node's audit reads
+    /// (`runtime::storage::stopped`).
     ///
     /// # Errors
     ///
-    /// Where one cannot be read, or is gone.
-    pub fn waiting_audit(&self, mut each: impl FnMut(AuditEntry)) -> Result<(), PersistError> {
+    /// Where one cannot be read, or is not as it was kept.
+    pub fn written_audit(
+        &self,
+        mut each: impl FnMut(AuditFacts, Vec<u8>),
+    ) -> Result<(), PersistError> {
         let _keeping = self.keeping.locked();
+        let every = Query {
+            ask: Ask::AuditOccurred {
+                occurred: Span::ALL,
+            },
+            most: u32::MAX,
+            newest_first: false,
+        };
+        for id in self.query(&every)? {
+            let id = AuditId::new(id);
+            let gone = || malformed(format!("the kept audit record {id} is gone"));
+            let facts = self.kept(id)?.ok_or_else(gone)?.facts;
+            let mut body = Vec::new();
+            ChunkReader::audit_body(self, id)?
+                .ok_or_else(gone)?
+                .read_to_end(&mut body)
+                .map_err(|error| malformed(error.to_string()))?;
+            each(facts, AuditBody::from_bytes(&body)?.body);
+        }
         for number in sequence(&self.runtime, KEPT)?..sequence(&self.runtime, NEXT)? {
-            each(self.waiting(number)?);
+            let entry = self.waiting(number)?;
+            if self.kept(entry.id)?.is_none() {
+                each(entry.facts, entry.body);
+            }
         }
         Ok(())
     }
@@ -54,93 +111,158 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
     }
 
     /// Move up to `most` audit records, oldest first, each body in chunks
-    /// of `chunk` bytes: `keep_audit`.
+    /// of `chunk` bytes, a page at a time: `keep_audit`. Only records whose
+    /// own write is durable (`super::super::commit::recorded`), and each out
+    /// of the runtime database, durable, once this returns.
     pub(super) fn keep(&self, most: u32, chunk: usize) -> Result<u32, PersistError> {
-        let _keeping = self.keeping.locked();
-        let kept = sequence(&self.runtime, KEPT)?;
-        let next = sequence(&self.runtime, NEXT)?;
         let mut moved = 0;
-        for number in kept..next.min(kept.saturating_add(u64::from(most))) {
-            let mut entry = self.waiting(number)?;
-            // Kept by its identifier, once, with its index entries: a
-            // record already there — this move cut short before, or the
-            // same record written twice — is not kept again.
-            // Chained as it is kept, after the last record of its writer's
-            // chain, the chain's head moved in the same write (`chain`).
-            let id = entry.id.value().to_be_bytes();
-            if self.audit.get(KEPT_AUDIT, &id)?.is_none() {
-                let (mut changes, streams) = self.streams_kept(&entry)?;
-                // Its facts moved over, not copied: what is kept of the
-                // body after reads its identifier, body and Streams alone.
-                let mut kept = KeptAudit {
-                    id: entry.id,
-                    streams: carried_streams(&entry),
-                    facts: std::mem::take(&mut entry.facts),
-                };
-                self.body_kept(&entry, chunk, &mut kept.facts)?;
-                changes.push(chain::link(&self.audit, &mut kept, &streams)?);
-                changes.push((KEPT_AUDIT, id.to_vec(), Some(kept.bytes())));
-                self.indexed((&self.audit, &self.audit_columns), changes)?;
+        while moved < most {
+            match self.page_kept((most - moved).min(PAGE), chunk)? {
+                0 => break,
+                kept => moved += kept,
             }
-            if !self.yes(Op::Kept(number))? {
-                break;
-            }
-            moved += 1;
         }
+        let kept = *self.keeping.locked();
+        self.yes(Op::Kept(kept))?;
         Ok(moved)
     }
 
-    /// Each Stream `entry` carries, once, kept beside it in the audit
-    /// database a chunk at a time, each unsynced — the
-    /// record's own write, synced, after them makes them durable with it —
-    /// and its `audit_stream` row, to go in that write: Xmip Storage's to
-    /// set, from the Stream's own record — with those records, in order.
-    fn streams_kept(&self, entry: &AuditEntry) -> Result<Kept, PersistError> {
-        let carried = carried_streams(entry);
-        let (mut rows, mut records) = (
-            Vec::with_capacity(carried.len()),
-            Vec::with_capacity(carried.len()),
-        );
-        for stream in carried {
-            let row = KeptStream {
-                audit: entry.id,
-                stream: self.stream_kept(entry.id, stream)?,
-            };
-            let key = stream_key(entry.id, stream);
-            rows.push((KEPT_AUDIT_STREAMS, key, Some(row.bytes())));
-            records.push(row.stream);
+    /// One page of up to `most` records kept, durable; how many.
+    pub(super) fn page_kept(&self, most: u32, chunk: usize) -> Result<u32, PersistError> {
+        let mut keeping = self.keeping.locked();
+        let next = self.committer.recorded.durable()?;
+        let first = *keeping;
+        let mut page = Page::default();
+        let mut moved = 0;
+        for number in first..next.min(first.saturating_add(u64::from(most))) {
+            if page.bytes >= PAGE_BYTES {
+                break;
+            }
+            let entry = self.waiting(number)?;
+            match self.taken(&mut page, entry, chunk) {
+                Ok(()) => moved += 1,
+                // Those before it are kept; it stands first in the next page.
+                Err(_) if moved > 0 => break,
+                Err(error) => return Err(error),
+            }
         }
-        Ok((rows, records))
+        if moved == 0 {
+            return Ok(0);
+        }
+        // The chains' heads moved in the records' own write (`chain`).
+        let mut changes = page.changes;
+        changes.extend(page.heads.moved());
+        if !changes.is_empty() {
+            self.indexed((&self.audit, &self.audit_columns), changes)?;
+        }
+        *keeping = first + u64::from(moved);
+        self.committer.recorded.keep(*keeping);
+        drop(keeping);
+        Ok(moved)
     }
 
-    /// The Stream `stream` the audit record `id` carries, its chunks kept
-    /// beside the record, and its own record.
-    fn stream_kept(&self, id: AuditId, stream: StreamId) -> Result<StreamRecord, PersistError> {
-        let missing = |what: &dyn fmt::Display| {
-            malformed(format!(
-                "the audit record {id} carries the Stream {stream}, and the Ledger holds {what}"
-            ))
+    /// `entry` taken into `page`, once by its identifier, chained as it is
+    /// taken, after the last record of its writer's chain. One already kept
+    /// — a page cut short before, or the same record written twice — is not
+    /// kept again.
+    fn taken(
+        &self,
+        page: &mut Page,
+        mut entry: AuditEntry,
+        chunk: usize,
+    ) -> Result<(), PersistError> {
+        let id = entry.id.value();
+        let key = id.to_be_bytes().to_vec();
+        if page.taken.contains(&id) || self.audit.get(KEPT_AUDIT, &key)?.is_some() {
+            return Ok(());
+        }
+        // Every read before anything is taken: a record whose Stream is not
+        // there leaves the page as it was.
+        let carried = carried_streams(&entry);
+        let mut streams = Vec::with_capacity(carried.len());
+        for stream in &carried {
+            streams.push(self.stream_carried(entry.id, *stream)?);
+        }
+        for record in &streams {
+            self.stream_kept(page, entry.id, record)?;
+        }
+        // Its facts moved over, not copied: what is kept of the body after
+        // reads its identifier, body and Streams alone.
+        let mut kept = KeptAudit {
+            id: entry.id,
+            streams: carried,
+            facts: std::mem::take(&mut entry.facts),
         };
-        let record: StreamRecord = self
-            .read(STREAM, &stream.value().to_be_bytes())?
-            .ok_or_else(|| missing(&"no record of it"))?;
+        self.body_kept(page, &entry, chunk, &mut kept.facts)?;
+        page.heads.link(&self.audit, &mut kept, &streams)?;
+        for stream in streams {
+            let key = stream_key(entry.id, stream.stream);
+            let row = KeptStream {
+                audit: entry.id,
+                stream,
+            };
+            page.changes
+                .push((KEPT_AUDIT_STREAMS, key, Some(row.bytes())));
+        }
+        page.changes.push((KEPT_AUDIT, key, Some(kept.bytes())));
+        page.taken.insert(id);
+        Ok(())
+    }
+
+    /// `chunk` held in `page`, and what it holds written, unsynced, once it
+    /// is [`HELD_BYTES`]: the page's own write, synced, after them makes
+    /// them durable with it.
+    fn chunk_taken(
+        &self,
+        page: &mut Page,
+        (kind, key, bytes): (&'static str, Vec<u8>, Vec<u8>),
+    ) -> Result<(), PersistError> {
+        page.held += bytes.len();
+        page.bytes += bytes.len();
+        page.changes.push((kind, key, Some(bytes)));
+        if page.held < HELD_BYTES {
+            return Ok(());
+        }
+        page.held = 0;
+        let (chunks, rows): (Vec<_>, Vec<_>) = std::mem::take(&mut page.changes)
+            .into_iter()
+            .partition(|(kind, ..)| [KEPT_AUDIT_STREAM, KEPT_AUDIT_BODY].contains(kind));
+        page.changes = rows;
+        self.audit.apply_deferred(&chunks)
+    }
+
+    /// The record of the Stream `stream` the audit record `id` carries, as
+    /// Xmip Storage holds it.
+    fn stream_carried(&self, id: AuditId, stream: StreamId) -> Result<StreamRecord, PersistError> {
+        self.read(STREAM, &stream.value().to_be_bytes())?
+            .ok_or_else(|| missing(id, stream, "no record of it"))
+    }
+
+    /// Each chunk of `stream`, which the audit record `id` carries, kept
+    /// beside the record.
+    fn stream_kept(
+        &self,
+        page: &mut Page,
+        id: AuditId,
+        record: &StreamRecord,
+    ) -> Result<(), PersistError> {
+        let stream = record.stream;
         for index in 0..record.chunks {
             let chunk: StreamChunk = self
                 .read(CHUNK, &chunk_key(stream, index))?
-                .ok_or_else(|| missing(&format_args!("no chunk {index} of it")))?;
+                .ok_or_else(|| missing(id, stream, &format!("no chunk {index} of it")))?;
             let key = kept_chunk_key(id, stream, index);
-            self.audit
-                .apply_deferred(&[(KEPT_AUDIT_STREAM, key, Some(chunk.bytes()))])?;
+            self.chunk_taken(page, (KEPT_AUDIT_STREAM, key, chunk.bytes()))?;
         }
-        Ok(record)
+        Ok(())
     }
 
-    /// The body of `entry` kept beside it in chunks of `chunk` bytes, each
-    /// unsynced as a Stream's copy is — the record's own write, synced,
-    /// makes them durable with it — and its length, its chunks and the
-    /// SHA-256 of its bytes, taken as they pass, set in `facts`.
+    /// The body of `entry` kept beside it in chunks of `chunk` bytes, as a
+    /// Stream's copy is, and its length, its chunks and the SHA-256 of its
+    /// bytes, taken as they pass, set in `facts`.
     fn body_kept(
         &self,
+        page: &mut Page,
         entry: &AuditEntry,
         chunk: usize,
         facts: &mut AuditFacts,
@@ -151,8 +273,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
         for piece in body.chunks(chunk.max(1)) {
             digest.update(piece);
             let key = body_key(entry.id, index);
-            self.audit
-                .apply_deferred(&[(KEPT_AUDIT_BODY, key, Some(piece.to_vec()))])?;
+            self.chunk_taken(page, (KEPT_AUDIT_BODY, key, piece.to_vec()))?;
             index += 1;
         }
         facts.body_length = body.len() as u64;
@@ -216,6 +337,12 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
             .transpose()
             .map_err(PersistError::from)
     }
+}
+
+fn missing(id: AuditId, stream: StreamId, what: &str) -> PersistError {
+    malformed(format!(
+        "the audit record {id} carries the Stream {stream}, and the Ledger holds {what}"
+    ))
 }
 
 #[cfg(test)]

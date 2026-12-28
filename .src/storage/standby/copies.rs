@@ -18,8 +18,10 @@
 //! nothing past it: a standby never holds a write its primary could still
 //! lose, as it would, promoted, over one its primary's process took with it.
 
+mod handing;
+
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use xcore::lock::Locked;
@@ -27,7 +29,7 @@ use xcore::lock::Locked;
 use xcore::wake::Revision;
 
 use super::position::position;
-use super::replay::{CatchUp, Replay, Stored, Window};
+use super::replay::{Replay, Stored, Window};
 use crate::encrypted_store::OWN;
 use crate::{Change, Engine, PersistError, borrowed};
 
@@ -47,6 +49,17 @@ struct Kept {
     /// before it is synced, and may be handed on.
     synced: u64,
     window: Window,
+}
+
+/// Where one database's writes stand, as its last write left them, read
+/// without its lock: a write holds the lock until its engine synced it, tens
+/// of milliseconds for a page of audit records, and whoever ships another
+/// database or only says where this one stands waits for none of it (open
+/// problem 719).
+#[derive(Debug, Default)]
+struct Stands {
+    next: AtomicU64,
+    synced: AtomicU64,
 }
 
 impl Kept {
@@ -72,6 +85,8 @@ pub struct Copies {
     /// standby following it, new when a node starts one of its own.
     history: Mutex<u128>,
     kept: [Mutex<Kept>; DATABASES],
+    /// Where each stands ([`Stands`]), moved under its lock.
+    stands: [Stands; DATABASES],
     /// The rolling budget per database. A whole copy also keeps the
     /// writes it still needs on disk until it reaches live replay.
     pub(super) most: usize,
@@ -107,6 +122,10 @@ impl Copies {
                     ..Kept::default()
                 })
             }),
+            stands: next.map(|next| Stands {
+                next: next.into(),
+                synced: next.into(),
+            }),
             most,
             told: Revision::new(),
             closed: AtomicBool::new(false),
@@ -129,6 +148,21 @@ impl Copies {
         self.kept[database].locked()
     }
 
+    /// Where `database` stands said, as `kept`, still locked, has it.
+    fn stand(&self, database: usize, kept: &Kept) {
+        let stands = &self.stands[database];
+        stands.next.store(kept.next, Ordering::SeqCst);
+        stands.synced.store(kept.synced, Ordering::SeqCst);
+    }
+
+    /// The number the next write of each database takes, one under way in
+    /// any not waited for: what is said of the node. [`Copies::next`] waits.
+    pub(super) fn standing(&self) -> [u64; DATABASES] {
+        self.stands
+            .each_ref()
+            .map(|stands| stands.next.load(Ordering::SeqCst))
+    }
+
     /// The history the numbers count.
     #[must_use]
     pub fn history(&self) -> u128 {
@@ -146,12 +180,13 @@ impl Copies {
     pub fn restart(&self, history: u128, next: [u64; DATABASES]) {
         let mut kept: Vec<MutexGuard<'_, Kept>> = (0..DATABASES).map(|d| self.kept(d)).collect();
         *self.history.locked() = history;
-        for (kept, next) in kept.iter_mut().zip(next) {
+        for (database, (kept, next)) in kept.iter_mut().zip(next).enumerate() {
             **kept = Kept {
                 next,
                 synced: next,
                 ..Kept::default()
             };
+            self.stand(database, kept);
         }
     }
 
@@ -211,6 +246,7 @@ impl Copies {
         if durable {
             kept.synced = kept.next;
         }
+        self.stand(database, &kept);
         drop(kept);
         if advanced {
             self.tell();
@@ -235,6 +271,7 @@ impl Copies {
         let was = kept.synced;
         kept.synced = was.max(upto.min(kept.next));
         let advanced = kept.synced > was;
+        self.stand(database, &kept);
         drop(kept);
         if advanced {
             self.tell();
@@ -277,6 +314,7 @@ impl Copies {
         batch.push((&key, value.as_deref()));
         engine.apply_deferred(&batch)?;
         kept.keep(database, Stored::Memory(Replay::Rows(changes)), self.most);
+        self.stand(database, &kept);
         drop(kept);
         self.tell();
         Ok(())
@@ -301,76 +339,9 @@ impl Copies {
         kept.window = Window::default();
         kept.next = number + 1;
         kept.synced = kept.next;
+        self.stand(database, &kept);
         drop(kept);
         self.tell();
-        Ok(())
-    }
-
-    /// The writes of `database` from the number `from` on that are synced,
-    /// up to `most` bytes but at least one where there is one.
-    ///
-    /// # Errors
-    ///
-    /// [`Behind::Past`] where what follows `from` is no longer kept.
-    pub fn since(&self, database: usize, from: u64, most: usize) -> Result<Vec<Copy>, Behind> {
-        let writes = self.replay(database, from, most)?;
-        writes
-            .into_iter()
-            .map(|(number, write)| Ok((number, write.rows()?)))
-            .collect()
-    }
-
-    /// Register the starting position before reading the first page.
-    pub(super) fn protect(&self, database: usize) -> (u64, CatchUp) {
-        let mut kept = self.kept(database);
-        let next = kept.next;
-        (next, kept.window.protect(next))
-    }
-
-    pub(super) fn shipping(
-        &self,
-        database: usize,
-        from: u64,
-        guard: &mut Option<CatchUp>,
-    ) -> Result<Vec<(u64, Stored)>, Behind> {
-        let kept = self.kept(database);
-        kept.window.shipping(guard, from, kept.synced, kept.next)
-    }
-
-    pub(super) fn replay(
-        &self,
-        database: usize,
-        from: u64,
-        most: usize,
-    ) -> Result<Vec<(u64, Stored)>, Behind> {
-        let kept = self.kept(database);
-        kept.window.take(from, kept.synced, most)
-    }
-
-    /// Whether a standby of `history` whose next writes are `next` can take
-    /// this node's writes on from there.
-    ///
-    /// # Errors
-    ///
-    /// Why not, where it cannot.
-    pub fn follows(&self, history: u128, next: [u64; DATABASES]) -> Result<(), Behind> {
-        if history != self.history() {
-            return Err(Behind::Another);
-        }
-        for (database, from) in next.into_iter().enumerate() {
-            // The first write kept, and the number the next takes.
-            let (first, last) = {
-                let kept = self.kept(database);
-                let first = kept.window.first().unwrap_or(kept.next);
-                (first, kept.next)
-            };
-            if from > last {
-                return Err(Behind::Another);
-            }
-            if from < first {
-                return Err(Behind::Past);
-            }
-        }
         Ok(())
     }
 
@@ -393,93 +364,4 @@ impl Copies {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::super::copied::Copied;
-    use super::super::position::positioned;
-    use super::*;
-    use crate::fixture::Memory;
-
-    #[test]
-    fn writes_are_numbered_in_the_order_written_and_a_store_s_own_keys_stay_home() {
-        let copies = Arc::new(Copies::new(7, [1, 1, 1], 1 << 20));
-        let engine = Copied::new(Memory::default(), 0, Arc::clone(&copies));
-        engine.write(b"a", b"1").expect("written");
-        assert!(
-            engine
-                .write_new(&[OWN, b"key"].concat(), b"k")
-                .expect("new")
-        );
-        assert!(!engine.write_new(b"a", b"2").expect("taken"));
-        engine
-            .apply_deferred(&[(b"b", Some(b"2"))])
-            .expect("applied");
-        engine.remove(b"a").expect("removed");
-
-        let kept = copies.since(0, 1, usize::MAX).expect("kept");
-        let numbers: Vec<u64> = kept.iter().map(|(number, _)| *number).collect();
-        assert_eq!(numbers, [1, 2, 3]);
-        assert_eq!(kept[2].1.as_ref(), [(b"a".to_vec(), None)]);
-        assert_eq!(copies.next(), [4, 1, 1]);
-        assert_eq!(copies.since(0, 4, usize::MAX), Ok(Vec::new()));
-    }
-
-    #[test]
-    fn no_write_is_handed_to_a_standby_before_it_is_synced() {
-        let hooks = Arc::new(crate::fixture::Hooks::default());
-        let copies = Arc::new(Copies::new(5, [1, 1, 1], 1 << 20));
-        let beneath = crate::fixture::Hooked::new(Memory::default(), &hooks);
-        let engine = Copied::new(beneath, 0, Arc::clone(&copies));
-        let numbers = |from| -> Vec<u64> {
-            let kept = copies.since(0, from, usize::MAX).expect("kept");
-            kept.iter().map(|(number, _)| *number).collect()
-        };
-        let change = |key: &'static [u8]| [(key, Some(b"v".as_slice()))];
-        engine.apply_deferred(&change(b"a")).expect("written");
-        engine.apply_deferred(&change(b"b")).expect("written");
-        assert_eq!(numbers(1), [0_u64; 0], "nothing unsynced is handed on");
-        hooks.fail_syncs(true);
-        assert!(engine.sync().is_err(), "a sync that fails");
-        assert_eq!(numbers(1), [0_u64; 0], "nor after a sync that failed");
-        hooks.fail_syncs(false);
-        let seen = copies.count();
-        engine.sync().expect("synced");
-        assert!(copies.count() > seen, "a standby's shipping is told");
-        assert_eq!(numbers(1), [1, 2]);
-        engine.apply_deferred(&change(b"c")).expect("written");
-        assert_eq!(numbers(3), [0_u64; 0]);
-        engine.write(b"d", b"v").expect("written, durable");
-        assert_eq!(
-            numbers(3),
-            [3, 4],
-            "a durable write syncs what is before it"
-        );
-    }
-
-    #[test]
-    fn a_standby_takes_each_copy_in_order_with_its_position_and_refuses_a_gap() {
-        let copies = Copies::new(9, [1, 1, 1], 1 << 20);
-        let engine = Memory::default();
-        let changes: Arc<[Change]> = vec![(b"a".to_vec(), Some(b"1".to_vec()))].into();
-        copies
-            .copied(&engine, (1, 1), Arc::clone(&changes))
-            .expect("the first");
-        assert!(copies.copied(&engine, (1, 3), changes).is_err(), "a gap");
-        assert_eq!(engine.read(b"a").expect("read"), Some(b"1".to_vec()));
-        assert_eq!(positioned(&engine).expect("read"), Some((9, 2)));
-        assert_eq!(copies.next(), [1, 2, 1]);
-    }
-
-    #[test]
-    fn a_standby_too_far_behind_or_of_another_history_cannot_follow() {
-        let copies = Arc::new(Copies::new(3, [1, 1, 1], 8));
-        let engine = Copied::new(Memory::default(), 2, Arc::clone(&copies));
-        for value in [b"aaaa", b"bbbb", b"cccc"] {
-            engine.write(b"k", value).expect("written");
-        }
-        assert_eq!(copies.follows(3, [1, 1, 1]), Err(Behind::Past));
-        assert_eq!(copies.follows(4, [1, 1, 4]), Err(Behind::Another));
-        assert_eq!(copies.follows(3, [1, 1, 9]), Err(Behind::Another));
-        assert_eq!(copies.follows(3, [1, 1, 3]), Ok(()));
-        assert_eq!(copies.since(2, 1, 8), Err(Behind::Past));
-    }
-}
+mod tests;

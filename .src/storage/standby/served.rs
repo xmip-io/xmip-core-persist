@@ -42,7 +42,7 @@ impl StorageNode {
             primary: matches!(held.role, Role::Primary(_)) && !self.stopping() && self.authorized(),
             epoch: held.epoch,
             history: self.copies.history(),
-            next: self.copies.next(),
+            next: self.copies.standing(),
             bootstrap: self.bootstrap(),
         }
     }
@@ -184,7 +184,7 @@ impl StorageNode {
     #[must_use]
     pub fn followers(&self) -> Vec<Follower> {
         if self.is_primary() {
-            self.followers.following(self.copies.next())
+            self.followers.following(self.copies.standing())
         } else {
             Vec::new()
         }
@@ -197,7 +197,7 @@ impl StorageNode {
     #[must_use]
     pub fn said(&self) -> String {
         let held = self.held();
-        let next = self.copies.next();
+        let next = self.copies.standing();
         let writes: u64 = next.iter().map(|next| next - 1).sum();
         let bootstrap = self.bootstrap().said(next);
         let what = match &held.role {

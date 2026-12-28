@@ -15,6 +15,11 @@
 //! Debatch sealed by a primary that died left its children unpublished. A
 //! primary whose standby has not confirmed yet takes no write, so its
 //! maintenance goes on as that receipt comes.
+//!
+//! **Its audit records kept a page at a time**, on a thread of their own
+//! for as long as it is the primary (`super::super::embedded`; ADR-0070,
+//! amendment 2026-12-27): the audit database is copied to its standbys with
+//! the others, so each holds what was kept.
 
 use std::sync::Arc;
 
@@ -37,17 +42,52 @@ enum Maintained {
 }
 
 impl StorageNode {
-    /// While the primary: its place held and its Ledger maintained. By its
-    /// witness's grant, until it stops or is fenced; with none, for one
-    /// silence, after which its caller asks again.
+    /// While the primary: its place held, its Ledger maintained and its audit
+    /// records kept. By its witness's grant, until it stops or is fenced;
+    /// with none, the others asked each silence, until it stops or steps
+    /// down.
     pub(super) fn keep_primary(&self) {
         let Some(primary) = self.primary() else {
             return;
         };
-        match self.witness() {
-            Some(witness) => self.keep_witnessed(witness, &primary),
-            None => self.keep_unwitnessed(&primary),
-        }
+        std::thread::scope(|scope| {
+            let keeping = std::thread::Builder::new()
+                .name("xmip-storage-audit".to_string())
+                .spawn_scoped(scope, || self.keeping_audit(&primary));
+            told(keeping, "a primary's audit keeper thread");
+            match self.witness() {
+                Some(witness) => self.keep_witnessed(witness, &primary),
+                None => {
+                    while self.still(&primary) {
+                        self.keep_unwitnessed(&primary);
+                    }
+                }
+            }
+            primary.end_audit();
+        });
+    }
+
+    /// Whether it is this primary still, and not stopping.
+    fn still(&self, primary: &Arc<Primary>) -> bool {
+        let held = self.primary();
+        !self.stopping() && held.is_some_and(|held| Arc::ptr_eq(&held, primary))
+    }
+
+    /// Each full page of audit records moved to the audit database, for as
+    /// long as it is this primary: each page counted as an operation
+    /// under way, so a stop hands its writes on with the rest, and one no
+    /// standby confirms gone on with as that receipt comes.
+    fn keeping_audit(&self, primary: &Arc<Primary>) {
+        let lend = || self.still(primary).then(|| lending(self));
+        let lend = || lend().filter(|_| !self.stopping());
+        primary.keep_pages(self.timings.chunk, lend, |error| {
+            if matches!(error, PersistError::Standby { .. }) {
+                self.settle_while(self.silence(), || self.still(primary) && !self.confirmed());
+                return true;
+            }
+            self.told(&format!("audit records not kept: {error}"));
+            false
+        });
     }
 
     /// Its grant renewed until it stops or a renewal is refused: fenced
@@ -80,10 +120,7 @@ impl StorageNode {
     /// page, then once each silence, and at once as a standby's first
     /// receipt lets it write.
     fn maintaining(&self, primary: &Arc<Primary>) {
-        let current = || {
-            let held = self.primary();
-            !self.stopping() && held.is_some_and(|held| Arc::ptr_eq(&held, primary))
-        };
+        let current = || self.still(primary);
         while current() {
             match self.maintained(primary) {
                 Maintained::More => {}

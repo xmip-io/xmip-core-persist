@@ -47,6 +47,7 @@ mod crossing;
 mod epoch;
 mod held;
 mod keeper;
+mod keeping;
 mod membership;
 mod opened;
 mod operations;
@@ -58,6 +59,7 @@ mod submitted;
 mod versioned;
 mod watched;
 
+pub use keeping::AuditKeeper;
 pub use opened::WRITER_KEPT;
 
 /// The embedded Storage node's three databases, and the one writer to the
@@ -79,9 +81,9 @@ pub struct Embedded<R: Engine + 'static, A: Engine> {
     /// process, so a record's index entries are replaced by the write
     /// that replaces it.
     administering: Mutex<()>,
-    /// One audit keeper at a time in this process: the audit database's
-    /// one writer.
-    keeping: Mutex<()>,
+    /// One audit keeper at a time in this process, the audit database's one
+    /// writer, and the number of the first record it has not kept.
+    keeping: Mutex<u64>,
     /// The schema version each database holds, brought to this build's as
     /// it opened (`versioned`).
     versions: [DatabaseVersion; 3],
@@ -107,10 +109,16 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
     }
 
     /// Every wait on its queues refused from now on, `why`, the one under
-    /// way among them: as a Storage node of several is the primary no more,
+    /// way among them, and its audit keeper ended: as a Storage node of several is the primary no more,
     /// so each node waiting asks the next at once (`super::watch`).
     pub(crate) fn refuse_waits(&self, why: &str) {
+        self.end_audit();
         self.watch.refuse(why);
+    }
+
+    /// Its audit keeper ended, once the page under way is kept.
+    pub(crate) fn end_audit(&self) {
+        self.committer.recorded.end();
     }
 
     /// At most `most` of what no node waits on now kept where its writer
