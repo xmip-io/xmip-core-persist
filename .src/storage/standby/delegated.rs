@@ -279,6 +279,15 @@ impl XmipStorage for Delegated {
         self.now()?.storage.hand_on(hand_on)
     }
 
+    fn hand_on_read(
+        &self,
+        hand_on: HandOn,
+        queues: &[u128],
+        most: u32,
+    ) -> Result<(bool, Durable, Vec<Head>)> {
+        self.now()?.storage.hand_on_read(hand_on, queues, most)
+    }
+
     fn turn(&self, turn: &Turn) -> Result<bool> {
         self.now()?.storage.turn(turn)
     }

@@ -94,6 +94,7 @@ pub(super) fn asking_to_follow(address: &str, identity: &tls::Identity) -> tls::
         epoch: 0,
         history: 0,
         next: [1; 3],
+        bootstrap: Bootstrap::Ready,
     };
     #[expect(
         clippy::let_underscore_must_use,

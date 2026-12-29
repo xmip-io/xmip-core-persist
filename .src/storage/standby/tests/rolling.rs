@@ -279,6 +279,11 @@ fn one_turning_ready_as_its_peer_is_promoted_leaves_one_primary_of_the_epoch() {
     let other_saw = other.standings();
     assert_eq!(other_saw.len(), 2, "the ready node must see both peers");
     assert!(back.promoting(&back_saw, 0), "{}", back.said());
+    // It asked again, what each holds compared again: the other is ahead,
+    // and the epoch it asked for is not its own.
+    assert!(!back.is_primary(), "{}", back.said());
+    assert!(back.said().contains("is ahead of it"), "{}", back.said());
+    assert_eq!(back.standing().epoch, 0, "no epoch met by asking for one");
     assert!(other.promoting(&other_saw, 0), "{}", other.said());
     let primaries = [&back, &other]
         .iter()

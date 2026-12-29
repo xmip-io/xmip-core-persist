@@ -271,6 +271,15 @@ impl XmipStorage for StorageClient {
         Ok((taken, Durable::kept()))
     }
 
+    fn hand_on_read(
+        &self,
+        hand_on: HandOn,
+        queues: &[u128],
+        most: u32,
+    ) -> Result<(bool, Durable, Vec<Head>)> {
+        self.handed_with_heads(hand_on, queues, most)
+    }
+
     fn turn(&self, turn: &Turn) -> Result<bool> {
         self.commit_turn(Box::new(turn.clone()), None)
     }

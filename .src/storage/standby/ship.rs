@@ -24,7 +24,7 @@ use super::follow::LAST;
 use super::followers::Handed;
 use super::replay::{CatchUp, Stored};
 use super::succession::shipping;
-use super::{Follow, Shipped, StorageNode};
+use super::{Bootstrap, Follow, Shipped, StorageNode};
 use crate::Engine;
 use crate::encrypted_store::{DATA_KEY, OWN};
 use encoded::emit;
@@ -58,7 +58,9 @@ impl StorageNode {
         let epoch = self.held().epoch;
         let _shipping = shipping(self);
         let at = u32::try_from(place).ok();
-        let handed = self.followers.began(standby, (asked.next, at));
+        let handed = self
+            .followers
+            .began(standby, (asked.next, at, asked.bootstrap));
         self.standbys_moved();
         let shipped = self.shipping(connection, (asked, place, incremental), (&handed, server));
         if let Some(witness) = self.witness() {
@@ -75,12 +77,13 @@ impl StorageNode {
         }
     }
 
-    /// Who follows it changed, told to every wait on its databases while it
-    /// is the primary: a node waiting reads its list again
-    /// ([`StorageNode::followers`]).
+    /// Who follows it, or how far one's copy is, changed: told to every wait
+    /// on its databases while it is the primary, so a node waiting reads its
+    /// list again ([`StorageNode::followers`]), and to its own node.
     fn standbys_moved(&self) {
         if let Some(primary) = self.primary() {
             primary.standbys_moved();
+            self.tell();
         }
     }
 
@@ -152,15 +155,18 @@ impl StorageNode {
             asked.next
         } else {
             // Copied whole, it holds none of this history's writes yet.
-            handed.reached([1; DATABASES]);
+            handed.copied(Bootstrap::Copying, [1; DATABASES]);
+            self.standbys_moved();
             self.copying.take(&connection.reads);
-            let from = self.whole(
+            let (from, through) = self.whole(
                 connection,
                 incremental,
                 (epoch, handed, server),
                 &mut guards,
             )?;
             self.copying.release(&connection.reads);
+            handed.copied(Bootstrap::CatchingUp { epoch, through }, from);
+            self.standbys_moved();
             from
         };
         // A frame at once, so it is following before this node has a write
@@ -243,7 +249,9 @@ impl StorageNode {
         let moved = output
             .finish(connection, handed)
             .map_err(StandbyError::Went)?;
-        handed.reached(*next);
+        if handed.reached(*next) {
+            self.standbys_moved();
+        }
         Ok(moved)
     }
 
@@ -263,7 +271,7 @@ impl StorageNode {
         incremental: bool,
         (epoch, handed, server): (u64, &Handed, &AtomicBool),
         guards: &mut [Option<CatchUp>; DATABASES],
-    ) -> Result<[u64; DATABASES], StandbyError> {
+    ) -> Result<([u64; DATABASES], [u64; DATABASES]), StandbyError> {
         let stopped = || self.stopping() || server.load(Ordering::SeqCst);
         let mut keys = Vec::with_capacity(DATABASES);
         for engine in &self.engines {
@@ -282,6 +290,7 @@ impl StorageNode {
         };
         send(connection, &start)?;
         let mut from = [1; DATABASES];
+        let mut reaches = [1; DATABASES];
         for (database, engine) in self.engines.iter().enumerate() {
             let number = u8::try_from(database).unwrap_or_default();
             let (start, guard) = self.copies.protect(database);
@@ -315,6 +324,7 @@ impl StorageNode {
             // numbered before the next number now: once the standby has
             // replayed up to it, what it holds is one state of this database.
             let through = self.copies.next()[database];
+            reaches[database] = through;
             // Every entry handed on was written before this sync began, so
             // the copy is whole only of what is on disk here.
             self.copies.sync(database, engine.as_ref())?;
@@ -323,7 +333,7 @@ impl StorageNode {
                 &Shipped::Copied(number, from[database], through),
             )?;
         }
-        Ok(from)
+        Ok((from, reaches))
     }
 }
 

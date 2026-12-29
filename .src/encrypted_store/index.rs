@@ -121,12 +121,10 @@ impl<E: Engine> EncryptedStore<E> {
             .into_iter()
             .map(|(mut key, stored)| {
                 let record = self.opened(&key, &stored, &|| "index entry".to_string())?;
-                let record = *record
-                    .as_array::<16>()
-                    .ok_or_else(|| PersistError::Refused {
-                        scope: format!("{} index entry", self.engine.engine()),
-                        reason: "not a record's identifier".to_string(),
-                    })?;
+                let record = *record.as_array::<16>().ok_or_else(|| {
+                    let scope = format!("{} index entry", self.engine.engine());
+                    self.refused(scope, "not a record's identifier".to_string())
+                })?;
                 // The key after the index mark, moved down in its own room.
                 key.drain(..INDEX.len().min(key.len()));
                 Ok((key, u128::from_be_bytes(record)))

@@ -8,7 +8,6 @@
 //! time is a span, both ends included.
 
 use super::hop::Step;
-use super::record::AdministrationKind;
 use super::row::Value;
 use super::schema::Database;
 
@@ -68,11 +67,6 @@ pub enum Ask {
     /// A writer's audit chain in its order, from the number `from` on
     /// (ADR-0070 clause 5).
     AuditChain { writer: String, from: u64 },
-    /// Administration records of a kind, by when they were last written.
-    AdministrationUpdated {
-        kind: AdministrationKind,
-        updated: Span,
-    },
     /// A Work Process's Instances, by when each was last written.
     InstancesOf { work_process: String },
     /// Every step a Message took, by when (`super::hop`).
@@ -122,7 +116,7 @@ impl Ask {
 
     /// The index it reads: its database, its table and its name.
     const fn index(&self) -> (Database, &'static str, &'static str) {
-        use Database::{Administration, Audit, Runtime};
+        use Database::{Audit, Runtime};
         match self {
             Self::MessagesInState { .. } => (Runtime, "journey", "journey_state"),
             Self::MessagesAtSendPort { .. } => (Runtime, "journey", "journey_send_port"),
@@ -141,9 +135,6 @@ impl Ask {
             Self::AuditFailed { .. } => (Audit, "audit", "audit_failed"),
             Self::AuditOfStream { .. } => (Audit, "audit_stream", "audit_stream_stream"),
             Self::AuditChain { .. } => (Audit, "audit", "audit_chain"),
-            Self::AdministrationUpdated { .. } => {
-                (Administration, "administration", "administration_updated")
-            }
             Self::InstancesOf { .. } => {
                 (Runtime, "process_instance", "process_instance_work_process")
             }
@@ -206,9 +197,6 @@ impl Ask {
                 };
                 (vec![name(writer)], Some(numbers))
             }
-            Self::AdministrationUpdated { kind, updated } => {
-                (vec![Value::Text(kind.word().to_string())], Some(*updated))
-            }
         }
     }
 }
@@ -264,10 +252,6 @@ mod tests {
             Ask::AuditChain {
                 writer: "xmip".to_string(),
                 from: 1,
-            },
-            Ask::AdministrationUpdated {
-                kind: AdministrationKind::Operator,
-                updated: span,
             },
             Ask::InstancesOf {
                 work_process: "Order in parts".to_string(),

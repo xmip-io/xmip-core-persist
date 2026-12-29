@@ -124,10 +124,11 @@ impl StorageNode {
             "a standby's sync of the copies it took as it stopped following",
         );
         followed.unwrap_or_else(|problem| {
+            let why = format!("stopped following {address}: {problem}");
             if !self.stopping() {
-                self.told(&format!("stopped following {address}: {problem}"));
+                self.told(&why);
             }
-            Ended::Lost
+            Ended::Lost(why)
         })
     }
 
@@ -146,8 +147,9 @@ impl StorageNode {
         // Held before the stop is looked at, so a stop that ends nothing
         // yet is seen before the first read.
         self.followed.hold(Some(reads.cut()));
+        let stopped = || Ok(Ended::Lost("it stops".to_string()));
         if self.stopping() {
-            return Ok(Ended::Lost);
+            return stopped();
         }
         let asked = Request::Follow(self.asked(), incremental);
         // Its handshake is read as the first request is written.
@@ -198,7 +200,7 @@ impl StorageNode {
                 std::io::Write::flush(&mut watched).map_err(StandbyError::Io)?;
             }
         }
-        Ok(Ended::Lost)
+        stopped()
     }
 
     /// Where it asks to be followed from: where it is; or nowhere, so it is
@@ -219,6 +221,7 @@ impl StorageNode {
             epoch,
             history: if goes_on { self.copies.history() } else { 0 },
             next: self.copies.next(),
+            bootstrap: self.bootstrap(),
         }
     }
 

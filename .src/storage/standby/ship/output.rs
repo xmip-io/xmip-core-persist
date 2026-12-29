@@ -157,7 +157,7 @@ fn large((key, value): BorrowedChange<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::standby::{Shipped, followers::Followers};
+    use crate::storage::standby::{Bootstrap, Shipped, followers::Followers};
     use codec::form::Form;
 
     #[derive(Default)]
@@ -186,7 +186,7 @@ mod tests {
     #[test]
     fn snapshot_entries_keep_their_order_across_a_large_value() {
         let followers = Followers::default();
-        let handed = followers.began((None, "peer"), ([1; 3], None));
+        let handed = followers.began((None, "peer"), ([1; 3], None, Bootstrap::Ready));
         let mut connection = Connection::default();
         let entries = vec![
             (vec![1], vec![2]),
@@ -206,7 +206,7 @@ mod tests {
     #[test]
     fn large_fields_are_borrowed_and_small_neighbors_arrive_in_order() {
         let followers = Followers::default();
-        let handed = followers.began((None, "peer"), ([1; 3], None));
+        let handed = followers.began((None, "peer"), ([1; 3], None, Bootstrap::Ready));
         let mut connection = Connection::default();
         let mut output = Output::default();
         let small = vec![(vec![0], None)];
@@ -243,7 +243,7 @@ mod tests {
     #[test]
     fn a_failed_flush_of_a_large_final_frame_reports_no_progress() {
         let followers = Followers::default();
-        let handed = followers.began((None, "peer"), ([1; 3], None));
+        let handed = followers.began((None, "peer"), ([1; 3], None, Bootstrap::Ready));
         let mut connection = Connection {
             fail_flush: true,
             ..Connection::default()

@@ -65,6 +65,33 @@ impl Bootstrap {
         matches!(self, Self::Ready)
     }
 
+    /// Its word: what a list of standbys says of one of them.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::Copying => "copying",
+            Self::CatchingUp { .. } => "catching up",
+        }
+    }
+
+    /// It once the next write of each database is `next`: ready where that
+    /// is as far as its copy reaches.
+    #[must_use]
+    pub(super) fn reached(self, next: [u64; DATABASES]) -> Self {
+        match self {
+            Self::CatchingUp { through, .. }
+                if next
+                    .iter()
+                    .zip(through)
+                    .all(|(next, through)| *next >= through) =>
+            {
+                Self::Ready
+            }
+            _ => self,
+        }
+    }
+
     /// What it is, in words, for a standby whose next writes are `next`:
     /// what its standing says, and why it is not promoted.
     #[must_use]
@@ -172,14 +199,8 @@ impl StorageNode {
     /// where its copy is whole: ready once they are synced
     /// ([`StorageNode::caught_up`]).
     pub(super) fn replayed(&self) -> bool {
-        let Bootstrap::CatchingUp { through, .. } = self.bootstrap() else {
-            return false;
-        };
-        self.copies
-            .next()
-            .iter()
-            .zip(through)
-            .all(|(next, through)| *next >= through)
+        let bootstrap = self.bootstrap();
+        !bootstrap.is_ready() && bootstrap.reached(self.copies.next()).is_ready()
     }
 
     /// Ready, where it is catching up and every database's copies have

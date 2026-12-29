@@ -1,12 +1,12 @@
 //! The administration database's operations: what the nodes share and keep
-//! over time — administration records, secrets, the membership and the acts
+//! over time — what an operator paused, secrets, the membership and the acts
 //! operators ask — never configuration (`deployment-model.md` section 7).
 
 use xcore::SecretName;
 
 use super::{
-    ActOutcome, ActRecord, AdministrationKind, AdministrationRecord, MemberRecord, SecretEntry,
-    SecretRecord,
+    ActOutcome, ActRecord, MemberRecord, ScopePauseRecord, SecretEntry, SecretRecord,
+    SubscriptionStateRecord,
 };
 use crate::PersistError;
 
@@ -14,33 +14,46 @@ use crate::PersistError;
 /// database answers, under the same terms: every error a [`PersistError`],
 /// every time Xmip Storage's own.
 pub trait AdministrationStorage: Send + Sync {
-    /// Write an administration record, replacing the last of its kind and
-    /// identifier.
+    /// Write a scope paused on a node, replacing the row it has.
     ///
     /// # Errors
     ///
     /// When it cannot be written.
-    fn write_administration(&self, record: &AdministrationRecord) -> Result<(), PersistError>;
+    fn write_scope_pause(&self, pause: &ScopePauseRecord) -> Result<(), PersistError>;
 
-    /// An administration record, or `None`.
+    /// The scopes paused on `node`, the first paused first.
+    ///
+    /// # Errors
+    ///
+    /// When they cannot be read, or one fails its tag.
+    fn read_scope_pauses(&self, node: &str) -> Result<Vec<ScopePauseRecord>, PersistError>;
+
+    /// The paused scope `pause` gone, resumed. Removing what is absent is
+    /// not an error.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be written.
+    fn remove_scope_pause(&self, pause: u128) -> Result<(), PersistError>;
+
+    /// Write a Subscription's standing, replacing the one it has.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be written.
+    fn write_subscription_state(&self, state: &SubscriptionStateRecord)
+    -> Result<(), PersistError>;
+
+    /// The standing of the Subscription `id`, by its queue's identifier, or
+    /// `None` where no operator set one.
     ///
     /// # Errors
     ///
     /// When it cannot be read, or fails its tag.
-    fn read_administration(
+    fn read_subscription_state(
         &self,
-        kind: AdministrationKind,
         id: u128,
-    ) -> Result<Option<AdministrationRecord>, PersistError>;
-
-    /// An administration record gone. Removing what is absent is not an
-    /// error.
-    ///
-    /// # Errors
-    ///
-    /// When it cannot be written.
-    fn remove_administration(&self, kind: AdministrationKind, id: u128)
-    -> Result<(), PersistError>;
+    ) -> Result<Option<SubscriptionStateRecord>, PersistError>;
 
     /// Set a secret, replacing the one of its name, which keeps the
     /// identifier it had; its time is Xmip Storage's to set (`secret`).

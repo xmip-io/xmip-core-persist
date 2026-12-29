@@ -13,11 +13,12 @@ use super::super::hop::{HOP, HopRecord};
 use super::super::instance::{INSTANCE, InstanceRecord};
 use super::super::kept_audit::KeptAudit;
 use super::super::membership::{MEMBERSHIP, MemberRecord};
-use super::super::record::{AdministrationRecord, JourneyRecord, MessageRecord};
+use super::super::operator_state::{SCOPE_PAUSE, ScopePauseRecord};
+use super::super::record::{JourneyRecord, MessageRecord};
 use super::super::row::{Columned, Row};
 use super::super::schema::Database;
 use super::super::secret::{KeptSecret, SECRET};
-use super::{ADMINISTRATION, KEPT_AUDIT};
+use super::KEPT_AUDIT;
 use crate::PersistError;
 
 /// The searchable tables, each the record it keeps.
@@ -30,7 +31,7 @@ pub(super) enum Searched {
     Failed,
     Audit,
     AuditStream,
-    Administration,
+    ScopePause,
     Secret,
     Membership,
     Act,
@@ -53,9 +54,7 @@ impl Searched {
             (Database::Runtime, CROSSING) => Self::Crossing,
             (Database::Audit, KEPT_AUDIT) => Self::Audit,
             (Database::Audit, KEPT_AUDIT_STREAMS) => Self::AuditStream,
-            (Database::Administration, kind) if kind.starts_with(ADMINISTRATION) => {
-                Self::Administration
-            }
+            (Database::Administration, SCOPE_PAUSE) => Self::ScopePause,
             (Database::Administration, SECRET) => Self::Secret,
             (Database::Administration, MEMBERSHIP) => Self::Membership,
             (Database::Administration, ACT) => Self::Act,
@@ -72,7 +71,7 @@ impl Searched {
             Self::Failed => "failed_message",
             Self::Audit => "audit",
             Self::AuditStream => "audit_stream",
-            Self::Administration => "administration",
+            Self::ScopePause => SCOPE_PAUSE,
             Self::Secret => "secret",
             Self::Membership => MEMBERSHIP,
             Self::Act => ACT,
@@ -93,7 +92,7 @@ impl Searched {
             Self::Failed => row::<Failed>(bytes),
             Self::Audit => row::<KeptAudit>(bytes),
             Self::AuditStream => row::<KeptStream>(bytes),
-            Self::Administration => row::<AdministrationRecord>(bytes),
+            Self::ScopePause => row::<ScopePauseRecord>(bytes),
             Self::Secret => row::<KeptSecret>(bytes),
             Self::Membership => row::<MemberRecord>(bytes),
             Self::Act => row::<ActRecord>(bytes),
@@ -119,7 +118,7 @@ impl Searched {
             Self::Failed => stamp::<Failed>(bytes, before, now),
             Self::Audit => stamp::<KeptAudit>(bytes, before, now),
             Self::AuditStream => stamp::<KeptStream>(bytes, before, now),
-            Self::Administration => stamp::<AdministrationRecord>(bytes, before, now),
+            Self::ScopePause => stamp::<ScopePauseRecord>(bytes, before, now),
             Self::Secret => stamp::<KeptSecret>(bytes, before, now),
             Self::Membership => stamp::<MemberRecord>(bytes, before, now),
             Self::Act => stamp::<ActRecord>(bytes, before, now),

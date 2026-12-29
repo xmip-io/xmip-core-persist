@@ -38,7 +38,7 @@ use super::schema::DatabaseVersion;
 use super::stream::{StreamRecord, chunk_key};
 use super::watch::{self, Moved, Position, Waiter, Watch};
 use super::{FailedQueue, XmipStorage};
-use crate::{EncryptedStore, Engine, PersistError};
+use crate::{EncryptedStore, Engine, PersistError, RefusalAudit};
 
 mod acts;
 mod administered;
@@ -112,8 +112,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
     }
 
     /// Every wait on its queues refused from now on, `why`, the one under
-    /// way among them, and its audit keeper ended: as a Storage node of
-    /// several is the primary no more,
+    /// way among them, and its audit keeper ended: as a Storage node of several is the primary no more,
     /// so each node waiting asks the next at once (`super::watch`).
     pub(crate) fn refuse_waits(&self, why: &str) {
         self.end_audit();
@@ -123,6 +122,14 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
     /// Its audit keeper ended, once the page under way is kept.
     pub(crate) fn end_audit(&self) {
         self.committer.recorded.end();
+    }
+
+    /// Each record its three databases refuse told to `audit`, whoever asked
+    /// for it.
+    pub fn audit_refusals(&self, audit: &Arc<dyn RefusalAudit>) {
+        self.runtime.audit_refusals(Arc::clone(audit));
+        self.administration.audit_refusals(Arc::clone(audit));
+        self.audit.audit_refusals(Arc::clone(audit));
     }
 
     /// At most `most` of what no node waits on now kept where its writer
@@ -140,9 +147,9 @@ mod tests {
     use crate::fixture::Memory;
     use crate::storage::columns::KEPT_AUDIT;
     use crate::storage::commit::{AUDIT, KEPT, sequence};
+    use crate::storage::operator_state::tests::paused;
     use crate::storage::{
-        AdministrationKind, AdministrationRecord, AdministrationStorage, AuditFacts, JourneyFacts,
-        MessageFacts,
+        AdministrationStorage, AuditFacts, JourneyFacts, MessageFacts, SubscriptionStateRecord,
     };
     use secret::{Held, KekName};
     use std::assert_matches;
@@ -255,21 +262,23 @@ mod tests {
             .expect("journey");
         let read = node.read_journey(JOURNEY_ID).expect("read");
         assert_eq!(read, Some(journey(JOURNEY_ID, b"open")));
-        let pause = AdministrationRecord {
-            kind: AdministrationKind::Operator,
-            id: 6,
-            body: b"paused by alice".to_vec(),
-            updated_unix_nanos: 0,
+        let pause = paused(6, "a node");
+        for pause in [&paused(7, "another"), &pause, &pause] {
+            node.write_scope_pause(pause).expect("paused");
+        }
+        let kept = || node.read_scope_pauses("a node").expect("read");
+        assert_eq!(kept(), [pause], "its node's alone, once");
+        node.remove_scope_pause(6).expect("resumed");
+        assert_eq!(kept(), []);
+        let state = SubscriptionStateRecord {
+            subscription: 8,
+            paused: true,
+            ..SubscriptionStateRecord::default()
         };
-        node.write_administration(&pause).expect("administration");
-        let kept = node.read_administration(AdministrationKind::Operator, 6);
-        assert_eq!(kept.expect("read"), Some(pause));
-        let other = node.read_administration(AdministrationKind::Deployment, 6);
-        assert_eq!(other.expect("read"), None);
-        node.remove_administration(AdministrationKind::Operator, 6)
-            .expect("removed");
-        let gone = node.read_administration(AdministrationKind::Operator, 6);
-        assert_eq!(gone.expect("read"), None);
+        node.write_subscription_state(&state).expect("written");
+        let kept = node.read_subscription_state(8).expect("read");
+        assert_eq!(kept, Some(state));
+        assert_eq!(node.read_subscription_state(6).expect("read"), None);
     }
 
     #[test]

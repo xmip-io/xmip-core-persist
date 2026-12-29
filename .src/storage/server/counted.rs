@@ -44,7 +44,7 @@ impl Asked {
             | Request::PublishBatch(..)
             | Request::PublishRecords(..) => Self::Publish,
             Request::Turn(_) => Self::Turn,
-            Request::HandOn(_) => Self::HandOn,
+            Request::HandOn(_) | Request::HandOnRead(..) => Self::HandOn,
             Request::Claim(..) | Request::Reserve(..) => Self::Claim,
             Request::Renew(..) => Self::Renew,
             _ => Self::Other,
@@ -78,7 +78,7 @@ impl Crossed {
                 add(&self.taken);
                 add(&self.published);
             }
-            (Asked::HandOn, Answer::Yes(true)) => add(&self.taken),
+            (Asked::HandOn, Answer::Yes(true) | Answer::Heads(_)) => add(&self.taken),
             _ => {}
         }
     }

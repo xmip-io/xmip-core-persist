@@ -68,6 +68,7 @@ mod kept_audit;
 mod lifecycle;
 mod membership;
 mod monotonic_clock;
+mod operator_state;
 mod origin;
 mod source;
 pub use source::{BatchInput, PRIVATE_IDLE, Receipt, ReceiveInput, ReceiveStreams, SourceWrite};
@@ -111,13 +112,12 @@ pub use instance::{InstanceKey, InstanceRecord, InstanceWrite, Turn};
 pub use kept_audit::KeptAudit;
 pub use lifecycle::{Completions, DAY, InstanceLife, LifeIndex, LifeState, ProcessPopulation};
 pub use membership::MemberRecord;
+pub use operator_state::{ScopePauseRecord, SubscriptionStateRecord};
 pub use publication::Publication;
 pub use query::{Ask, Query, Span};
 #[cfg(any(test, feature = "test-support"))]
 pub use queue::gap::across_a_gap;
-pub use record::{
-    AdministrationKind, AdministrationRecord, Claim, JourneyRecord, MessageRecord, StreamChunk,
-};
+pub use record::{Claim, JourneyRecord, MessageRecord, StreamChunk};
 pub use secret::{SecretEntry, SecretRecord, StoredSecrets};
 pub use server::{ALPN, HOLD, LISTENER, Peer, StorageServer};
 pub use standby::{Standing, StorageNode};
@@ -139,7 +139,8 @@ use crate::PersistError;
 /// clock; a claim's lapse is the Storage node's to decide, so no two
 /// claimants' clocks are ever compared. Every error is a [`PersistError`],
 /// so a record that fails its authentication tag reaches the caller as
-/// [`PersistError::Refused`], to be audited (ADR-0062, ADR-0063).
+/// [`PersistError::Refused`], audited where its store found it
+/// ([`crate::RefusalAudit`]; ADR-0062, ADR-0063).
 pub trait XmipStorage: AdministrationStorage {
     /// Resolve an unsequenced arrival after checking its Resume reservations
     /// on the same Storage node. The turn still commits under its claim and
@@ -682,6 +683,30 @@ pub trait XmipStorage: AdministrationStorage {
     ///
     /// When it cannot be read or written; nothing of it is written then.
     fn hand_on(&self, hand_on: HandOn) -> Result<(bool, Durable), PersistError>;
+
+    /// [`Self::hand_on`], and, where it was taken, the heads of `queues` as
+    /// it left them, up to `most` places of each: in one request over the
+    /// wire, so what waits behind the Message handed on asks no head of its
+    /// own. No head where one could not be read: its reader asks for it,
+    /// and the hand-on stands.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::hand_on`].
+    fn hand_on_read(
+        &self,
+        hand_on: HandOn,
+        queues: &[u128],
+        most: u32,
+    ) -> Result<(bool, Durable, Vec<Head>), PersistError> {
+        let (taken, durable) = self.hand_on(hand_on)?;
+        let heads = if taken && !queues.is_empty() {
+            self.read_heads(queues, most).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        Ok((taken, durable, heads))
+    }
 
     /// Hand a Work Process's turn on as one atomic write: its Message's
     /// hand-on, the Instances it moved and the correlation keys it set and

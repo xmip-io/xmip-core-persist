@@ -66,6 +66,7 @@ use xcore::lock::Locked;
 use xcore::{Clock, SystemClock};
 
 use super::server::ALPN;
+use super::standby::Bootstrap;
 use super::wire::{self, Answer, Request};
 use crate::PersistError;
 
@@ -252,12 +253,13 @@ impl StorageClient {
             .collect()
     }
 
-    /// Whether each Storage node listed follows the primary now, in the
+    /// How far each Storage node listed is as a copy of the primary, and none
+    /// for one that does not follow it now, in the
     /// order listed, as the primary's list said it last (`standbys`; open
     /// problem 95): none until a primary said, or where the one that said
     /// did not answer its last ask.
     #[must_use]
-    pub fn following(&self) -> Option<Vec<bool>> {
+    pub fn following(&self) -> Option<Vec<Option<Bootstrap>>> {
         self.standbys.following(&self.nodes)
     }
 
@@ -374,9 +376,9 @@ mod tests {
     use super::*;
     use crate::fixture::Memory;
     use crate::storage::{
-        AdministrationKind, AdministrationRecord, AdministrationStorage, AuditEntry, Claim,
-        DeadEntry, DeadQueue, Durable, Embedded, FailedQueue, HandOn, Head, HeldQueue, Hold,
-        JourneyRecord, MessageRecord, Publication, Replay, Replayed, StorageServer, StreamChunk,
+        AdministrationStorage, AuditEntry, Claim, DeadEntry, DeadQueue, Durable, Embedded,
+        FailedQueue, HandOn, Head, HeldQueue, Hold, JourneyRecord, MessageRecord, Publication,
+        Replay, Replayed, ScopePauseRecord, StorageServer, StreamChunk, SubscriptionStateRecord,
         XmipStorage,
     };
 
@@ -827,24 +829,30 @@ mod tests {
     }
 
     impl AdministrationStorage for LosesAnswer {
-        fn write_administration(&self, record: &AdministrationRecord) -> Result<(), PersistError> {
-            self.beneath.write_administration(record)
+        fn write_scope_pause(&self, pause: &ScopePauseRecord) -> Result<(), PersistError> {
+            self.beneath.write_scope_pause(pause)
         }
 
-        fn read_administration(
-            &self,
-            kind: AdministrationKind,
-            id: u128,
-        ) -> Result<Option<AdministrationRecord>, PersistError> {
-            self.beneath.read_administration(kind, id)
+        fn read_scope_pauses(&self, node: &str) -> Result<Vec<ScopePauseRecord>, PersistError> {
+            self.beneath.read_scope_pauses(node)
         }
 
-        fn remove_administration(
+        fn remove_scope_pause(&self, pause: u128) -> Result<(), PersistError> {
+            self.beneath.remove_scope_pause(pause)
+        }
+
+        fn write_subscription_state(
             &self,
-            kind: AdministrationKind,
-            id: u128,
+            state: &SubscriptionStateRecord,
         ) -> Result<(), PersistError> {
-            self.beneath.remove_administration(kind, id)
+            self.beneath.write_subscription_state(state)
+        }
+
+        fn read_subscription_state(
+            &self,
+            id: u128,
+        ) -> Result<Option<SubscriptionStateRecord>, PersistError> {
+            self.beneath.read_subscription_state(id)
         }
 
         fn write_secret(&self, secret: &crate::storage::SecretRecord) -> Result<(), PersistError> {

@@ -35,6 +35,32 @@ impl Columns {
             .collect())
     }
 
+    /// The highest value of the last column of `index` of `table` among
+    /// the entries whose first columns are `equal`, as the last entry's key
+    /// holds it, its record not read; none where there is no entry.
+    ///
+    /// # Errors
+    ///
+    /// Where the index is not one whose last column follows `equal`, or the
+    /// entry fails its tag.
+    pub(crate) fn highest<S: IndexScan + ?Sized>(
+        &self,
+        store: &S,
+        at: (&str, &str),
+        equal: &[Value],
+    ) -> Result<Option<u64>, PersistError> {
+        let (index, first) = self.prefix(at, equal)?;
+        let last = [first.as_slice(), &[0xFF; 25]].concat();
+        let entries = store.scan_index_keyed(&first, &last, 1, true)?;
+        let Some((key, _)) = entries.first() else {
+            return Ok(None);
+        };
+        key.get(first.len()..key.len().saturating_sub(16))
+            .and_then(|value| value.try_into().ok())
+            .map(|value| Some(u64::from_be_bytes(value)))
+            .ok_or_else(|| malformed(format!("{}: not in that order", index.name)))
+    }
+
     /// The records `index` of `table` finds whose first columns are
     /// `equal`, and whose columns after them — each a place, a count or a
     /// time — are from the values `from` on, the first of them `to` at the

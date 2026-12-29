@@ -18,9 +18,8 @@ use super::super::hop::HopRecord;
 use super::super::instance::InstanceRecord;
 use super::super::kept_audit::KeptAudit;
 use super::super::membership::MemberRecord;
-use super::super::record::{
-    AdministrationRecord, Claim, JourneyRecord, MessageRecord, StreamChunk,
-};
+use super::super::operator_state::{ScopePauseRecord, SubscriptionStateRecord};
+use super::super::record::{Claim, JourneyRecord, MessageRecord, StreamChunk};
 use super::super::secret::{SecretEntry, SecretRecord};
 use super::super::standby::{Follower, Standing};
 use super::super::stream::StreamRecord;
@@ -40,13 +39,15 @@ pub(crate) enum Answer {
     Yes(bool),
     Count(u32),
     Audit(Option<Box<KeptAudit>>),
-    Administration(Option<AdministrationRecord>),
+    /// The scopes paused on a node (`super::super::operator_state`).
+    ScopePauses(Vec<ScopePauseRecord>),
+    SubscriptionState(Option<SubscriptionStateRecord>),
     Held(HeldQueue),
     DeadQueue(DeadQueue),
     Dead(DeadEntry),
     Replayed(Replayed),
     /// A record failed its authentication tag: the scope and the reason,
-    /// for the caller to audit (ADR-0063, Consequences).
+    /// audited where the store refused it (ADR-0063, Consequences).
     Refused(String, String),
     /// The operation failed, in words.
     Failed(String),
@@ -245,9 +246,13 @@ impl Form for Answer {
                 out.byte(7);
                 write_optional(out, entry.as_ref());
             }
-            Self::Administration(record) => {
+            Self::ScopePauses(paused) => {
                 out.byte(8);
-                write_optional(out, record.as_ref());
+                paused.write(out);
+            }
+            Self::SubscriptionState(state) => {
+                out.byte(42);
+                write_optional(out, state.as_ref());
             }
             Self::Refused(scope, reason) => {
                 out.byte(9);
@@ -320,7 +325,8 @@ impl Form for Answer {
             5 => Self::Yes(cursor.byte()? != 0),
             6 => Self::Count(cursor.u32_be()?),
             7 => Self::Audit(read_optional(cursor)?),
-            8 => Self::Administration(read_optional(cursor)?),
+            8 => Self::ScopePauses(Vec::read(cursor)?),
+            42 => Self::SubscriptionState(read_optional(cursor)?),
             9 => Self::Refused(field::read_text(cursor)?, field::read_text(cursor)?),
             10 => Self::Failed(field::read_text(cursor)?),
             11 => Self::Held(HeldQueue::read(cursor)?),

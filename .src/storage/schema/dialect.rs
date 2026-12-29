@@ -6,10 +6,17 @@
 //! PostgreSQL and MSSQL so make it a provider for Storage nodes and create
 //! scripts for it*) has no schema inside a database: its schema is its
 //! database, so a table is named in the database the script uses, every
-//! identifier in backticks. Its tables are `InnoDB`, its text `utf8mb4`
-//! compared byte for byte, and it keeps no partial index: an index a row
+//! identifier in backticks. Its tables are `InnoDB`, its text `utf8mb4`,
+//! and it keeps no partial index: an index a row
 //! must have a flag for holds every row there, and a search by the flag
 //! reads it the same. Its login is refused without TLS (`REQUIRE SSL`).
+//!
+//! **Text is compared byte for byte on every server**, as Xmip compares it:
+//! a name that differs in case alone is another name, and an index over
+//! text is in one order everywhere. Each database is made so — PostgreSQL's
+//! by its builtin locale provider, whose order is the code points' and no
+//! operating system's, SQL Server's and MariaDB's by a binary collation —
+//! whatever the server's own default is.
 //!
 //! SQL the language — how an identifier is quoted and a literal written —
 //! is `xmip-core-library-sql`'s, through each server's [`sql::Dialect`]
@@ -167,14 +174,19 @@ pub(super) fn created(server: Server, database: Database) -> String {
     let _ = match server {
         Server::PostgreSql => write!(
             text,
-            "CREATE DATABASE {name} OWNER {OWNER} ENCODING {} TEMPLATE template0;\n\
+            "-- Its text compared byte for byte, as Xmip compares it.\n\
+             CREATE DATABASE {name} OWNER {OWNER} ENCODING {0} LOCALE_PROVIDER builtin\n    \
+             BUILTIN_LOCALE {1} LC_COLLATE {2} LC_CTYPE {2} TEMPLATE template0;\n\
              REVOKE ALL ON DATABASE {name} FROM PUBLIC;\n\
              GRANT CONNECT ON DATABASE {name} TO {LOGIN};\n",
-            language(server).quote_text("UTF8")
+            language(server).quote_text("UTF8"),
+            language(server).quote_text("C.UTF-8"),
+            language(server).quote_text("C")
         ),
         Server::SqlServer => write!(
             text,
-            "CREATE DATABASE {name};\nGO\n\
+            "-- Its text compared byte for byte, as Xmip compares it.\n\
+             CREATE DATABASE {name} COLLATE Latin1_General_100_BIN2;\nGO\n\
              -- Every commit durable before it returns: Xmip counts a write once\n\
              -- the database has it (runtime-model.md section 3).\n\
              ALTER DATABASE {name} SET DELAYED_DURABILITY = DISABLED;\nGO\n"

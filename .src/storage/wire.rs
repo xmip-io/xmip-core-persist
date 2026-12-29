@@ -16,7 +16,6 @@
 //! once and the Storage node's writer shares their sync.
 
 use std::io::{self, Read, Write};
-use std::time::Duration;
 
 use codec::cursor::Cursor;
 use codec::form::Form;
@@ -30,18 +29,17 @@ use super::due::DuePart;
 use super::hand_on::HandOn;
 use super::instance::Turn;
 use super::membership::MemberRecord;
+use super::operator_state::{ScopePauseRecord, SubscriptionStateRecord};
 use super::publication::Publication;
 use super::query::Query;
-use super::record::{
-    AdministrationKind, AdministrationRecord, Claim, JourneyRecord, MessageRecord, StreamChunk,
-};
-use super::row::span_nanos;
+use super::record::{Claim, JourneyRecord, MessageRecord, StreamChunk};
 use super::secret::SecretRecord;
 use super::standby::Follow;
 use super::stream::StreamRecord;
 use super::watch::Position;
 
 mod answer;
+mod asked;
 mod late;
 mod operation;
 mod pages;
@@ -67,12 +65,17 @@ pub(crate) enum Request {
     Renew(Vec<Claim>, u64),
     Release(Claim),
     HandOn(HandOn),
+    /// A hand-on, and the heads it leaves, up to so many places of each.
+    HandOnRead(HandOn, Vec<u128>, u32),
     WriteAudit(AuditEntry),
     KeepAudit(u32, u64),
     ReadKeptAudit(AuditId),
-    WriteAdministration(AdministrationRecord),
-    ReadAdministration(AdministrationKind, u128),
-    RemoveAdministration(AdministrationKind, u128),
+    WriteScopePause(ScopePauseRecord),
+    /// The scopes paused on a node (`super::operator_state`).
+    ReadScopePauses(String),
+    RemoveScopePause(u128),
+    WriteSubscriptionState(SubscriptionStateRecord),
+    ReadSubscriptionState(u128),
     Publish(Box<Publication>),
     ReceiveInput(crate::storage::ReceiveInput),
     PublishSource(
@@ -166,29 +169,6 @@ pub(crate) enum Request {
     TurnSummary(String, Option<u128>),
 }
 
-impl Request {
-    pub(crate) fn claim(claim: Claim, lease: Duration) -> Self {
-        Self::Claim(claim, span_nanos(lease))
-    }
-
-    pub(crate) fn claim_ahead(claim: Claim, lease: Duration) -> Self {
-        Self::ClaimAhead(claim, span_nanos(lease))
-    }
-
-    pub(crate) fn wait(
-        (token, holder): (u128, Option<&str>),
-        seen: &[Position],
-        (bound, due): (Duration, u32),
-    ) -> Self {
-        let holder = holder.unwrap_or_default().to_string();
-        Self::Wait(token, holder, seen.to_vec(), span_nanos(bound), due)
-    }
-
-    pub(crate) fn renew(claims: Vec<Claim>, lease: Duration) -> Self {
-        Self::Renew(claims, span_nanos(lease))
-    }
-}
-
 impl Form for Request {
     fn write(&self, out: &mut Vec<u8>) {
         match self {
@@ -263,14 +243,24 @@ impl Form for Request {
                 out.byte(13);
                 out.u128_be(id.value());
             }
-            Self::WriteAdministration(record) => {
+            Self::WriteScopePause(pause) => {
                 out.byte(14);
-                record.write(out);
+                pause.write(out);
             }
-            Self::ReadAdministration(kind, id) | Self::RemoveAdministration(kind, id) => {
-                let read = matches!(self, Self::ReadAdministration(..));
-                out.byte(if read { 15 } else { 16 });
-                kind.write(out);
+            Self::ReadScopePauses(node) => {
+                out.byte(15);
+                codec::field::text(out, node);
+            }
+            Self::RemoveScopePause(pause) => {
+                out.byte(16);
+                out.u128_be(*pause);
+            }
+            Self::WriteSubscriptionState(state) => {
+                out.byte(91);
+                state.write(out);
+            }
+            Self::ReadSubscriptionState(id) => {
+                out.byte(92);
                 out.u128_be(*id);
             }
             Self::ReadCheckpoint(key) => {
@@ -337,9 +327,11 @@ impl Form for Request {
             11 => Self::WriteAudit(AuditEntry::read(cursor)?),
             12 => Self::KeepAudit(cursor.u32_be()?, cursor.u64_be()?),
             13 => Self::ReadKeptAudit(AuditId::new(cursor.u128_be()?)),
-            14 => Self::WriteAdministration(AdministrationRecord::read(cursor)?),
-            15 => Self::ReadAdministration(AdministrationKind::read(cursor)?, cursor.u128_be()?),
-            16 => Self::RemoveAdministration(AdministrationKind::read(cursor)?, cursor.u128_be()?),
+            14 => Self::WriteScopePause(ScopePauseRecord::read(cursor)?),
+            15 => Self::ReadScopePauses(codec::field::read_text(cursor)?),
+            16 => Self::RemoveScopePause(cursor.u128_be()?),
+            91 => Self::WriteSubscriptionState(SubscriptionStateRecord::read(cursor)?),
+            92 => Self::ReadSubscriptionState(cursor.u128_be()?),
             17 => Self::Publish(Box::new(Publication::read(cursor)?)),
             18 => Self::ReadHeld(cursor.u128_be()?, cursor.u64_be()?, cursor.u32_be()?),
             19 => Self::ReadDead(cursor.u128_be()?, cursor.u64_be()?, cursor.u32_be()?),
@@ -400,6 +392,7 @@ mod tests {
     use crate::storage::{AuditFacts, JourneyFacts, MessageFacts};
     use crate::storage::{DeadEntry, DeadQueue, FailedQueue, HeldQueue, Replayed};
     use std::assert_matches;
+    use std::time::Duration;
 
     /// The hand-on of a send of the Message `claim` names, delivered.
     fn delivered(claim: &Claim) -> HandOn {
@@ -479,7 +472,11 @@ mod tests {
             Request::ReadFailed(7, 2, 64),
             Request::ReadDue(7, DuePart::Waiting, (3, 2), 64),
             Request::HandOn(delivered(claim)),
-            Request::RemoveAdministration(AdministrationKind::Operator, 3),
+            Request::WriteScopePause(ScopePauseRecord::default()),
+            Request::ReadScopePauses("a node".to_string()),
+            Request::RemoveScopePause(3),
+            Request::WriteSubscriptionState(SubscriptionStateRecord::default()),
+            Request::ReadSubscriptionState(4),
             Request::Publish(Box::new(Publication {
                 message: MessageRecord {
                     message: MessageId::new(1),
@@ -561,7 +558,7 @@ mod tests {
     fn the_layout_is_the_one_recorded_for_the_protocols_number() {
         const RECORDED: (&[u8], &str) = (
             b"xmip-storage/1",
-            "d4ac95626973e6951cb12d07498eba70fa174e5b5f1ec117500c010256f0c208",
+            "cfc78dfcf1ec54735e0d11c9d0535977b07eea962fcec4b3133e34fc7b29f1ff",
         );
         let claim = claimed("holder".to_string());
         let mut out = Vec::new();

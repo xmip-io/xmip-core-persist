@@ -10,6 +10,7 @@ use xcore::{AuditId, JourneyId, SecretName, StreamId};
 
 use super::super::act::{ActOutcome, ActRecord};
 use super::super::due::DuePart;
+use super::super::hand_on::HandOn;
 use super::super::instance::Turn;
 use super::super::membership::MemberRecord;
 use super::super::query::Query;
@@ -48,6 +49,11 @@ impl Request {
                 let id = AuditId::new(cursor.u128_be()?);
                 Self::ReadKeptAuditStream(id, StreamId::new(cursor.u128_be()?))
             }
+            93 => Self::HandOnRead(
+                HandOn::read(cursor)?,
+                field::read_many(cursor, Cursor::u128_be)?,
+                cursor.u32_be()?,
+            ),
             90 => Self::ArchivedAudit(field::read_text(cursor)?),
             27 => Self::ReadFailed(cursor.u128_be()?, cursor.u64_be()?, cursor.u32_be()?),
             28 => Self::ReadDue(

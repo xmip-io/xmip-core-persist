@@ -306,6 +306,7 @@ impl Serving {
             Standing {
                 process: 0,
                 primary: true,
+                stopping: false,
                 epoch: 0,
                 history: 0,
                 next: [1; super::standby::DATABASES],

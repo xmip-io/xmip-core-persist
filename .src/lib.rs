@@ -32,6 +32,7 @@ mod error;
               and its expect or panic says which"
 )]
 pub mod fixture;
+mod refusal;
 pub mod storage;
 
 pub use encrypted_store::{EncryptedStore, IndexEntry, IndexScan, RecordChange, Sealed, Viewed};
@@ -39,3 +40,4 @@ pub use engine::{
     BorrowedChange, Change, Engine, Entry, PageSink, PageSource, Reads, borrowed, owned,
 };
 pub use error::PersistError;
+pub use refusal::RefusalAudit;

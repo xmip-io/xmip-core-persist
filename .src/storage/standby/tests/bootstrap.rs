@@ -110,6 +110,7 @@ fn a_whole_copy_is_copying_then_catching_up_then_ready_each_kept_across_a_restar
         epoch: EPOCH,
         history: HISTORY,
         next: [5, 1, 1],
+        bootstrap: catching_up,
     };
     assert_eq!(again.asked(), asked);
     let said = again.said();

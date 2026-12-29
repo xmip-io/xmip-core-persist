@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::super::durable::Durable;
+use super::super::hold::{Head, HeldQueue};
 use super::super::record::Claim;
 use super::super::standby::StorageNode;
 use super::super::watch::Position;
@@ -88,6 +89,18 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
             .map(Answer::Taken),
         Request::Release(claim) => storage.release(&claim).map(Answer::Yes),
         Request::HandOn(hand_on) => storage.hand_on(hand_on).map(|(yes, _)| Answer::Yes(yes)),
+        Request::HandOnRead(hand_on, queues, most) => {
+            storage
+                .hand_on_read(hand_on, &queues, most)
+                .map(|(yes, _, heads)| {
+                    // Taken whatever became of the heads: without them the
+                    // hand-on alone is answered.
+                    match settled(heads) {
+                        Ok(held) if yes && !held.is_empty() => Answer::Heads(held),
+                        _ => Answer::Yes(yes),
+                    }
+                })
+        }
         Request::Turn(turn) => storage.commit_turn(turn, None).map(Answer::Yes),
         Request::ReadInstance(id) => storage
             .read_instance(id)
@@ -118,9 +131,11 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
         Request::ReadKeptAudit(id) => storage
             .read_kept_audit(id)
             .map(|entry| Answer::Audit(entry.map(Box::new))),
-        request @ (Request::WriteAdministration(_)
-        | Request::ReadAdministration(..)
-        | Request::RemoveAdministration(..)
+        request @ (Request::WriteScopePause(_)
+        | Request::ReadScopePauses(_)
+        | Request::RemoveScopePause(_)
+        | Request::WriteSubscriptionState(_)
+        | Request::ReadSubscriptionState(_)
         | Request::WriteSecret(_)
         | Request::ReadSecret(_)
         | Request::ListSecrets
@@ -213,19 +228,21 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
 }
 
 /// What `storage` answers `request`, an operation on the administration
-/// database: its records, its secrets, the cluster's membership and the
+/// database: what an operator paused, its secrets, the cluster's membership and the
 /// operator's acts.
 fn administered(storage: &dyn XmipStorage, request: Request) -> Result<Answer, PersistError> {
     match request {
-        Request::WriteAdministration(record) => {
-            storage.write_administration(&record).map(|()| Answer::Done)
+        Request::WriteScopePause(pause) => storage.write_scope_pause(&pause).map(|()| Answer::Done),
+        Request::ReadScopePauses(node) => storage.read_scope_pauses(&node).map(Answer::ScopePauses),
+        Request::RemoveScopePause(pause) => {
+            storage.remove_scope_pause(pause).map(|()| Answer::Done)
         }
-        Request::ReadAdministration(kind, id) => storage
-            .read_administration(kind, id)
-            .map(Answer::Administration),
-        Request::RemoveAdministration(kind, id) => storage
-            .remove_administration(kind, id)
+        Request::WriteSubscriptionState(state) => storage
+            .write_subscription_state(&state)
             .map(|()| Answer::Done),
+        Request::ReadSubscriptionState(id) => storage
+            .read_subscription_state(id)
+            .map(Answer::SubscriptionState),
         Request::WriteSecret(secret) => storage.write_secret(&secret).map(|()| Answer::Done),
         Request::ReadSecret(name) => storage
             .read_secret(&name)
@@ -249,19 +266,23 @@ fn administered(storage: &dyn XmipStorage, request: Request) -> Result<Answer, P
     }
 }
 
+/// What `heads` hold, once the write that last moved each is durable here.
+fn settled(heads: Vec<Head>) -> Result<Vec<HeldQueue>, PersistError> {
+    heads
+        .into_iter()
+        .map(|head| {
+            head.moving.map_or(Ok(()), |moving| moving.wait())?;
+            Ok(head.held)
+        })
+        .collect()
+}
+
 /// What `storage` answers `request`, a read of a queue: what it holds, its
 /// head, what is claimed, due, failed or dead in it.
 fn queued(storage: &dyn XmipStorage, request: Request) -> Result<Answer, PersistError> {
     match request {
         Request::ReadHeads(queues, most) => {
-            let mut held = Vec::new();
-            for head in storage.read_heads(&queues, most)? {
-                if let Some(moving) = head.moving {
-                    moving.wait()?;
-                }
-                held.push(head.held);
-            }
-            Ok(Answer::Heads(held))
+            settled(storage.read_heads(&queues, most)?).map(Answer::Heads)
         }
         Request::ReadHeld(queue, from, most) => {
             storage.read_held(queue, from, most).map(Answer::Held)

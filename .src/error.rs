@@ -10,8 +10,9 @@ use std::fmt;
 pub enum PersistError {
     /// A record failed its authentication tag: altered on disk, written
     /// under another key, or moved from another record's place. It is a
-    /// failure, never a missing record, and the caller audits it with this
-    /// scope and reason (ADR-0063, Consequences).
+    /// failure, never a missing record, audited with this scope and reason
+    /// where the store finds it ([`crate::RefusalAudit`]; ADR-0063,
+    /// Consequences).
     Refused { scope: String, reason: String },
     /// The key home could not wrap or unwrap the store's data key: the
     /// key-encryption key is missing, exposed, or not the one that wrapped it.
@@ -44,6 +45,14 @@ pub enum PersistError {
 }
 
 impl PersistError {
+    /// Whether it says nothing of what was asked: no Storage node answered,
+    /// or the one that did is no primary now. Asked again once one answers,
+    /// it may be done.
+    #[must_use]
+    pub const fn is_unanswered(&self) -> bool {
+        matches!(self, Self::Unreachable { .. } | Self::Standby { .. })
+    }
+
     /// An engine's own failure, in its own words.
     pub fn engine(engine: &'static str, cause: impl fmt::Display) -> Self {
         Self::Engine {

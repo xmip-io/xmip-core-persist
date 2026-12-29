@@ -88,6 +88,7 @@ mod shipped;
 mod succession;
 pub use cadence::Cadence;
 mod timings;
+mod turned;
 mod witness;
 
 pub use bootstrap::Bootstrap;
@@ -97,6 +98,7 @@ pub use followers::Follower;
 pub use lent::{Delegated, Lent, Now};
 pub use shipped::{Follow, Shipped, Standing, Succeeding};
 pub use timings::{BEAT, KEPT, SILENCE, Timings};
+pub use turned::{Turn, Turned};
 
 pub(crate) use position::POSITION;
 
@@ -113,7 +115,7 @@ use super::archived::AuditArchive;
 use super::client::StorageClient;
 use super::embedded::Embedded;
 use super::server::ALPN;
-use crate::{Engine, PersistError};
+use crate::{Engine, PersistError, RefusalAudit};
 use role::{Held, Role, Told};
 
 /// Where a Storage node keeps, in its runtime database, the latest epoch it
@@ -199,8 +201,14 @@ pub struct StorageNode {
     /// What it tells each time its standing changes: its node publishes at
     /// once (open problem 140).
     telling: Mutex<Option<Told>>,
+    /// What it tells each turn of its part in the cluster to ([`turned`]).
+    recording: Mutex<Option<turned::Recorded>>,
+    /// Set once what its stop in order came to was told.
+    concluded: AtomicBool,
     /// Where its audit goes once kept its window, while it is the primary.
     archiving: OnceLock<(Duration, Arc<dyn AuditArchive>)>,
+    /// Told of each record its databases refuse, while it is the primary.
+    refusals: OnceLock<Arc<dyn RefusalAudit>>,
 }
 
 /// Who it is among those listed and how far its work is — never its keys
@@ -306,6 +314,7 @@ impl StorageNode {
             bootstrap: Mutex::new(bootstrap),
             held: RwLock::new(Held {
                 epoch,
+                promised: 0,
                 role: Role::Finding,
             }),
             settled: Condvar::new(),
@@ -332,7 +341,10 @@ impl StorageNode {
             presented: Mutex::new(vec![None; listed.len()]),
             asked_again: proven::AskedAgain::default(),
             telling: Mutex::new(None),
+            recording: Mutex::new(None),
+            concluded: AtomicBool::new(false),
             archiving: OnceLock::new(),
+            refusals: OnceLock::new(),
         }))
     }
 

@@ -9,7 +9,6 @@ use codec::form::Form;
 use codec::writer::ByteWriter;
 
 use super::super::hop::Step;
-use super::super::record::AdministrationKind;
 use super::{Ask, Query, Span};
 
 impl Form for Span {
@@ -90,11 +89,6 @@ impl Form for Ask {
                 out.u128_be(*queue);
                 span.write(out);
             }
-            Self::AdministrationUpdated { kind, updated } => {
-                out.byte(16);
-                kind.write(out);
-                updated.write(out);
-            }
             Self::InstancesOf { work_process } => {
                 out.byte(self.number());
                 field::text(out, work_process);
@@ -161,10 +155,6 @@ impl Form for Ask {
             15 => Self::AuditFailed {
                 occurred: Span::read(cursor)?,
             },
-            16 => Self::AdministrationUpdated {
-                kind: AdministrationKind::read(cursor)?,
-                updated: Span::read(cursor)?,
-            },
             17 => Self::AuditOfStream {
                 stream: cursor.u128_be()?,
             },
@@ -207,7 +197,6 @@ impl Ask {
             Self::AuditOfMessage { .. } => 13,
             Self::AuditOfArtifact { .. } => 14,
             Self::AuditFailed { .. } => 15,
-            Self::AdministrationUpdated { .. } => 16,
             Self::AuditOfStream { .. } => 17,
             Self::AuditChain { .. } => 18,
             Self::InstancesOf { .. } => 19,

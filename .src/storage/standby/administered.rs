@@ -6,27 +6,31 @@ use xcore::SecretName;
 use super::Delegated;
 use crate::PersistError;
 use crate::storage::{
-    ActOutcome, ActRecord, AdministrationKind, AdministrationRecord, AdministrationStorage,
-    MemberRecord, SecretEntry, SecretRecord,
+    ActOutcome, ActRecord, AdministrationStorage, MemberRecord, ScopePauseRecord, SecretEntry,
+    SecretRecord, SubscriptionStateRecord,
 };
 
 type Result<T> = std::result::Result<T, PersistError>;
 
 impl AdministrationStorage for Delegated {
-    fn write_administration(&self, record: &AdministrationRecord) -> Result<()> {
-        self.now()?.storage.write_administration(record)
+    fn write_scope_pause(&self, pause: &ScopePauseRecord) -> Result<()> {
+        self.now()?.storage.write_scope_pause(pause)
     }
 
-    fn read_administration(
-        &self,
-        kind: AdministrationKind,
-        id: u128,
-    ) -> Result<Option<AdministrationRecord>> {
-        self.now()?.storage.read_administration(kind, id)
+    fn read_scope_pauses(&self, node: &str) -> Result<Vec<ScopePauseRecord>> {
+        self.now()?.storage.read_scope_pauses(node)
     }
 
-    fn remove_administration(&self, kind: AdministrationKind, id: u128) -> Result<()> {
-        self.now()?.storage.remove_administration(kind, id)
+    fn remove_scope_pause(&self, pause: u128) -> Result<()> {
+        self.now()?.storage.remove_scope_pause(pause)
+    }
+
+    fn write_subscription_state(&self, state: &SubscriptionStateRecord) -> Result<()> {
+        self.now()?.storage.write_subscription_state(state)
+    }
+
+    fn read_subscription_state(&self, id: u128) -> Result<Option<SubscriptionStateRecord>> {
+        self.now()?.storage.read_subscription_state(id)
     }
 
     fn write_secret(&self, secret: &SecretRecord) -> Result<()> {

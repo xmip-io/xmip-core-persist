@@ -76,6 +76,12 @@ impl Request {
                 });
                 out.u32_be(*most);
             }
+            Self::HandOnRead(hand_on, queues, most) => {
+                out.byte(93);
+                hand_on.write(out);
+                stream_ids(out, queues);
+                out.u32_be(*most);
+            }
             Self::ClaimRead(queue, at, claim, lease, instance) => {
                 out.byte(53);
                 out.u128_be(*queue);

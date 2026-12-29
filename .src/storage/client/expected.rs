@@ -6,6 +6,7 @@ use super::super::crossing::CrossingRecord;
 use super::super::hop::HopRecord;
 use super::super::instance::InstanceRecord;
 use super::super::membership::MemberRecord;
+use super::super::operator_state::{ScopePauseRecord, SubscriptionStateRecord};
 use super::super::record::Claim;
 use super::super::secret::SecretEntry;
 use super::super::wire::{Answer, Request};
@@ -38,12 +39,20 @@ pub(super) fn bytes(answer: Answer) -> Result<Option<Vec<u8>>, Answer> {
     }
 }
 
-/// A typed administration record.
-pub(super) fn administration(
-    answer: Answer,
-) -> Result<Option<super::super::AdministrationRecord>, Answer> {
+/// The scopes paused on a node.
+pub(super) fn scope_pauses(answer: Answer) -> Result<Vec<ScopePauseRecord>, Answer> {
     match answer {
-        Answer::Administration(record) => Ok(record),
+        Answer::ScopePauses(paused) => Ok(paused),
+        other => Err(other),
+    }
+}
+
+/// A Subscription's standing, or none.
+pub(super) fn subscription_state(
+    answer: Answer,
+) -> Result<Option<SubscriptionStateRecord>, Answer> {
+    match answer {
+        Answer::SubscriptionState(state) => Ok(state),
         other => Err(other),
     }
 }

@@ -428,7 +428,8 @@ mod tests {
             .map(|table| table.name);
         assert!(administration.eq([
             "schema_version",
-            "administration",
+            "scope_pause",
+            "subscription_state",
             "secret",
             "operator_act",
             "membership"
@@ -458,6 +459,22 @@ mod tests {
         }
         assert!(sql_server[4].1.contains("binary(16)"));
         assert!(!sql_server[4].1.contains("uniqueidentifier"));
+    }
+
+    #[test]
+    fn every_database_compares_text_byte_for_byte_whatever_its_servers_default() {
+        for (server, compared) in [
+            (
+                Server::PostgreSql,
+                "LOCALE_PROVIDER builtin\n    BUILTIN_LOCALE 'C.UTF-8'",
+            ),
+            (Server::SqlServer, " COLLATE Latin1_General_100_BIN2;"),
+            (Server::MariaDb, " COLLATE utf8mb4_bin;"),
+        ] {
+            for (name, made) in &scripts(server)[1..4] {
+                assert!(made.contains(compared), "{server:?} {name}: {made}");
+            }
+        }
     }
 
     #[test]

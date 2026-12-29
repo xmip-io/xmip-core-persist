@@ -3,32 +3,39 @@
 use codec::form::Form;
 use xcore::SecretName;
 
+use super::super::operator_state::{SCOPE_PAUSE, SUBSCRIPTION_STATE};
 use super::Embedded;
 use crate::storage::{
-    ActOutcome, ActRecord, AdministrationKind, AdministrationRecord, AdministrationStorage,
-    MemberRecord, SecretEntry, SecretRecord,
+    ActOutcome, ActRecord, AdministrationStorage, MemberRecord, ScopePauseRecord, SecretEntry,
+    SecretRecord, SubscriptionStateRecord,
 };
 use crate::{Engine, PersistError};
 
 impl<R: Engine + 'static, A: Engine> AdministrationStorage for Embedded<R, A> {
-    fn write_administration(&self, record: &AdministrationRecord) -> Result<(), PersistError> {
-        self.administered(record.kind, record.id, Some(record.bytes()))
+    fn write_scope_pause(&self, pause: &ScopePauseRecord) -> Result<(), PersistError> {
+        self.administered(SCOPE_PAUSE, pause.pause, Some(pause.bytes()))
     }
 
-    fn read_administration(
-        &self,
-        kind: AdministrationKind,
-        id: u128,
-    ) -> Result<Option<AdministrationRecord>, PersistError> {
-        self.administration_record(kind, id)
+    fn read_scope_pauses(&self, node: &str) -> Result<Vec<ScopePauseRecord>, PersistError> {
+        self.scope_pauses(node)
     }
 
-    fn remove_administration(
+    fn remove_scope_pause(&self, pause: u128) -> Result<(), PersistError> {
+        self.administered(SCOPE_PAUSE, pause, None)
+    }
+
+    fn write_subscription_state(
         &self,
-        kind: AdministrationKind,
-        id: u128,
+        state: &SubscriptionStateRecord,
     ) -> Result<(), PersistError> {
-        self.administered(kind, id, None)
+        self.administered(SUBSCRIPTION_STATE, state.subscription, Some(state.bytes()))
+    }
+
+    fn read_subscription_state(
+        &self,
+        id: u128,
+    ) -> Result<Option<SubscriptionStateRecord>, PersistError> {
+        self.subscription_state(id)
     }
 
     fn write_secret(&self, secret: &SecretRecord) -> Result<(), PersistError> {

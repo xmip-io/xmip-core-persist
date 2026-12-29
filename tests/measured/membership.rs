@@ -1,6 +1,6 @@
 //! The `membership` table held to the millisecond rule: a node's row
-//! written within a millisecond beyond Xmip Storage's own write of an
-//! administration record, over the history of many starts kept, the two
+//! written within a millisecond beyond Xmip Storage's own write of a
+//! Subscription's standing, over the history of many starts kept, the two
 //! in turn and the fastest of five each; and a wait on the table woken
 //! within a millisecond of a row's write being asked, beside a plain wake
 //! measured in the same rounds (`super::Waiting`).
@@ -11,8 +11,7 @@ use std::time::{Duration, Instant};
 use xcore::latency::{Rounds, spread};
 use xmip_core_persist::fixture::crowd::node;
 use xmip_core_persist::storage::{
-    AdministrationKind, AdministrationRecord, AdministrationStorage, MemberRecord, Position,
-    Watched,
+    AdministrationStorage, MemberRecord, Position, SubscriptionStateRecord, Watched,
 };
 
 use super::{ROUNDS, WAKES, Waiting};
@@ -75,14 +74,13 @@ fn a_node_s_row_is_written_within_a_millisecond_beyond_storage_s_own_write() {
     // write's two hundred one after the other's.
     let (mut own, mut rows) = (Vec::new(), Vec::new());
     for round in 0..ROUNDS {
-        let record = AdministrationRecord {
-            kind: AdministrationKind::Operator,
-            id: u128::from(round) + 1,
-            body: start(0, 0).node.into_bytes(),
-            updated_unix_nanos: 0,
+        let record = SubscriptionStateRecord {
+            subscription: u128::from(round) + 1,
+            node: start(0, 0).node,
+            ..SubscriptionStateRecord::default()
         };
         let started = Instant::now();
-        node.write_administration(&record).expect("written");
+        node.write_subscription_state(&record).expect("written");
         own.push(started.elapsed());
         process += 1;
         let row = start(process, usize::try_from(round).expect("a place"));
@@ -90,7 +88,7 @@ fn a_node_s_row_is_written_within_a_millisecond_beyond_storage_s_own_write() {
         node.write_member(&row).expect("written");
         rows.push(started.elapsed());
     }
-    let own = spread("Storage's own write of an administration record", own).fastest_of_five;
+    let own = spread("Storage's own write of a Subscription's standing", own).fastest_of_five;
     let rows = spread("a node's row written", rows).fastest_of_five;
     let beyond = rows.saturating_sub(own);
     eprintln!(

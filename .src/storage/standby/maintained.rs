@@ -28,7 +28,7 @@ use xcore::told::told;
 
 use super::served::lending;
 use super::witness::Witness;
-use super::{Primary, Role, StorageNode};
+use super::{Primary, Role, StorageNode, Turn};
 use crate::PersistError;
 
 /// What one event of maintenance left.
@@ -105,8 +105,7 @@ impl StorageNode {
                 }
                 if !witness.renew(self) {
                     witness.fence();
-                    self.told("writer fenced: witness lease not renewed");
-                    self.stand(Role::Finding);
+                    self.step_down("writer fenced: witness lease not renewed");
                     return;
                 }
             }
@@ -153,9 +152,15 @@ impl StorageNode {
         // A probe started before stop can see the successor just promoted.
         // Leave the stop in charge of the handover and its final report.
         if later && !self.stopping() {
-            self.told("stepped down: another Storage node is the primary of a later epoch");
-            self.stand(Role::Finding);
+            self.step_down("stepped down: another Storage node is the primary of a later epoch");
         }
+    }
+
+    /// The primary no more, for what `said` says: it finds its primary next.
+    fn step_down(&self, said: &str) {
+        self.told(said);
+        self.stand(Role::Finding);
+        self.turned(Turn::SteppedDown, self.held().epoch, said);
     }
 
     /// One event of maintenance, counted as an operation under way, so a

@@ -41,7 +41,10 @@ impl StorageNode {
         Standing {
             process: self.process,
             primary: matches!(held.role, Role::Primary(_)) && !self.stopping() && self.authorized(),
-            epoch: held.epoch,
+            stopping: matches!(held.role, Role::Primary(_))
+                && self.stopping()
+                && !self.handed.load(Ordering::SeqCst),
+            epoch: held.epoch.max(held.promised),
             history: self.copies.history(),
             next: self.copies.standing(),
             bootstrap: self.bootstrap(),
@@ -90,15 +93,40 @@ impl StorageNode {
             }
             apart.get()
         };
+        self.settled_within(most, waiter, serves)
+    }
+
+    /// Whether it has a primary now: it is the one, or follows it.
+    #[must_use]
+    pub fn has_primary(&self) -> bool {
+        self.is_primary() || self.is_following()
+    }
+
+    /// Wait until it has a primary ([`StorageNode::has_primary`]), told as
+    /// its role changes, or until `waiter` or it is stopped: whether it has.
+    /// What its own node waits for before it reads what only its cluster's
+    /// Xmip Storage knows, however long after it the others start.
+    pub fn await_primary(self: &Arc<Self>, waiter: &Waiter) -> bool {
+        self.settled_within(Duration::MAX, waiter, || self.has_primary())
+    }
+
+    /// Wait until `holds`, `most` at the longest, or until `waiter` or it is
+    /// stopped: whether it holds.
+    fn settled_within(
+        self: &Arc<Self>,
+        most: Duration,
+        waiter: &Waiter,
+        holds: impl Fn() -> bool,
+    ) -> bool {
         let node = Arc::clone(self);
         if !waiter.ending(Box::new(move || node.notify_settled())) {
             return false;
         }
         self.settle_while(most, || {
-            !serves() && !self.stopping() && !waiter.is_stopped()
+            !holds() && !self.stopping() && !waiter.is_stopped()
         });
         waiter.ended();
-        !self.stopping() && serves()
+        !self.stopping() && holds()
     }
 
     /// Whether it is a standby its primary hands writes to now: it stands by
@@ -191,12 +219,27 @@ impl StorageNode {
         }
     }
 
+    /// How many of the other Storage nodes listed are no ready standby of it
+    /// now, while it is the primary — gone, or copied whole still — each a
+    /// copy of its writes the cluster was built with and does not have; none
+    /// while it is not the primary, which alone knows.
+    #[must_use]
+    pub fn uncopied(&self) -> usize {
+        if !self.is_primary() {
+            return 0;
+        }
+        let ready = |follower: &Follower| follower.bootstrap.is_ready();
+        let ready = self.followers().iter().filter(|one| ready(one)).count();
+        self.listed.len().saturating_sub(1 + ready)
+    }
+
     /// What it is now, in words: what a node asking a standby is told, and
     /// what the node publishes of its Storage — while not the primary, how
     /// far its bootstrap is: copying, catching up or ready (ADR-0056,
     /// amendment 2026-11-12).
     #[must_use]
     pub fn said(&self) -> String {
+        let uncopied = self.uncopied();
         let held = self.held();
         let next = self.copies.standing();
         let writes: u64 = total(next.map(|next| next.saturating_sub(1)));
@@ -219,7 +262,17 @@ impl StorageNode {
                 } else {
                     format!("standbys {}", behind.join(", "))
                 };
-                format!("the primary Storage node, epoch {}, {standbys}", held.epoch)
+                let short = match uncopied {
+                    0 => String::new(),
+                    short if short + 1 == self.listed.len() => {
+                        ", its writes kept on no other Storage node".to_string()
+                    }
+                    short => format!(", its writes not kept yet on {short} of those listed"),
+                };
+                format!(
+                    "the primary Storage node, epoch {}, {standbys}{short}",
+                    held.epoch
+                )
             }
             Role::Standby(primary) => format!(
                 "a standby Storage node of the primary at {primary}, epoch {}, {bootstrap}{}",

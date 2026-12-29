@@ -4,30 +4,36 @@ use xcore::SecretName;
 
 use super::super::wire::Request;
 use super::StorageClient;
-use super::expected::{acts, administration, done, kept_act, members, secret, secrets};
+use super::expected::{
+    acts, done, kept_act, members, scope_pauses, secret, secrets, subscription_state,
+};
 use crate::PersistError;
 use crate::storage::{
-    ActOutcome, ActRecord, AdministrationKind, AdministrationRecord, AdministrationStorage,
-    MemberRecord, SecretEntry, SecretRecord,
+    ActOutcome, ActRecord, AdministrationStorage, MemberRecord, ScopePauseRecord, SecretEntry,
+    SecretRecord, SubscriptionStateRecord,
 };
 
 type Result<T> = std::result::Result<T, PersistError>;
 
 impl AdministrationStorage for StorageClient {
-    fn write_administration(&self, record: &AdministrationRecord) -> Result<()> {
-        self.request(&Request::WriteAdministration(record.clone()), done)
+    fn write_scope_pause(&self, pause: &ScopePauseRecord) -> Result<()> {
+        self.request(&Request::WriteScopePause(pause.clone()), done)
     }
 
-    fn read_administration(
-        &self,
-        kind: AdministrationKind,
-        id: u128,
-    ) -> Result<Option<AdministrationRecord>> {
-        self.request(&Request::ReadAdministration(kind, id), administration)
+    fn read_scope_pauses(&self, node: &str) -> Result<Vec<ScopePauseRecord>> {
+        self.request(&Request::ReadScopePauses(node.to_string()), scope_pauses)
     }
 
-    fn remove_administration(&self, kind: AdministrationKind, id: u128) -> Result<()> {
-        self.request(&Request::RemoveAdministration(kind, id), done)
+    fn remove_scope_pause(&self, pause: u128) -> Result<()> {
+        self.request(&Request::RemoveScopePause(pause), done)
+    }
+
+    fn write_subscription_state(&self, state: &SubscriptionStateRecord) -> Result<()> {
+        self.request(&Request::WriteSubscriptionState(state.clone()), done)
+    }
+
+    fn read_subscription_state(&self, id: u128) -> Result<Option<SubscriptionStateRecord>> {
+        self.request(&Request::ReadSubscriptionState(id), subscription_state)
     }
 
     fn write_secret(&self, secret: &SecretRecord) -> Result<()> {

@@ -14,7 +14,7 @@
 use std::sync::Mutex;
 use xcore::lock::Locked;
 
-use super::super::standby::Follower;
+use super::super::standby::{Bootstrap, Follower};
 use super::super::watch::{Moved, Position, Watched};
 use super::node::Node;
 
@@ -64,24 +64,24 @@ impl Standbys {
         told.heard = said;
     }
 
-    /// Whether each of `nodes`, as the client lists them, follows the
-    /// primary now, by the place each standby said asking to follow: none
-    /// until a Storage node said, or where the one that said did not answer
-    /// its last ask.
-    pub(super) fn following(&self, nodes: &[Node]) -> Option<Vec<bool>> {
+    /// How far each of `nodes`, as the client lists them, is as a copy of
+    /// the primary it follows now, by the place each standby said asking to
+    /// follow, and none for one that does not follow: nothing until a
+    /// Storage node said, or where the one that said did not answer its last
+    /// ask.
+    pub(super) fn following(&self, nodes: &[Node]) -> Option<Vec<Option<Bootstrap>>> {
         let (from, followers) = self.0.locked().heard.clone()?;
         let answered = nodes.get(from)?.last.locked().as_ref()?.answered;
         if !answered {
             return None;
         }
-        let places: Vec<usize> = followers
-            .iter()
-            .filter_map(|follower| usize::try_from(follower.place?).ok())
-            .collect();
-        Some(
-            (0..nodes.len())
-                .map(|place| places.contains(&place))
-                .collect(),
-        )
+        let mut each = vec![None; nodes.len()];
+        for follower in followers {
+            let place = follower.place.and_then(|place| usize::try_from(place).ok());
+            if let Some(one) = place.and_then(|place| each.get_mut(place)) {
+                *one = Some(follower.bootstrap);
+            }
+        }
+        Some(each)
     }
 }

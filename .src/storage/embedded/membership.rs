@@ -9,7 +9,7 @@ use codec::form::Form;
 use xcore::lock::Locked;
 
 use super::super::membership::{MEMBERSHIP, MemberRecord};
-use super::super::row::Value;
+use super::super::row::{self, Value};
 use super::super::watch::{Change, Watched};
 use super::Embedded;
 use crate::{Engine, PersistError};
@@ -56,28 +56,36 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
         let mut written = self.members_written()?;
         // Each earlier row rewritten, and its own.
         let mut changes = Vec::with_capacity(before.len() + 1);
-        // Its own row alone: whether it is its node's latest kept.
-        let latest = own.is_none_or(|own| own.latest);
+        let mut entries = Vec::new();
+        let now = row::nanos(self.clock.unix_timestamp_nanos());
+        // Each laid out over the row it replaces, read above and not again,
+        // with the index entries the two differ in.
+        let mut lay = |mut row: MemberRecord, over: Option<&MemberRecord>| {
+            let columns = &self.administration_columns;
+            let (bytes, differ) = columns.laid(MEMBERSHIP, &mut row, over, now)?;
+            changes.push((MEMBERSHIP, key(row.process), Some(bytes)));
+            entries.extend(differ);
+            Ok::<(), PersistError>(())
+        };
         // Registered: the node's latest before it no longer so.
-        for earlier in before {
+        for earlier in &before {
             written += 1;
-            let process = earlier.process;
-            let earlier = MemberRecord {
+            let no_longer = MemberRecord {
                 latest: false,
                 written,
-                ..earlier
+                ..earlier.clone()
             };
-            changes.push((MEMBERSHIP, key(process), Some(earlier.bytes())));
+            lay(no_longer, Some(earlier))?;
         }
         written += 1;
+        // Its own row alone: whether it is its node's latest kept.
         let row = MemberRecord {
             written,
-            latest,
+            latest: own.as_ref().is_none_or(|own| own.latest),
             ..member.clone()
         };
-        changes.push((MEMBERSHIP, key(member.process), Some(row.bytes())));
-        let tables = (&self.administration, &self.administration_columns);
-        self.indexed(tables, changes)?;
+        lay(row, own.as_ref())?;
+        self.administration.apply_indexed(&changes, &entries)?;
         self.watch.moved(&[Change {
             watched: Watched::Membership,
             at: Some(written),
@@ -104,19 +112,13 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
     }
 
     /// How many writes the table has taken: the number of its latest, what
-    /// a wait on it counts; zero where it holds no row.
+    /// a wait on it counts, read from its index and no row; zero where it
+    /// holds no row.
     pub(super) fn members_written(&self) -> Result<u64, PersistError> {
-        let last = self.administration_columns.find(
-            &self.administration,
-            WRITTEN,
-            &[],
-            None,
-            (1, true),
-        )?;
-        match last.first() {
-            Some(process) => Ok(self.member(*process)?.map_or(0, |row| row.written)),
-            None => Ok(0),
-        }
+        let highest = self
+            .administration_columns
+            .highest(&self.administration, WRITTEN, &[])?;
+        Ok(highest.unwrap_or(0))
     }
 
     /// The latest row of `node`: one, or none before it first wrote.

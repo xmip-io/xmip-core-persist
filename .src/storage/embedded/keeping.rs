@@ -28,8 +28,8 @@ use super::Embedded;
 use super::keeper::PAGE;
 use crate::{Engine, PersistError};
 
-/// A lone Storage node's audit keeper, ended by [`AuditKeeper::stop`] or as
-/// it is let go of.
+/// A lone Storage node's audit keeper, ended by [`AuditKeeper::stop`];
+/// dropped, it is asked to end and waited for by none.
 #[derive(Debug)]
 pub struct AuditKeeper {
     recorded: Arc<Recorded>,
@@ -50,7 +50,7 @@ impl AuditKeeper {
 
 impl Drop for AuditKeeper {
     fn drop(&mut self) {
-        self.stop();
+        self.recorded.end();
     }
 }
 

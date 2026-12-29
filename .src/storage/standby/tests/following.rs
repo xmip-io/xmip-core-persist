@@ -45,10 +45,13 @@ fn a_node_waiting_on_the_primary_is_told_a_standby_stopped_following() {
 
     let waiting = Arc::new(AtomicBool::new(true));
     let thread = waiting_on(&client, &waiting);
-    let told = |following: [bool; 2]| client.following() == Some(following.to_vec());
+    let told = |following: [Option<Bootstrap>; 2]| client.following() == Some(following.to_vec());
     assert!(
-        until(Duration::from_secs(5), || told([false, true])),
-        "the standby at place 1 following: {:?}, {}",
+        until(Duration::from_secs(5), || told([
+            None,
+            Some(Bootstrap::Ready)
+        ])),
+        "the standby at place 1 following, its copy ready: {:?}, {}",
         client.following(),
         one.said()
     );
@@ -56,7 +59,7 @@ fn a_node_waiting_on_the_primary_is_told_a_standby_stopped_following() {
     two.stop();
     two_server.stop();
     assert!(
-        until(Duration::from_secs(5), || told([false, false])),
+        until(Duration::from_secs(5), || told([None, None])),
         "the standby stopped: {:?}, {}",
         client.following(),
         one.said()

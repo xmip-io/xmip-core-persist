@@ -14,9 +14,11 @@ use sealed::Seal;
 pub use sealed::Sealed;
 use stopped::Stopped;
 
-use crate::{Engine, PersistError, Reads};
+use crate::refusal::Refusals;
+use crate::{Engine, PersistError, Reads, RefusalAudit};
 use secret::{DataKey, KekName, KeyStore, SecretError};
 use std::fmt;
+use std::sync::Arc;
 use viewed::Now;
 pub use viewed::{IndexScan, Viewed};
 // Every write the engine is asked for, timed as the I/O of the Message the
@@ -65,6 +67,8 @@ pub struct EncryptedStore<E> {
     record: DataKey,
     lookup: DataKey,
     stopped: Stopped,
+    /// Told of each record refused.
+    refusals: Refusals,
 }
 
 /// The engine by its name, and whether the store stopped; never its keys.
@@ -108,7 +112,19 @@ impl<E: Engine> EncryptedStore<E> {
             lookup: data.derive(LOOKUP_PURPOSE)?,
             engine,
             stopped: Stopped::default(),
+            refusals: Refusals::default(),
         })
+    }
+
+    /// Each record this store refuses told to `audit` where it is refused,
+    /// whoever asked for it; the first one handed in stands.
+    pub fn audit_refusals(&self, audit: Arc<dyn RefusalAudit>) {
+        self.refusals.told_to(audit);
+    }
+
+    /// The refusal of the record `scope` names, audited.
+    pub(crate) fn refused(&self, scope: String, reason: String) -> PersistError {
+        self.refusals.refused(scope, reason)
     }
 
     /// Nothing, while the store has not stopped.
@@ -167,8 +183,8 @@ impl<E: Engine> EncryptedStore<E> {
     /// # Errors
     ///
     /// [`PersistError::Refused`] when the record fails its authentication
-    /// tag — the caller audits it as a failure with that scope and reason
-    /// (ADR-0062) — and [`PersistError::Engine`] when the engine cannot read.
+    /// tag, which is audited here ([`EncryptedStore::audit_refusals`]),
+    /// and [`PersistError::Engine`] when the engine cannot read.
     pub fn get(&self, kind: &str, key: &[u8]) -> Result<Option<Vec<u8>>, PersistError> {
         self.get_in(&Now(&self.engine), kind, key)
     }
@@ -211,10 +227,8 @@ impl<E: Engine> EncryptedStore<E> {
         stored: &[u8],
         what: &dyn Fn() -> String,
     ) -> Result<Vec<u8>, PersistError> {
-        let refused = |reason: String| PersistError::Refused {
-            scope: format!("{} {}", self.engine.engine(), what()),
-            reason,
-        };
+        let refused =
+            |reason: String| self.refused(format!("{} {}", self.engine.engine(), what()), reason);
         let Some((&LAYOUT, sealed)) = stored.split_first() else {
             return Err(refused("not a record this store wrote".to_string()));
         };

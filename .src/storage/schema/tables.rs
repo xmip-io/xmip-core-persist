@@ -5,11 +5,10 @@ use super::crossing::CROSSING_TABLE;
 use super::journey_hop::HOP_TABLE;
 use super::process_instance::{INSTANCE_KEY_TABLE, INSTANCE_TABLE};
 use super::searchable::{
-    ADMINISTRATION, ADMINISTRATION_INDEXES, AUDIT, AUDIT_INDEXES, AUDIT_STREAM,
-    AUDIT_STREAM_INDEXES, DEAD_MESSAGE, DEAD_MESSAGE_INDEXES, FAILED_MESSAGE,
-    FAILED_MESSAGE_INDEXES, HELD, HELD_INDEXES, JOURNEY, JOURNEY_INDEXES, MEMBERSHIP,
-    MEMBERSHIP_INDEXES, MESSAGE, MESSAGE_INDEXES, OPERATOR_ACT, OPERATOR_ACT_INDEXES, SECRET,
-    SECRET_INDEXES, STREAM,
+    AUDIT, AUDIT_INDEXES, AUDIT_STREAM, AUDIT_STREAM_INDEXES, DEAD_MESSAGE, DEAD_MESSAGE_INDEXES,
+    FAILED_MESSAGE, FAILED_MESSAGE_INDEXES, HELD, HELD_INDEXES, JOURNEY, JOURNEY_INDEXES,
+    MEMBERSHIP, MEMBERSHIP_INDEXES, MESSAGE, MESSAGE_INDEXES, OPERATOR_ACT, OPERATOR_ACT_INDEXES,
+    SCOPE_PAUSE, SCOPE_PAUSE_INDEXES, SECRET, SECRET_INDEXES, STREAM, SUBSCRIPTION_STATE,
 };
 use super::version::VERSIONS;
 use super::{Column, Database, Kind, Table};
@@ -46,7 +45,7 @@ const fn versions(database: Database) -> Table {
 }
 
 /// Every table, in the order the scripts make them.
-pub const TABLES: [Table; 34] = [
+pub const TABLES: [Table; 35] = [
     versions(Database::Runtime),
     Table {
         database: Database::Runtime,
@@ -337,14 +336,25 @@ pub const TABLES: [Table; 34] = [
     versions(Database::Administration),
     Table {
         database: Database::Administration,
-        name: "administration",
+        name: "scope_pause",
         since: 1,
-        keeps: "registration, Modules, Handlers, deployment and operator state, and when each \
-                was last written",
-        columns: ADMINISTRATION,
-        key: &["kind", "id"],
+        keeps: "each scope paused on a node, gone once it is resumed: the node, the scope, and \
+                by whom and when it was paused",
+        columns: SCOPE_PAUSE,
+        key: &["pause"],
         unique: &[],
-        indexes: ADMINISTRATION_INDEXES,
+        indexes: SCOPE_PAUSE_INDEXES,
+    },
+    Table {
+        database: Database::Administration,
+        name: "subscription_state",
+        since: 1,
+        keeps: "each Subscription an operator paused or resumed, by its queue: the node, its \
+                name, whether it is paused, by whom where it is, and since when",
+        columns: SUBSCRIPTION_STATE,
+        key: &["subscription"],
+        unique: &[],
+        indexes: &[],
     },
     Table {
         database: Database::Administration,

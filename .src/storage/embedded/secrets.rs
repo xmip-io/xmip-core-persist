@@ -9,6 +9,7 @@ use super::super::row::Value;
 use super::super::secret::{KeptSecret, SEALING, SECRET, SecretEntry, SecretRecord};
 use super::Embedded;
 use crate::{Engine, PersistError};
+use secret::DataKey;
 use xcore::SecretName;
 
 /// The table and the index a secret is found by.
@@ -38,8 +39,21 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
         };
         let key = self.administration.derived(SEALING)?;
         self.secret_by_id(id)?
-            .map(|kept| kept.opened(&key))
+            .map(|kept| self.secret_opened(&kept, &key))
             .transpose()
+    }
+
+    /// `kept` with its value, whose own tag refused is audited as its
+    /// record's is.
+    fn secret_opened(
+        &self,
+        kept: &KeptSecret,
+        key: &DataKey,
+    ) -> Result<SecretRecord, PersistError> {
+        kept.opened(key).map_err(|failed| match failed {
+            PersistError::Refused { scope, reason } => self.administration.refused(scope, reason),
+            other => other,
+        })
     }
 
     /// Every secret, without its value: `list_secrets`.
@@ -163,5 +177,62 @@ mod tests {
                 "a value lies in the clear in the administration database"
             );
         }
+    }
+
+    /// Each refusal told, by the scope and the reason.
+    #[derive(Default)]
+    struct Told(std::sync::Mutex<Vec<(String, String)>>);
+
+    impl crate::RefusalAudit for Told {
+        fn refused(&self, scope: &str, reason: &str) {
+            self.0.locked().push((scope.into(), reason.into()));
+        }
+    }
+
+    /// The record `key` altered beneath `store`, which refuses it.
+    fn altered(store: &EncryptedStore<Memory>, kind: &str, key: &[u8]) {
+        let located = store.lookup_key(kind, key);
+        let engine = store.engine();
+        let mut sealed = engine.read(&located).expect("read").expect("there");
+        *sealed.last_mut().expect("bytes") ^= 1;
+        engine.write(&located, &sealed).expect("altered");
+        store.get(kind, key).expect_err("refused");
+    }
+
+    #[test]
+    fn a_record_altered_at_rest_is_audited_by_each_store_that_refuses_it() {
+        let node = node();
+        let told = Arc::new(Told::default());
+        let audit: Arc<dyn crate::RefusalAudit> = Arc::<Told>::clone(&told);
+        node.audit_refusals(&audit);
+        node.write_secret(&record(7, "partner-x", "value"))
+            .expect("set");
+        let name = SecretName::new("partner-x").expect("a name");
+        node.read_secret(&name).expect("read").expect("set");
+        assert_eq!(*told.0.locked(), [], "nothing refused");
+
+        // The value moved from another name, in a record whole itself.
+        let id = 7u128.to_be_bytes();
+        let kept = node.administration.get(SECRET, &id).expect("read");
+        let mut moved = KeptSecret::from_bytes(&kept.expect("kept")).expect("one");
+        moved.sealed.reverse();
+        node.administration
+            .put(SECRET, &id, &moved.bytes())
+            .expect("put");
+        node.read_secret(&name).expect_err("its value refused");
+        // The record altered beneath each store.
+        node.runtime.put("journey", b"k", b"v").expect("put");
+        node.audit.put("audit", b"k", b"v").expect("put");
+        altered(&node.administration, SECRET, &id);
+        altered(&node.runtime, "journey", b"k");
+        altered(&node.audit, "audit", b"k");
+
+        let told = std::mem::take(&mut *told.0.locked());
+        let scopes: Vec<&str> = told.iter().map(|(scope, _)| scope.as_str()).collect();
+        assert_eq!(scopes.len(), 4, "{scopes:?}");
+        assert!(scopes[0].contains("partner-x"), "{scopes:?}");
+        assert!(scopes[1].contains("record of kind 'secret'"), "{scopes:?}");
+        assert!(scopes[2].contains("record of kind 'journey'"), "{scopes:?}");
+        assert!(scopes[3].contains("record of kind 'audit'"), "{scopes:?}");
     }
 }

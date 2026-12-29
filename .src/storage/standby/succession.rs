@@ -47,6 +47,8 @@
 //! 2026-11-08): with no witness, a standby cannot tell one gone from one cut
 //! off and serving on.
 
+mod kept;
+
 use core::mem::DropGuard;
 use std::io::{Read, Write};
 use std::sync::Mutex;
@@ -60,17 +62,17 @@ use net::watched::Watched;
 use super::super::wire;
 use super::copies::DATABASES;
 use super::error::StandbyError;
+use super::finding::Asking;
 use super::follow::Taking;
-use super::position::position;
 use super::ship::send;
-use super::{Shipped, StorageNode, Succeeding};
-use crate::borrowed;
+use super::{Shipped, StorageNode, Succeeding, Turn};
 
 /// How following a primary ended (`super::follow`).
 pub(super) enum Ended {
-    /// It was lost: the node stops, the primary fell silent, declined or
-    /// ended the connection, or stopped in order naming no successor.
-    Lost,
+    /// It was lost, why in words: the node stops, the primary fell silent,
+    /// declined or ended the connection, or stopped in order and no standby
+    /// succeeds it.
+    Lost(String),
     /// The primary stopped in order and named this Storage node its
     /// successor, and it kept this epoch, to be promoted in; and whether
     /// the primary acknowledged it, so it need not be asked.
@@ -134,6 +136,8 @@ impl StorageNode {
         self.handed.store(true, Ordering::SeqCst);
         if let Some(primary) = &primary {
             primary.refuse_waits(&self.said());
+            // Told already where a successor answered.
+            self.stopped_in_order(false, "stopped in order, and no standby succeeds it");
         }
         self.notify_settled();
         if synced {
@@ -159,27 +163,6 @@ impl StorageNode {
                 thread,
                 "a Storage node's thread settling which is the primary",
             );
-        }
-    }
-
-    /// Each database synced where it holds a write not synced yet: whether
-    /// every one is.
-    fn synced_all(&self) -> bool {
-        self.engines.iter().enumerate().all(|(at, engine)| {
-            self.copies.all_synced(at) || self.copies.sync(at, engine.as_ref()).is_ok()
-        })
-    }
-
-    /// A primary stopped in order, every write synced: the position of each
-    /// database kept again, durable, as far as it numbered its writes, so
-    /// started again it follows its successor on from there. One killed
-    /// keeps none, and is copied whole (`super::finding`, `promote`).
-    fn keep_positions(&self) {
-        let history = self.copies.history();
-        for (engine, next) in self.engines.iter().zip(self.copies.next()) {
-            if engine.apply(&borrowed(&[position(history, next)])).is_err() {
-                return;
-            }
         }
     }
 
@@ -219,7 +202,7 @@ impl StorageNode {
             .and_then(|place| self.listed.get(place))
             .map_or("its successor", String::as_str);
         self.awaited(connection)?;
-        let said = loop {
+        let (succeeded, said) = loop {
             match wire::receive::<Succeeding>(connection) {
                 // Its disk is taking its time, and it is there: read on, the
                 // silence counted from now, here and by the stop.
@@ -239,20 +222,27 @@ impl StorageNode {
                                   every other"
                     )]
                     let _ = send(connection, &Shipped::Acknowledged(kept));
-                    break format!(
+                    let said = format!(
                         "stopped in order, handing over to {address}, which kept epoch {kept}"
                     );
+                    break (true, said);
                 }
                 Ok(Some(Succeeding::Declined(why))) => {
-                    break format!("stopped in order; {address} does not succeed it: {why}");
+                    let said = format!("stopped in order; {address} does not succeed it: {why}");
+                    break (false, said);
                 }
-                Ok(None) => break format!("stopped in order; {address} went unanswering"),
+                Ok(None) => {
+                    let said = format!("stopped in order; {address} went unanswering");
+                    break (false, said);
+                }
                 Err(error) => {
-                    break format!("stopped in order; {address} did not answer: {error}");
+                    let said = format!("stopped in order; {address} did not answer: {error}");
+                    break (false, said);
                 }
             }
         };
         self.told(&said);
+        self.stopped_in_order(succeeded, &said);
         Ok(())
     }
 
@@ -270,7 +260,7 @@ impl StorageNode {
         taking: &mut Taking,
     ) -> Ended {
         let Some(successor) = successor else {
-            return Ended::Lost;
+            return Ended::Lost("its primary stopped in order naming no successor".to_string());
         };
         if self.place().and_then(|place| u32::try_from(place).ok()) != Some(successor) {
             return Ended::Deferring;
@@ -291,8 +281,9 @@ impl StorageNode {
                 Ended::Succeeding(after, acknowledged)
             }
             Err(why) => {
-                self.told(&format!("could not succeed its primary: {why}"));
-                Ended::Lost
+                let why = format!("could not succeed its primary: {why}");
+                self.told(&why);
+                Ended::Lost(why)
             }
         }
     }
@@ -387,12 +378,19 @@ impl StorageNode {
     /// ever. Either way the operations it held go on.
     pub(super) fn succeed(&self, epoch: u64, excused: Option<usize>) {
         let promoted = self
-            .unrivalled(epoch, excused)
+            .unrivalled(
+                epoch,
+                Asking::Named {
+                    acknowledged: excused,
+                },
+            )
             .and_then(|()| self.promote(epoch));
         self.succeeding.store(false, Ordering::SeqCst);
         self.notify_settled();
         if let Err(problem) = promoted {
-            self.told(&format!("could not succeed its primary: {problem}"));
+            let problem = format!("could not succeed its primary: {problem}");
+            self.told(&problem);
+            self.turned(Turn::PrimaryLost, epoch, &problem);
             self.rest(self.beat());
         }
     }

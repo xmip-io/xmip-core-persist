@@ -11,7 +11,7 @@ use super::dead::Dead;
 use super::failed::Failed;
 use super::hold::Held;
 use super::kept_audit::KeptAudit;
-use super::record::{AdministrationRecord, JourneyRecord, MessageRecord};
+use super::record::{JourneyRecord, MessageRecord};
 
 /// A value of a column: a time, a count, a flag, words, an identifier or
 /// bytes, each as it is.
@@ -263,23 +263,6 @@ impl Columned for KeptStream {
             ("chunks", Some(count(stream.chunks))),
             ("digest", Some(Value::Bytes(stream.digest.to_vec()))),
             ("written_at", Some(time(stream.written_unix_nanos))),
-        ]
-    }
-}
-
-impl Columned for AdministrationRecord {
-    fn id(&self) -> u128 {
-        self.id
-    }
-
-    fn stamp(&mut self, now: u64, _: Option<&Self>) {
-        self.updated_unix_nanos = now;
-    }
-
-    fn row(&self) -> Row {
-        vec![
-            ("kind", Some(text(self.kind.word()))),
-            ("updated_at", Some(time(self.updated_unix_nanos))),
         ]
     }
 }

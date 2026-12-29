@@ -41,10 +41,6 @@ use searched::{Searched, lay};
 /// moved, by its identifier.
 pub(crate) const KEPT_AUDIT: &str = "audit";
 
-/// What every administration record's kind opens with
-/// (`super::embedded`).
-pub(crate) const ADMINISTRATION: &str = "administration/";
-
 /// The table named `name` in `database`.
 pub(crate) fn table(database: Database, name: &str) -> Option<&'static Table> {
     TABLES
@@ -348,11 +344,11 @@ fn value<'r>(row: &'r Row, column: &str) -> Option<&'r Value> {
 mod tests {
     use super::*;
     use crate::fixture::Memory;
+    use crate::storage::operator_state::tests::paused;
     use crate::storage::{
-        AdministrationKind, AdministrationRecord, AdministrationStorage, Ask, AuditFacts,
-        CrossingRecord, Dead, DeadMessage, Embedded, Failed, Held, Hold, JourneyFacts,
-        JourneyRecord, KeptAudit, KeptStream, MemberRecord, MessageFacts, MessageRecord,
-        Publication, Query, Span, XmipStorage,
+        Ask, AuditFacts, CrossingRecord, Dead, DeadMessage, Embedded, Failed, Held, Hold,
+        JourneyFacts, JourneyRecord, KeptAudit, KeptStream, MemberRecord, MessageFacts,
+        MessageRecord, Publication, Query, Span, XmipStorage,
     };
     use secret::KekName;
     use std::assert_matches;
@@ -411,12 +407,6 @@ mod tests {
                 written_unix_nanos: 0,
             },
         };
-        let administration = AdministrationRecord {
-            kind: AdministrationKind::Operator,
-            id: 5,
-            body: Vec::new(),
-            updated_unix_nanos: 0,
-        };
         vec![
             ("journey", journey.row()),
             ("message", message.row()),
@@ -425,7 +415,7 @@ mod tests {
             ("failed_message", failed.row()),
             ("audit", audit.row()),
             ("audit_stream", kept_stream.row()),
-            ("administration", administration.row()),
+            ("scope_pause", paused(5, "a node").row()),
             ("membership", member().row()),
             ("journey_hop", hop().row()),
             ("crossing", crossing().row()),
@@ -820,29 +810,8 @@ mod tests {
     }
 
     #[test]
-    fn administration_and_dead_messages_are_found_by_time() {
-        let (node, clock) = node();
-        clock.pass(Duration::from_nanos(5));
-        let record = AdministrationRecord {
-            kind: AdministrationKind::Operator,
-            id: 6,
-            body: b"paused".to_vec(),
-            updated_unix_nanos: 0,
-        };
-        node.write_administration(&record).expect("written");
-        let updated = |updated| Ask::AdministrationUpdated {
-            kind: AdministrationKind::Operator,
-            updated,
-        };
-        assert_eq!(find(&node, updated(span(5, 5))), [6]);
-        clock.pass(Duration::from_nanos(4));
-        node.write_administration(&record).expect("written again");
-        assert_eq!(find(&node, updated(span(5, 5))), [], "moved on");
-        assert_eq!(find(&node, updated(span(9, 9))), [6]);
-        node.remove_administration(AdministrationKind::Operator, 6)
-            .expect("removed");
-        assert_eq!(find(&node, updated(Span::ALL)), [], "gone with it");
-
+    fn dead_messages_are_found_by_time() {
+        let (node, _) = node();
         let mut unmatched = published(4, "partner-x", "Billing", "Active");
         unmatched.journeys.clear();
         unmatched.held.clear();

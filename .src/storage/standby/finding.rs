@@ -2,21 +2,32 @@
 //! every one listed what it is now and follows a primary that answers.
 //! A witnessed pair requires an independent grant. By default a node is
 //! promoted only where every one listed answered, none is a primary, and
-//! it is the one to be — and, the epoch it is promoted in kept, asked again,
-//! none holds that epoch or a later one. A primary that does not answer is
+//! it is the one to be — and, the epoch it asks for said, asked again, none
+//! holds that epoch or a later one and it is the one to be still. A primary that does not answer is
 //! waited for; one that stopped in order handed over to its successor
 //! (`super::succession`).
+
+mod asked;
 
 use std::sync::Arc;
 use std::time::Duration;
 use xcore::lock::Locked;
 
 use super::super::embedded::Embedded;
-use super::super::wire::{self, Answer, Request};
-use super::error::StandbyError;
 use super::succession::Ended;
-use super::{Bootstrap, Copied, POSITION, Primary, Role, Standing, StorageNode};
+use super::{Bootstrap, Copied, POSITION, Primary, Role, Standing, StorageNode, Turn};
 use crate::{EncryptedStore, PersistError};
+
+/// By what a Storage node is to be promoted, as it asks the others whether
+/// it is alone in its epoch ([`StorageNode::unrivalled`]).
+#[derive(Clone, Copy)]
+pub(super) enum Asking {
+    /// By what each of those listed holds, no primary among them.
+    Elected,
+    /// By its primary, which stopped in order and named it: the primary's
+    /// place, where it acknowledged the epoch this one kept.
+    Named { acknowledged: Option<usize> },
+}
 
 /// What one Storage node listed answered, at its place in the list.
 pub(super) struct Answered {
@@ -61,7 +72,7 @@ impl StorageNode {
                         self.succeed(epoch, acknowledged.then_some(place));
                     }
                     Ended::Deferring => self.rest(self.beat()),
-                    Ended::Lost => {}
+                    Ended::Lost(why) => self.turned(Turn::PrimaryLost, epoch, &why),
                 }
                 continue;
             }
@@ -74,10 +85,10 @@ impl StorageNode {
 
     /// Promoted where it is the one to be ([`StorageNode::promotes`]), in the
     /// epoch after the latest of `epoch`, its own, and those `answered`: that
-    /// epoch kept first, durable, and the others asked again
-    /// ([`StorageNode::unrivalled`]). Whether it was the one, promoted or not;
-    /// one not promoted rests a beat, so two that each found the other in its
-    /// epoch do not ask on at once.
+    /// epoch promised first ([`StorageNode::promise`]), and the others asked
+    /// again ([`StorageNode::unrivalled`]). Whether it was the one, promoted
+    /// or not; one not promoted promises nothing more and rests a beat, so
+    /// two that each found the other in its epoch do not ask on at once.
     pub(super) fn promoting(&self, answered: &[Answered], epoch: u64) -> bool {
         if !self.promotes(answered) {
             return false;
@@ -89,9 +100,12 @@ impl StorageNode {
         let promoted = if self.witness().is_some() {
             self.promote(next)
         } else {
-            self.keep_epoch(next)
-                .and_then(|()| self.unrivalled(next, None))
-                .and_then(|()| self.promote(next))
+            self.promise(next);
+            let promoted = self
+                .unrivalled(next, Asking::Elected)
+                .and_then(|()| self.promote(next));
+            self.promise(0);
+            promoted
         };
         if let Err(problem) = promoted {
             self.told(&format!("could not be promoted: {problem}"));
@@ -100,30 +114,41 @@ impl StorageNode {
         true
     }
 
-    /// Whether it is alone in `epoch`, which it kept: every Storage node
-    /// listed, asked again, answers, none is a primary and none other holds
-    /// `epoch` or a later one. Two may each be the one to promote by what
-    /// they saw — one asked while the other was not ready, the other once it
-    /// was — and each keeps the epoch before it asks again, so the one asking
-    /// second finds the other's kept: at most one is promoted in an epoch,
+    /// Whether it is alone in `epoch`, which its standing says already: every
+    /// Storage node listed, asked again, answers, none is a primary and none
+    /// other holds `epoch` or a later one. Two may each be the one to promote
+    /// by what they saw — one asked while the other was not ready, the other
+    /// once it was — and each says the epoch before it asks again, so the one
+    /// asking second finds the other's: at most one is promoted in an epoch,
     /// with no witness, as every one listed answers (ADR-0056, amendment
-    /// 2026-11-22). The one at `excused`, a primary that stopped in order,
-    /// handed over to it and acknowledged the epoch it kept, is not asked:
-    /// it read that epoch kept, so started again it can never be promoted in
-    /// it (`super::succession`). One that did not acknowledge it is asked as
-    /// every other (ADR-0056, amendment 2026-11-24).
+    /// 2026-11-22).
+    ///
+    /// **One elected** is alone only while no primary is handing over, and
+    /// while it is the one to be by what each holds now ([`ranked`]), not by
+    /// what it saw before.
+    ///
+    /// **One named by its primary** holds every write it took. The primary
+    /// is not asked where it acknowledged the epoch kept: it read that epoch
+    /// kept, so started again it can never be promoted in it
+    /// (`super::succession`; ADR-0056, amendment 2026-11-24). Nor is another
+    /// that says that same epoch in its way then: it was not elected before
+    /// the hand-over ended, and the epoch was kept by then, so it finds it
+    /// kept as it asks again, and is refused.
     ///
     /// # Errors
     ///
     /// The Storage node in its way, or that one listed did not answer again.
-    pub(super) fn unrivalled(
-        &self,
-        epoch: u64,
-        excused: Option<usize>,
-    ) -> Result<(), PersistError> {
+    pub(super) fn unrivalled(&self, epoch: u64, asking: Asking) -> Result<(), PersistError> {
+        let excused = match asking {
+            Asking::Named { acknowledged } => acknowledged,
+            Asking::Elected => None,
+        };
         let answered = self.standings_but(excused);
+        let holds = |standing: &Standing| {
+            standing.epoch > epoch || (standing.epoch == epoch && excused.is_none())
+        };
         let rival = answered.iter().find(|a| {
-            a.standing.process != self.process && (a.standing.primary || a.standing.epoch >= epoch)
+            a.standing.process != self.process && (a.standing.primary || holds(&a.standing))
         });
         let every = (0..self.listed.len())
             .filter(|place| Some(*place) != excused)
@@ -137,8 +162,21 @@ impl StorageNode {
                 "{} holds epoch {} already",
                 rival.address, rival.standing.epoch
             ),
-            None if every => return Ok(()),
-            None => "not every Storage node listed answered again".to_string(),
+            None if !every => "not every Storage node listed answered again".to_string(),
+            None if matches!(asking, Asking::Elected) => {
+                let handing = answered.iter().find(|a| a.standing.stopping);
+                let first = self.ranked(&answered);
+                match (handing, first) {
+                    (Some(handing), _) => {
+                        format!("{} is stopping, and hands over", handing.address)
+                    }
+                    (None, Some(first)) if first.standing.process != self.process => {
+                        format!("{} is ahead of it", first.address)
+                    }
+                    (None, _) => return Ok(()),
+                }
+            }
+            None => return Ok(()),
         };
         Err(PersistError::Failed { reason })
     }
@@ -162,7 +200,8 @@ impl StorageNode {
     }
 
     /// Whether this node is the one promoted: only where every Storage node
-    /// listed answered and none of them is a primary, and then the one
+    /// listed answered and none of them is a primary, serving or stopping in
+    /// order and not yet done handing over, and then the one
     /// ranked first for recovery in the latest epoch, among
     /// those ready — none copying or catching up, whose pages may reflect a
     /// write in part (ADR-0056, amendment 2026-11-12). A primary that does
@@ -175,7 +214,8 @@ impl StorageNode {
         // stand alone. Never elect a blank disk or a partial bootstrap.
         let replica =
             self.witness().is_some() && self.copies.history() != 0 && self.held().epoch != 0;
-        if (!every && !replica) || answered.iter().any(|a| a.standing.primary) {
+        let primary = |a: &Answered| a.standing.primary || a.standing.stopping;
+        if (!every && !replica) || answered.iter().any(primary) {
             return false;
         }
         let Some(me) = answered.iter().find(|a| a.standing.process == self.process) else {
@@ -184,23 +224,36 @@ impl StorageNode {
         if !me.standing.bootstrap.is_ready() {
             return false;
         }
+        self.ranked(answered).map(|first| first.place) == Some(me.place)
+    }
+
+    /// The one ranked first for recovery of those `answered` that are ready:
+    /// of the latest epoch, the returning writer, then the one holding most,
+    /// then the first listed. Its own epoch is the one it kept, never one it
+    /// promised.
+    fn ranked<'a>(&self, answered: &'a [Answered]) -> Option<&'a Answered> {
+        let kept = self.held().epoch;
         let ready = answered.iter().filter(|a| a.standing.bootstrap.is_ready());
-        let best = ready.max_by_key(|answer| {
+        ready.max_by_key(|answer| {
             let state = &answer.standing;
+            let epoch = if state.process == self.process {
+                kept
+            } else {
+                state.epoch
+            };
             // A new disk has epoch zero. A follower without a history is
             // marked Copying *before* taking the primary's epoch (stand_by).
             // Promotion clears the positions and a clean stop restores them.
             // Thus a ready, unpositioned store in an established epoch is
             // the returning writer. Its counters reset, its Ledger did not.
-            let returning_writer = state.epoch != 0 && state.history == 0;
+            let returning_writer = epoch != 0 && state.history == 0;
             (
-                state.epoch,
+                epoch,
                 returning_writer,
                 state.held(),
                 std::cmp::Reverse(answer.place),
             )
-        });
-        best.map(|best| best.place) == Some(me.place)
+        })
     }
 
     /// Promoted in `epoch`: the epoch kept first, durable, then its
@@ -245,7 +298,11 @@ impl StorageNode {
         }
         let opened = |at: usize| {
             let copied = Copied::new(Arc::clone(&self.engines[at]), at, Arc::clone(&self.copies));
-            EncryptedStore::open(copied, self.keys.as_ref(), &self.kek)
+            let store = EncryptedStore::open(copied, self.keys.as_ref(), &self.kek)?;
+            if let Some(audit) = self.refusals.get() {
+                store.audit_refusals(Arc::clone(audit));
+            }
+            Ok::<_, PersistError>(store)
         };
         let clock = Arc::clone(&self.clock);
         let mut primary: Primary = Embedded::unreleased(opened(0)?, opened(1)?, opened(2)?, clock)?;
@@ -259,91 +316,9 @@ impl StorageNode {
             witness.activate(epoch);
             primary.require_replica(Arc::clone(&self.copies), epoch);
         }
-        self.take_up(Role::Primary(Arc::new(primary)), epoch)
-    }
-
-    /// What each Storage node listed answers, those that do; and where it
-    /// answered as this node's own process, its own place, kept
-    /// ([`StorageNode::place`]).
-    pub(super) fn standings(&self) -> Vec<Answered> {
-        self.standings_but(None)
-    }
-
-    /// [`StorageNode::standings`], the one at `but` not asked; its own place
-    /// once known answered by its own standing, never over the wire, which
-    /// answers the same.
-    fn standings_but(&self, but: Option<usize>) -> Vec<Answered> {
-        let own = self.place();
-        let answered: Vec<Answered> = self
-            .listed
-            .iter()
-            .enumerate()
-            .filter(|(place, _)| Some(*place) != but)
-            .filter_map(|(place, address)| {
-                let standing = if Some(place) == own {
-                    self.standing()
-                } else {
-                    self.ask_standing(place, address).ok()?
-                };
-                Some(Answered {
-                    place,
-                    address: address.clone(),
-                    standing,
-                })
-            })
-            .collect();
-        if let Some(me) = answered.iter().find(|a| a.standing.process == self.process) {
-            #[expect(
-                clippy::let_underscore_must_use,
-                reason = "its place is kept once; found again, it is the same place"
-            )]
-            let _ = self.place.set(me.place);
-        }
-        answered
-    }
-
-    /// What the Storage node listed at `place`, `address`, is, asked within
-    /// the silence: one that does not answer by then did not answer. The
-    /// certificate it presented, its host checked against `address`, is
-    /// kept as what it proves itself by to follow (`super::proven`).
-    /// Windows takes about two seconds to refuse a connection to a loopback
-    /// port nobody listens on, so a shorter bound is what keeps each round
-    /// of asking, and the settling once every one listed answers again,
-    /// within the silence.
-    fn ask_standing(&self, place: usize, address: &str) -> Result<Standing, StandbyError> {
-        let started = self.clock.monotonic_nanos();
-        let mut connection = self.connect(address, self.probe_budget())?;
-        wire::send(&mut connection, &Request::Standing).map_err(StandbyError::Io)?;
-        let answered = wire::receive::<Answer>(&mut connection).map_err(StandbyError::Io)?;
-        self.presented_on(place, &connection);
-        match answered {
-            Some(Answer::Standing(standing)) => {
-                if standing.process != self.process {
-                    self.observed(place, started);
-                }
-                Ok(standing)
-            }
-            other => Err(StandbyError::Answered(Box::new(other))),
-        }
-    }
-
-    /// A mutual TLS connection to the Storage node at `address`, each read
-    /// bounded by `within`.
-    pub(super) fn connect(
-        &self,
-        address: &str,
-        within: Duration,
-    ) -> Result<tls::Guarded, StandbyError> {
-        let host = address
-            .rsplit_once(':')
-            .map_or(address, |(host, _)| host)
-            .trim_prefix('[')
-            .trim_suffix(']');
-        let tcp = net::connect(address, Some(self.timings.timeout.min(within)))
-            .map_err(StandbyError::Net)?;
-        tcp.set_read_timeout(Some(within))
-            .map_err(StandbyError::Io)?;
-        tls::client_with(host, tcp, Arc::clone(&self.config)).map_err(StandbyError::Tls)
+        self.take_up(Role::Primary(Arc::new(primary)), epoch)?;
+        self.turned(Turn::Promoted, epoch, "promoted: the primary from now");
+        Ok(())
     }
 
     /// Wait `most`, or until stopped: a stop wakes it at once.

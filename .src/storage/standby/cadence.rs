@@ -1,5 +1,6 @@
 //! Idle heartbeats and failure detection share the same peer measurements.
 use super::StorageNode;
+use crate::RefusalAudit;
 use crate::storage::AuditArchive;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -93,6 +94,12 @@ impl Measured {
 }
 
 impl StorageNode {
+    /// Each record its databases refuse told to `audit`, while it is the
+    /// primary. Said once, before [`StorageNode::start`].
+    pub fn audit_refusals(&self, audit: Arc<dyn RefusalAudit>) {
+        self.refusals.get_or_init(|| audit);
+    }
+
     /// Its audit archived once kept `window`, while it is the primary. Said
     /// once, before [`StorageNode::start`].
     pub fn archive_audit(&self, window: Duration, archive: Arc<dyn AuditArchive>) {

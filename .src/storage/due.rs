@@ -24,13 +24,12 @@
 //! (`super::commit::kept`; 2026-11-14, and 2026-11-15), so no batch reads
 //! them from the store again.
 
+mod form;
+
 use std::collections::HashSet;
 use std::time::Duration;
 
-use codec::CodecError;
-use codec::cursor::Cursor;
 use codec::form::Form;
-use codec::writer::ByteWriter;
 
 use super::columns::Columns;
 use super::commit::{Batch, DUE_PLACES, HELD};
@@ -134,7 +133,7 @@ pub(crate) fn read<R: Engine>(
     let at = nanos(now);
     let most = usize::try_from(most).unwrap_or(usize::MAX);
     let later = (at.saturating_add(1), 0).max(places.retry);
-    let found = match part {
+    let ranged = |from: (u64, u64), most: usize| match part {
         DuePart::Due => {
             let mut found = if from.0 == 0 {
                 let start = (0, from.1.max(places.fresh));
@@ -147,26 +146,56 @@ pub(crate) fn read<R: Engine>(
                 let rest = most - found.len();
                 found.extend(region(store, (queue, false), start, at, rest)?);
             }
-            found
+            Ok(found)
         }
-        DuePart::Waiting => region(store, (queue, false), from.max(later), u64::MAX, most)?,
-        DuePart::Failed => region(store, (queue, true), from, u64::MAX, most)?,
+        DuePart::Waiting => region(store, (queue, false), from.max(later), u64::MAX, most),
+        DuePart::Failed => region(store, (queue, true), from, u64::MAX, most),
     };
     let next = region(store, (queue, false), later, u64::MAX, 1)?;
-    let mut held = Vec::with_capacity(found.len());
-    for (_, place) in found {
-        // Written and taken out with its entry, an index entry finds one;
-        // one written since is read as it is now.
-        if let Some(bytes) = store.get(HELD, &entry_key(queue, place))? {
-            held.push(Held::from_bytes(&bytes)?);
-        }
-    }
+    let held = filled(from, most, &ranged, &|place| {
+        let kept = store.get(HELD, &entry_key(queue, place))?;
+        kept.map(|bytes| Held::from_bytes(&bytes).map_err(PersistError::from))
+            .transpose()
+    })?;
     Ok(DueQueue {
         held,
         retrying: places.retrying,
         next_due_unix_nanos: next.first().map(|&(due, _)| i128::from(due)),
         read_unix_nanos: now,
     })
+}
+
+/// Entries of the index, each its due time and its place.
+type Indexed = Vec<(u64, u64)>;
+
+/// Up to `most` entries from `from` on, each place `ranged` finds in the
+/// index read by `entry`. An index entry whose Message was let go of
+/// between the two reads is no entry, and the range is read on for another:
+/// fewer than `most` are read only where the part ends, which is what a
+/// reader takes a short page for.
+fn filled(
+    mut from: (u64, u64),
+    most: usize,
+    ranged: &dyn Fn((u64, u64), usize) -> Result<Indexed, PersistError>,
+    entry: &dyn Fn(u64) -> Result<Option<Held>, PersistError>,
+) -> Result<Vec<Held>, PersistError> {
+    let mut held = Vec::new();
+    loop {
+        let left = most - held.len();
+        let found = ranged(from, left)?;
+        let whole = found.len() == left;
+        let last = found.last().copied();
+        for (_, place) in found {
+            // One written since is read as it is now.
+            held.extend(entry(place)?);
+        }
+        match last {
+            Some((due, place)) if whole && held.len() < most => {
+                from = (due, place.saturating_add(1));
+            }
+            _ => return Ok(held),
+        }
+    }
 }
 
 /// Every queue `batch` writes a held Message of, its [`DuePlaces`] kept as
@@ -337,67 +366,6 @@ fn said(kept: Option<Vec<u8>>) -> Result<DuePlaces, PersistError> {
     Ok(DuePlaces::from_bytes(&bytes)?)
 }
 
-impl Form for DuePlaces {
-    fn write(&self, out: &mut Vec<u8>) {
-        out.u64_be(self.fresh);
-        out.u64_be(self.retry.0);
-        out.u64_be(self.retry.1);
-        out.u64_be(self.retrying);
-    }
-
-    fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
-        Ok(Self {
-            fresh: cursor.u64_be()?,
-            retry: (cursor.u64_be()?, cursor.u64_be()?),
-            retrying: cursor.u64_be()?,
-        })
-    }
-}
-
-impl Form for DuePart {
-    fn write(&self, out: &mut Vec<u8>) {
-        out.byte(match self {
-            Self::Due => 0,
-            Self::Waiting => 1,
-            Self::Failed => 2,
-        });
-    }
-
-    fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
-        match cursor.byte()? {
-            0 => Ok(Self::Due),
-            1 => Ok(Self::Waiting),
-            2 => Ok(Self::Failed),
-            other => Err(CodecError::new(format!(
-                "no part of a queue is numbered {other}"
-            ))),
-        }
-    }
-}
-
-impl Form for DueQueue {
-    fn write(&self, out: &mut Vec<u8>) {
-        self.held.write(out);
-        out.u64_be(self.retrying);
-        out.byte(u8::from(self.next_due_unix_nanos.is_some()));
-        out.i128_be(self.next_due_unix_nanos.unwrap_or_default());
-        out.i128_be(self.read_unix_nanos);
-    }
-
-    fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
-        Ok(Self {
-            held: Vec::read(cursor)?,
-            retrying: cursor.u64_be()?,
-            next_due_unix_nanos: {
-                let waits = cursor.byte()? != 0;
-                let due = cursor.i128_be()?;
-                waits.then_some(due)
-            },
-            read_unix_nanos: cursor.i128_be()?,
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     mod settled;
@@ -475,6 +443,33 @@ mod tests {
         );
         assert_eq!(read.next_due_unix_nanos, None);
         assert_eq!(messages(&node, DuePart::Failed), [2, 4], "in their order");
+    }
+
+    /// Every entry of the first page the index finds let go of before it is
+    /// read: the page is filled from the next, never short before the end.
+    #[test]
+    fn a_page_whose_entries_were_let_go_of_meanwhile_is_filled_from_the_next() {
+        let (node, _) = node();
+        published(&node, 1..2);
+        let one = node.read_due(QUEUE, DuePart::Due, (0, 0), 1);
+        let one = one.expect("read").held.remove(0);
+        let ranged = |from: (u64, u64), most: usize| {
+            Ok((from.1..10).take(most).map(|place| (0, place)).collect())
+        };
+        let entry = |place: u64| {
+            Ok((place > 3).then(|| Held {
+                sequence: place,
+                ..one.clone()
+            }))
+        };
+        let read = |from: u64, most: usize| {
+            let held = filled((0, from), most, &ranged, &entry).expect("read");
+            held.iter().map(|held| held.sequence).collect::<Vec<_>>()
+        };
+        assert_eq!(read(0, 3), [4, 5, 6], "a whole page past those gone");
+        assert_eq!(read(7, 3), [7, 8, 9]);
+        assert_eq!(read(8, 3), [8, 9], "short only at the end");
+        assert_eq!(read(0, 0), [0_u64; 0]);
     }
 
     #[test]

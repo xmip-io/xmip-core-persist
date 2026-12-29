@@ -77,6 +77,11 @@ server waits for each pending barrier before replying. This is a batch of reads,
 not an atomic multi-queue snapshot. Policies naming individual read operations
 must also allow `read_heads`; update servers before these clients too.
 
+`hand_on_read` hands a Message on and answers the heads it leaves of the sequences
+named, in request 93 / answer 37, or answer 5 alone where the hand-on was refused
+or a head could not be read. The server admits both `hand_on` and `read_heads`
+before writing; update servers before these clients too.
+
 `claim_read` batches a durable claim, its claimed records and an optional fallback
 Instance read into request 53 / answer 38. Each operation retains its own boundary;
 this is not a transaction spanning the reads. The server admits every primitive
@@ -234,8 +239,10 @@ claim performs no reads. Update Storage servers before clients using this packet
   2026-11-13); `Ask::AuditChain` finds a writer's records in their order by the
   `audit_chain` index for the walk (`xmip-core-audit`'s `audit_chain::walk`,
   called by the runtime); and
-  the administration records — registration,
-  Modules, Handlers, deployment and operator state — keyed by UUIDv7. And
+  what an operator changed, each type in a table of its own
+  (`storage::operator_state`): `scope_pause`, a row for each scope paused
+  on a node, gone once resumed, and `subscription_state`, a row for each
+  Subscription an operator paused or resumed. And
   the cluster's membership, in a table of its own, `membership`
   (`storage::membership`; ADR-0056, amendment 2026-11-13): a row for each
   start of each node, keyed by the process it runs in, drawn new at each
@@ -314,7 +321,7 @@ claim performs no reads. Update Storage servers before clients using this packet
   caller reads as it reads any record.
 - **Laid-out columns** (the owner, 2026-10-09: *Store it in the clear*,
   *All columns shall be laid out*) — the Journey, Message,
-  held, Dead Message Queue, crossing, audit and administration tables keep every
+  held, Dead Message Queue, crossing, audit, scope pause and Subscription state tables keep every
   single value of their records in columns of their own, in the clear,
   beside the sealed body; a list — entries, Sections, context, properties,
   declines — stays in the body alone, never a table of its own. An audit

@@ -25,6 +25,8 @@ pub(super) enum Role {
 /// Its role, and the latest epoch it met.
 pub(super) struct Held {
     pub(super) epoch: u64,
+    /// The epoch it asks to be promoted in, while it asks; zero otherwise.
+    pub(super) promised: u64,
     pub(super) role: Role,
 }
 
@@ -134,6 +136,15 @@ impl StorageNode {
         held.epoch = held.epoch.max(epoch);
         drop(held);
         Ok(())
+    }
+
+    /// `epoch` said in its standing from now, without a role in it: what one
+    /// asking to be promoted says while it asks the others, so none other is
+    /// promoted in it meanwhile; zero as it ends asking. Never written: it is
+    /// kept only as a role is taken in it, so one refused, or gone as it
+    /// asked, is ranked by the epoch its writes are of.
+    pub(super) fn promise(&self, epoch: u64) {
+        self.held.write_locked().promised = epoch;
     }
 
     /// `role` held from now, in `epoch`, the epoch kept first where it is

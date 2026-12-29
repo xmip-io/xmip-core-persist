@@ -5,7 +5,10 @@
 //! standing (`super`).
 
 mod incoming;
+mod standing;
+
 pub(super) use incoming::receive;
+pub use standing::Standing;
 
 use codec::CodecError;
 use codec::cursor::Cursor;
@@ -17,64 +20,10 @@ use super::bootstrap::Bootstrap;
 use super::copies::DATABASES;
 use crate::{BorrowedChange, Change, Entry};
 
-/// What a Storage node is now, as it answers a node or another Storage
-/// node asking (`Request::Standing`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Standing {
-    /// This Storage node's process, new each time it starts: how a Storage
-    /// node finds itself among those its configuration lists.
-    pub process: u128,
-    /// Whether it is the primary, serving every operation; else a standby,
-    /// or one still finding its primary.
-    pub primary: bool,
-    /// The epoch it is in: raised by each promotion, so a primary of an
-    /// earlier epoch is known for one (ADR-0056, amendment 2026-10-22).
-    pub epoch: u64,
-    /// The history its writes are numbered in.
-    pub history: u128,
-    /// The number of the next write each database takes.
-    pub next: [u64; DATABASES],
-    /// How far its bootstrap by a whole copy is: it is not promoted until
-    /// ready (ADR-0056, amendment 2026-11-12).
-    pub bootstrap: Bootstrap,
-}
-
-impl Standing {
-    /// How many writes it holds of its history, all databases together:
-    /// of two standbys of one history, the one holding more is promoted.
-    #[must_use]
-    pub fn held(&self) -> u64 {
-        total(self.next)
-    }
-}
-
-/// `numbers` together, a peer's, and `u64::MAX` where that is past it.
+/// How many `numbers` come to together, `u64::MAX` where that is past it: a
+/// peer says what they are.
 pub(super) fn total(numbers: impl IntoIterator<Item = u64>) -> u64 {
     numbers.into_iter().fold(0, u64::saturating_add)
-}
-
-impl Form for Standing {
-    fn write(&self, out: &mut Vec<u8>) {
-        out.u128_be(self.process);
-        out.byte(u8::from(self.primary));
-        out.u64_be(self.epoch);
-        out.u128_be(self.history);
-        for next in self.next {
-            out.u64_be(next);
-        }
-        self.bootstrap.write(out);
-    }
-
-    fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
-        Ok(Self {
-            process: cursor.u128_be()?,
-            primary: cursor.byte()? != 0,
-            epoch: cursor.u64_be()?,
-            history: cursor.u128_be()?,
-            next: [cursor.u64_be()?, cursor.u64_be()?, cursor.u64_be()?],
-            bootstrap: Bootstrap::read(cursor)?,
-        })
-    }
 }
 
 /// Where a standby asks to be followed from: the epoch it knows, the
@@ -89,6 +38,9 @@ pub struct Follow {
     pub epoch: u64,
     pub history: u128,
     pub next: [u64; DATABASES],
+    /// How far its bootstrap by a whole copy is: what its primary's list
+    /// says of it until it is copied anew (`super::followers`).
+    pub bootstrap: Bootstrap,
 }
 
 impl Form for Follow {
@@ -98,6 +50,7 @@ impl Form for Follow {
         for next in self.next {
             out.u64_be(next);
         }
+        self.bootstrap.write(out);
         if let Some((set, address)) = &self.witness {
             out.u128_be(*set);
             field::text(out, address);
@@ -109,6 +62,7 @@ impl Form for Follow {
             epoch: cursor.u64_be()?,
             history: cursor.u128_be()?,
             next: [cursor.u64_be()?, cursor.u64_be()?, cursor.u64_be()?],
+            bootstrap: Bootstrap::read(cursor)?,
             witness: if cursor.is_empty() {
                 None
             } else {
@@ -464,6 +418,7 @@ mod tests {
             let standing = Standing {
                 process: 5,
                 primary: false,
+                stopping: true,
                 epoch: 2,
                 history: 8,
                 next: [1, 2, 3],

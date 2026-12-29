@@ -124,6 +124,26 @@ fn each_node_s_latest_row_is_a_member_and_the_rows_before_it_are_kept() {
     assert_eq!(storage.members_written().expect("counted"), 6);
 }
 
+/// The table's count is the highest its index holds, past what one byte
+/// counts and whichever process wrote last, and each node keeps one latest
+/// entry however often its row was replaced.
+#[test]
+fn the_table_s_count_and_its_latest_rows_hold_over_many_rewrites() {
+    let (storage, _) = node();
+    let node = scope(0);
+    for at in 1..=150 {
+        let written = storage.write_member(&numbered(1_000 - u128::from(at), at, &node, false));
+        written.expect("written");
+    }
+    // Each but the first replaced the one before it: two writes each.
+    assert_eq!(storage.members_written().expect("counted"), 299);
+    storage
+        .write_member(&numbered(999, 1, &node, true))
+        .expect("the first start stopped");
+    assert_eq!(storage.members_written().expect("counted"), 300);
+    assert_eq!(storage.latest_of(&node).expect("read"), [850]);
+}
+
 /// A node started again while its earlier start still runs, then that
 /// earlier start stopped in order: its stop is written to its own row
 /// alone, and the later start stays its node's member. Until 2026-11-19

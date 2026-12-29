@@ -4,13 +4,11 @@
 //!
 //! Every record is keyed by a `UUIDv7` (`deployment-model.md` section 7,
 //! *Record identifiers are `UUIDv7`*): a Stream chunk by its Stream and its
-//! number in it, a Message, a Journey, an audit record and an
-//! administration record by their own identifiers, a claim by the Journey
-//! of the Message it is on. What a Message's or a Journey's body holds is the step's
-//! serialization, which the Ledger path decides; Xmip Storage keeps it as
-//! it is given, byte for byte.
+//! number in it, a Message, a Journey and an audit record by their
+//! own identifiers, a claim by the Journey of the Message it is on. What a
+//! Message's or a Journey's body holds is the step's serialization, which the
+//! Ledger path decides; Xmip Storage keeps it as it is given, byte for byte.
 
-use codec::CodecError;
 use codec::cursor::Cursor;
 use codec::field;
 use codec::form::Form;
@@ -83,75 +81,6 @@ impl Claim {
             fence: 0,
         }
     }
-}
-
-/// What the administration database keeps — what must be shared and kept
-/// over time, and never configuration (`deployment-model.md` section 7).
-/// Cluster membership is a table of its own, `membership`
-/// (`super::membership`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum AdministrationKind {
-    /// A node's registration.
-    Registration,
-    /// An installed Module.
-    Module,
-    /// An available Handler or Extension.
-    Handler,
-    /// A configuration version and deployment state.
-    Deployment,
-    /// Operator state: what is paused, by whom and when.
-    Operator,
-}
-
-impl AdministrationKind {
-    /// Every kind, in the order the record lists them.
-    pub const ALL: [Self; 5] = [
-        Self::Registration,
-        Self::Module,
-        Self::Handler,
-        Self::Deployment,
-        Self::Operator,
-    ];
-
-    /// Its word, which names its records' kind in the database.
-    #[must_use]
-    pub const fn word(self) -> &'static str {
-        match self {
-            Self::Registration => "registration",
-            Self::Module => "module",
-            Self::Handler => "handler",
-            Self::Deployment => "deployment",
-            Self::Operator => "operator",
-        }
-    }
-
-    fn number(self) -> u8 {
-        match self {
-            Self::Registration => 0,
-            Self::Module => 1,
-            Self::Handler => 2,
-            Self::Deployment => 3,
-            Self::Operator => 4,
-        }
-    }
-
-    fn numbered(number: u8) -> codec::Result<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|kind| kind.number() == number)
-            .ok_or_else(|| CodecError::new(format!("no administration kind is numbered {number}")))
-    }
-}
-
-/// One administration record, keyed by its `UUIDv7`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AdministrationRecord {
-    pub kind: AdministrationKind,
-    pub id: u128,
-    pub body: Vec<u8>,
-    /// When Xmip Storage last wrote it, in nanoseconds since the Unix
-    /// epoch: Xmip Storage's to set.
-    pub updated_unix_nanos: u64,
 }
 
 /// A record that would not encode or decode, in words: what is not a
@@ -258,34 +187,6 @@ impl Form for Claim {
     }
 }
 
-impl Form for AdministrationKind {
-    fn write(&self, out: &mut Vec<u8>) {
-        out.byte(self.number());
-    }
-
-    fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
-        Self::numbered(cursor.byte()?)
-    }
-}
-
-impl Form for AdministrationRecord {
-    fn write(&self, out: &mut Vec<u8>) {
-        self.kind.write(out);
-        out.u128_be(self.id);
-        field::counted(out, &self.body);
-        out.u64_be(self.updated_unix_nanos);
-    }
-
-    fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
-        Ok(Self {
-            kind: AdministrationKind::read(cursor)?,
-            id: cursor.u128_be()?,
-            body: field::read_counted(cursor)?.to_vec(),
-            updated_unix_nanos: cursor.u64_be()?,
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -312,18 +213,6 @@ mod tests {
             StreamChunk::from_bytes(&chunk.bytes()).expect("chunk"),
             chunk
         );
-        for kind in AdministrationKind::ALL {
-            let record = AdministrationRecord {
-                kind,
-                id: 7,
-                body: kind.word().as_bytes().to_vec(),
-                updated_unix_nanos: 0,
-            };
-            assert_eq!(
-                AdministrationRecord::from_bytes(&record.bytes()).expect("record"),
-                record
-            );
-        }
     }
 
     /// Each record a Message's batches write, written in the room its form
@@ -406,7 +295,5 @@ mod tests {
         assert_matches!(Claim::from_bytes(&bytes[..bytes.len() - 1]), Err(_));
         let longer = [bytes.as_slice(), &[0]].concat();
         assert_matches!(Claim::from_bytes(&longer), Err(_));
-        assert_matches!(AdministrationKind::from_bytes(&[9]), Err(_));
-        assert_matches!(AdministrationKind::from_bytes(&[5]), Err(_), "five kinds");
     }
 }
