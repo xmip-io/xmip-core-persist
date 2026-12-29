@@ -2,6 +2,7 @@
 //! over time — what an operator paused, secrets, the membership and the acts
 //! operators ask — never configuration (`deployment-model.md` section 7).
 
+use debugger::{Change, Read, Standing};
 use xcore::SecretName;
 
 use super::{
@@ -142,4 +143,24 @@ pub trait AdministrationStorage: Send + Sync {
         page: (u64, u32),
         open: bool,
     ) -> Result<Vec<ActRecord>, PersistError>;
+
+    /// `change` of the debugger made, and every node waiting on it
+    /// ([`super::Watched::Debugger`]) told: whether it changed anything, or, of
+    /// a Journey that reached a breakpoint, whether it pauses, decided under
+    /// the one writer. Asked again after a lost answer, a Journey paused is
+    /// paused still.
+    ///
+    /// # Errors
+    ///
+    /// When a breakpoint is one that cannot be set, or the change cannot be
+    /// read or written; nothing of it is written then.
+    fn change_debugger(&self, change: &Change) -> Result<bool, PersistError>;
+
+    /// The debugger as it stands: whether it is active, every breakpoint, and
+    /// the paused Journeys `read` asks for.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be read.
+    fn read_debugger(&self, read: &Read) -> Result<Standing, PersistError>;
 }

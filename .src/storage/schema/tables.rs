@@ -2,6 +2,7 @@
 //! make them ([`super::scripts`]).
 
 use super::crossing::CROSSING_TABLE;
+use super::debugging::{BREAKPOINT_TABLE, DEBUGGER_TABLE, PAUSED_JOURNEY_TABLE};
 use super::journey_hop::HOP_TABLE;
 use super::process_instance::{INSTANCE_KEY_TABLE, INSTANCE_TABLE};
 use super::searchable::{
@@ -10,10 +11,10 @@ use super::searchable::{
     MEMBERSHIP, MEMBERSHIP_INDEXES, MESSAGE, MESSAGE_INDEXES, OPERATOR_ACT, OPERATOR_ACT_INDEXES,
     SCOPE_PAUSE, SCOPE_PAUSE_INDEXES, SECRET, SECRET_INDEXES, STREAM, SUBSCRIPTION_STATE,
 };
-use super::version::VERSIONS;
+use super::version::versions;
 use super::{Column, Database, Kind, Table};
 
-const fn column(name: &'static str, kind: Kind) -> Column {
+pub(super) const fn column(name: &'static str, kind: Kind) -> Column {
     Column {
         name,
         kind,
@@ -22,30 +23,8 @@ const fn column(name: &'static str, kind: Kind) -> Column {
     }
 }
 
-/// A schema version, and when a database recorded it.
-const VERSION_COLUMNS: &[Column] = &[
-    column("version", Kind::Count),
-    column("recorded_at", Kind::Time),
-];
-
-/// The table each database records the schema versions it held in, with
-/// when ([`super::version`]).
-const fn versions(database: Database) -> Table {
-    Table {
-        database,
-        name: VERSIONS,
-        since: 1,
-        keeps: "each schema version the database has held, the one it was made at and each \
-                an upgrade reached, with when; the version it holds is the highest",
-        columns: VERSION_COLUMNS,
-        key: &["version"],
-        unique: &[],
-        indexes: &[],
-    }
-}
-
 /// Every table, in the order the scripts make them.
-pub const TABLES: [Table; 35] = [
+pub const TABLES: [Table; 38] = [
     versions(Database::Runtime),
     Table {
         database: Database::Runtime,
@@ -396,4 +375,7 @@ pub const TABLES: [Table; 35] = [
         unique: &[],
         indexes: MEMBERSHIP_INDEXES,
     },
+    DEBUGGER_TABLE,
+    BREAKPOINT_TABLE,
+    PAUSED_JOURNEY_TABLE,
 ];

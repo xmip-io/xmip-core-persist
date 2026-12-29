@@ -26,6 +26,8 @@
 //!   fastest of five each; and a wait on the table is woken
 //!   within a millisecond of a row's write being asked (`membership`;
 //!   2026-11-13);
+//! - a wait on the debugger is woken within a millisecond of a Resume being
+//!   asked (`debugging`);
 //! - a standby stopped ends within a millisecond beyond the two threads its
 //!   stop wakes, following its primary and in the middle of a whole copy; a
 //!   server a node keeps an idle connection to, within a millisecond beyond
@@ -65,6 +67,7 @@
 )]
 #[path = "../../.src/storage/authority.rs"]
 mod authority;
+mod debugging;
 mod membership;
 mod nodes;
 mod produced;

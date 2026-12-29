@@ -20,7 +20,8 @@
 //! **A database newer than the build is refused**, in words naming both
 //! versions: a database is never stepped down.
 
-use super::Database;
+use super::tables::column;
+use super::{Column, Database, Kind, Table};
 
 /// The schema version this build makes and reads. Until the first release
 /// the schema is version 1 and changes in place: nothing is released, so
@@ -29,6 +30,28 @@ pub const VERSION: u32 = 1;
 
 /// The table every database records its schema versions in.
 pub const VERSIONS: &str = "schema_version";
+
+/// A schema version, and when a database recorded it.
+const VERSION_COLUMNS: &[Column] = &[
+    column("version", Kind::Count),
+    column("recorded_at", Kind::Time),
+];
+
+/// The table each database records the schema versions it held in, with
+/// when.
+pub(super) const fn versions(database: Database) -> Table {
+    Table {
+        database,
+        name: VERSIONS,
+        since: 1,
+        keeps: "each schema version the database has held, the one it was made at and each \
+                an upgrade reached, with when; the version it holds is the highest",
+        columns: VERSION_COLUMNS,
+        key: &["version"],
+        unique: &[],
+        indexes: &[],
+    }
+}
 
 /// The schema version one database holds, and what it is kept on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

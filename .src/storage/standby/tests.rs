@@ -259,6 +259,7 @@ mod audited;
 mod bootstrap;
 mod catch_up;
 mod costs;
+mod debugging;
 mod due;
 mod election;
 mod following;

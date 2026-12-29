@@ -45,6 +45,7 @@ mod administered;
 mod administration;
 mod archiving;
 mod crossing;
+mod debugging;
 mod epoch;
 mod held;
 mod keeper;
@@ -142,6 +143,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
 #[cfg(test)]
 mod tests {
     use codec::form::Form;
+    mod debugging;
     mod lifecycle;
     use super::*;
     use crate::fixture::Memory;

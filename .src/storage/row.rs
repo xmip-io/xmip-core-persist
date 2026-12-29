@@ -60,7 +60,7 @@ fn count(number: impl Into<u64>) -> Value {
     Value::Count(number.into())
 }
 
-fn text(text: &str) -> Value {
+pub(super) fn text(text: &str) -> Value {
     Value::Text(text.to_string())
 }
 

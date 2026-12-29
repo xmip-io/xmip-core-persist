@@ -1,11 +1,13 @@
 //! The administration database's operations, each asked of a Storage node.
 
+use debugger::{Change, Read, Standing};
 use xcore::SecretName;
 
 use super::super::wire::Request;
 use super::StorageClient;
 use super::expected::{
-    acts, done, kept_act, members, scope_pauses, secret, secrets, subscription_state,
+    acts, debugging, done, kept_act, members, scope_pauses, secret, secrets, subscription_state,
+    yes,
 };
 use crate::PersistError;
 use crate::storage::{
@@ -75,5 +77,13 @@ impl AdministrationStorage for StorageClient {
     ) -> Result<Vec<ActRecord>> {
         let asked = Request::ReadActs(node.to_string(), after, most, open);
         self.request(&asked, acts)
+    }
+
+    fn change_debugger(&self, change: &Change) -> Result<bool> {
+        self.request(&Request::ChangeDebugger(Box::new(change.clone())), yes)
+    }
+
+    fn read_debugger(&self, read: &Read) -> Result<Standing> {
+        self.request(&Request::ReadDebugger(*read), debugging)
     }
 }

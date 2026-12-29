@@ -22,6 +22,7 @@
 use super::database::Server;
 
 mod crossing;
+mod debugging;
 mod dialect;
 mod journey_hop;
 mod lifecycle;
@@ -432,7 +433,10 @@ mod tests {
             "subscription_state",
             "secret",
             "operator_act",
-            "membership"
+            "membership",
+            "debugger",
+            "breakpoint",
+            "paused_journey"
         ]));
     }
 

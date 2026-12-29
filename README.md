@@ -287,7 +287,14 @@ claim performs no reads. Update Storage servers before clients using this packet
   `write_secret`, which keeps the identifier of the one it replaces, read
   with its value by `read_secret` for the node that presents it
   (`StoredSecrets`, the `xcore::Secrets` a node is handed), and listed
-  without values by `list_secrets` (ADR-0019, amendment 2026-10-29). And
+  without values by `list_secrets` (ADR-0019, amendment 2026-10-29). And the
+  debugger of the cluster, in three tables of its own (`xmip-core-debugger`):
+  `debugger`, whether it is active, `breakpoint`, each one set, and
+  `paused_journey`, each Journey paused at one until a node moved it on:
+  changed by `change_debugger`, read by `read_debugger`, a change told to
+  every node that waits (`Watched::Debugger`; wire requests 91 and 92). An
+  activation ends as the cluster's first writer opens the store after every
+  node stopped. And
   what each node attempted across the firewall, for the Firewall & Proxy Report (the
   owner, 2026-12-08: *Open and closed, what are Xmip banging*), in a table of
   its own, `crossing` (`storage::crossing`, `CrossingRecord`): a record to

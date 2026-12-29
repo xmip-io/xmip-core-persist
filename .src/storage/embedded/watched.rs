@@ -1,7 +1,7 @@
 //! Where what a wait watches stands, read from the database that keeps it
 //! (`super::super::watch`): a queue's tail and head, an Instance and a key
 //! from the runtime database, and the `membership` table and the operator's
-//! acts asked of a node and each act's decision from the administration
+//! acts asked of a node, each act's decision and the debugger from the administration
 //! database; and who follows it, as a primary of several counts it, from
 //! no database. Each kind has its arm here, and nowhere else. And what a
 //! test reads of the watch: how many wait on one, and how many counts it
@@ -19,6 +19,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
             Watched::Membership => self.members_written(),
             Watched::Acts(node) => self.acts_stand(node),
             Watched::Act(act) => self.act_stands(act),
+            Watched::Debugger => self.debugger_stands(),
             Watched::Standbys => Ok(self.standbys_stand()),
             runtime => watch::stands(&self.runtime, runtime),
         }

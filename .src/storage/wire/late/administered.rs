@@ -43,6 +43,14 @@ impl Request {
             Self::Standbys => {
                 out.byte(47);
             }
+            Self::ChangeDebugger(change) => {
+                out.byte(94);
+                change.write(out);
+            }
+            Self::ReadDebugger(read) => {
+                out.byte(95);
+                read.write(out);
+            }
             Self::ReadHop(id) => {
                 out.byte(48);
                 out.u128_be(*id);

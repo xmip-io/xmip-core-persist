@@ -103,6 +103,8 @@ impl Request {
             Self::ReadActs(..) => ("read", "read_acts"),
             Self::WriteMember(_) => ("write", "write_member"),
             Self::ReadMembers => ("read", "read_members"),
+            Self::ChangeDebugger(_) => ("write", "change_debugger"),
+            Self::ReadDebugger(_) => ("read", "read_debugger"),
             Self::Standbys => ("read", "standbys"),
             Self::WriteCrossings(_) => ("write", "write_crossings"),
             Self::TurnSummary(..) => ("write", "turn_summary"),

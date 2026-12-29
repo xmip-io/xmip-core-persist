@@ -93,6 +93,8 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
     ) -> Result<Self, PersistError> {
         let node = Self::unreleased(runtime, administration, audit, clock)?;
         node.release_sealed();
+        // The one Storage node there is: as it opens, the cluster starts.
+        node.end_activation()?;
         Ok(node)
     }
 

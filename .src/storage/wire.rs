@@ -151,6 +151,10 @@ pub(crate) enum Request {
     ReadActs(String, u64, u32, bool),
     /// A node's membership row written (`super::membership`).
     WriteMember(Box<MemberRecord>),
+    /// A change of the debugger ([`debugger::Change`]).
+    ChangeDebugger(Box<debugger::Change>),
+    /// The debugger as it stands, with the paused Journeys asked for.
+    ReadDebugger(debugger::Read),
     /// The members now: each node's latest row.
     ReadMembers,
     /// A sequence's first places, answered once the write that last moved

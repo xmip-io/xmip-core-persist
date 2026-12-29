@@ -84,6 +84,8 @@ pub(crate) enum Answer {
     Act(Box<ActRecord>),
     /// The acts read of a node.
     Acts(Vec<ActRecord>),
+    /// The debugger as it stands.
+    Debugger(Box<debugger::Standing>),
     /// The members now (`super::super::membership`).
     Members(Vec<MemberRecord>),
     /// A start not registered: a later start of its node, numbered so, is
@@ -146,6 +148,10 @@ impl Answer {
             Self::Acts(acts) => {
                 out.byte(30);
                 acts.write(out);
+            }
+            Self::Debugger(standing) => {
+                out.byte(43);
+                standing.write(out);
             }
             Self::Members(members) => {
                 out.byte(31);
@@ -363,6 +369,7 @@ impl Form for Answer {
             31 => Self::Members(Vec::read(cursor)?),
             32 => Self::Superseded(cursor.u64_be()?, field::read_text(cursor)?),
             33 => Self::Standbys(Vec::read(cursor)?),
+            43 => Self::Debugger(Box::new(debugger::Standing::read(cursor)?)),
             34 => Self::Hop(read_optional(cursor)?),
             35 => Self::Crossings(Vec::read(cursor)?),
             36 => Self::InstanceFor(cursor.u128_be()?, read_optional(cursor)?),

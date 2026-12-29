@@ -141,6 +141,8 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
         | Request::ListSecrets
         | Request::WriteMember(_)
         | Request::ReadMembers
+        | Request::ChangeDebugger(_)
+        | Request::ReadDebugger(_)
         | Request::AskAct(_)
         | Request::DecideAct(..)
         | Request::ReadActs(..)) => administered(storage, request),
@@ -228,8 +230,8 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
 }
 
 /// What `storage` answers `request`, an operation on the administration
-/// database: what an operator paused, its secrets, the cluster's membership and the
-/// operator's acts.
+/// database: what an operator paused, its secrets, the cluster's membership,
+/// the debugger and the operator's acts.
 fn administered(storage: &dyn XmipStorage, request: Request) -> Result<Answer, PersistError> {
     match request {
         Request::WriteScopePause(pause) => storage.write_scope_pause(&pause).map(|()| Answer::Done),
@@ -250,6 +252,10 @@ fn administered(storage: &dyn XmipStorage, request: Request) -> Result<Answer, P
         Request::ListSecrets => storage.list_secrets().map(Answer::Secrets),
         Request::WriteMember(member) => storage.write_member(&member).map(|()| Answer::Done),
         Request::ReadMembers => storage.read_members().map(Answer::Members),
+        Request::ChangeDebugger(change) => storage.change_debugger(&change).map(Answer::Yes),
+        Request::ReadDebugger(read) => storage
+            .read_debugger(&read)
+            .map(|standing| Answer::Debugger(Box::new(standing))),
         Request::AskAct(act) => storage.ask_act(&act).map(|a| Answer::Act(Box::new(a))),
         Request::DecideAct(act, outcome, said) => storage
             .decide_act(act, (outcome, &said))

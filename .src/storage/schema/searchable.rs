@@ -47,7 +47,7 @@ pub(super) const fn column(name: &'static str, kind: Kind) -> Column {
 }
 
 /// A column a record may hold nothing in.
-const fn maybe(name: &'static str, kind: Kind) -> Column {
+pub(super) const fn maybe(name: &'static str, kind: Kind) -> Column {
     Column {
         name,
         kind,

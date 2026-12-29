@@ -362,6 +362,7 @@ fn a_position_crosses_its_bytes_as_it_was() {
         Watched::Act(5),
         Watched::Membership,
         Watched::Standbys,
+        Watched::Debugger,
     ] {
         let position = Position {
             watched,
@@ -372,5 +373,5 @@ fn a_position_crosses_its_bytes_as_it_was() {
             position
         );
     }
-    assert!(Watched::from_bytes(&[8; 17]).is_err(), "no ninth kind");
+    assert!(Watched::from_bytes(&[9; 17]).is_err(), "no tenth kind");
 }

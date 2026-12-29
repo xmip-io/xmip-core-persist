@@ -152,6 +152,9 @@ pub struct StorageNode {
     /// What its standby's syncs, its primary's times and its own client's
     /// passing over are counted on.
     clock: Arc<dyn Clock>,
+    /// Whether it has held a role in this run: a Storage node promoted as
+    /// its first is the first primary the cluster has since it stopped whole.
+    settled_before: AtomicBool,
     stopping: AtomicBool,
     /// The connection it follows its primary on, whose reads its stop ends.
     followed: follow::Followed,
@@ -324,6 +327,7 @@ impl StorageNode {
             timings,
             cadence: OnceLock::new(),
             clock,
+            settled_before: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
             followed: follow::Followed::default(),
             copying: net::reads::Cuts::default(),

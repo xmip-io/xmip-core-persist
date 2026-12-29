@@ -10,6 +10,7 @@
 mod asked;
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use xcore::lock::Locked;
 
@@ -309,6 +310,12 @@ impl StorageNode {
         primary.in_epoch(epoch);
         primary.keep_unwaited(self.timings.unwaited);
         primary.keep_written(self.timings.writer_kept);
+        // Its first role in this run is the primary: no other led the cluster
+        // while it ran, so the whole of it has restarted, and an activation of
+        // the debugger does not outlast that (`debugger`).
+        if !self.settled_before.load(Ordering::Acquire) {
+            primary.end_activation()?;
+        }
         if let Some((window, archive)) = self.archiving.get() {
             primary.archive_audit(*window, Arc::clone(archive));
         }

@@ -55,6 +55,7 @@ mod commit;
 mod crossing;
 pub mod database;
 mod dead;
+mod debugging;
 mod due;
 mod durable;
 mod embedded;

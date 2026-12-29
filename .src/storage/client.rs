@@ -901,6 +901,14 @@ mod tests {
         ) -> Result<Vec<crate::storage::ActRecord>, PersistError> {
             self.beneath.read_acts(node, page, open)
         }
+
+        fn change_debugger(&self, change: &debugger::Change) -> Result<bool, PersistError> {
+            self.beneath.change_debugger(change)
+        }
+
+        fn read_debugger(&self, read: &debugger::Read) -> Result<debugger::Standing, PersistError> {
+            self.beneath.read_debugger(read)
+        }
     }
 
     #[test]

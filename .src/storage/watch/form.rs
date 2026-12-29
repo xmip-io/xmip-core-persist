@@ -22,6 +22,8 @@ impl Form for Watched {
             Self::Membership => (6, &0),
             // A primary's standbys are one list, named by its kind alone.
             Self::Standbys => (7, &0),
+            // The debugger is one, named by its kind alone.
+            Self::Debugger => (8, &0),
         };
         out.byte(kind);
         out.u128_be(*id);
@@ -39,6 +41,7 @@ impl Form for Watched {
             5 => Self::Act(id),
             6 => Self::Membership,
             7 => Self::Standbys,
+            8 => Self::Debugger,
             other => return Err(CodecError::new(format!("nothing watched is kind {other}"))),
         })
     }

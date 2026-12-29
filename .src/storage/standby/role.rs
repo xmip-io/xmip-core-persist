@@ -155,6 +155,7 @@ impl StorageNode {
     /// Where the epoch could not be kept; no role is taken then.
     pub(super) fn take_up(&self, role: Role, epoch: u64) -> Result<(), PersistError> {
         self.keep_epoch(epoch)?;
+        self.settled_before.store(true, Ordering::Release);
         self.stand(role);
         Ok(())
     }

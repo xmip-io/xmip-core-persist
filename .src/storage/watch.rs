@@ -112,6 +112,11 @@ pub enum Watched {
     /// its latest write, which only a node's membership row written moves
     /// (`super::membership`): what a node following the members waits on.
     Membership,
+    /// The debugger by its revision: how many times its activation, its
+    /// breakpoints or its paused Journeys changed, which only a change of
+    /// one moves (`super::debugging`): what a node that pauses Journeys
+    /// waits on.
+    Debugger,
     /// Who follows a primary of several now, by how many times that
     /// changed in its epoch, the epoch above (`super::standby::followers`):
     /// a count no write moves, told as a standby begins or ends following,

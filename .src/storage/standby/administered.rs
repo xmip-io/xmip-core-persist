@@ -1,6 +1,7 @@
 //! The administration database's operations, delegated to the current
 //! primary as `delegated` does every other.
 
+use debugger::{Change, Read, Standing};
 use xcore::SecretName;
 
 use super::Delegated;
@@ -63,5 +64,13 @@ impl AdministrationStorage for Delegated {
 
     fn read_acts(&self, node: &str, page: (u64, u32), open: bool) -> Result<Vec<ActRecord>> {
         self.now()?.storage.read_acts(node, page, open)
+    }
+
+    fn change_debugger(&self, change: &Change) -> Result<bool> {
+        self.now()?.storage.change_debugger(change)
+    }
+
+    fn read_debugger(&self, read: &Read) -> Result<Standing> {
+        self.now()?.storage.read_debugger(read)
     }
 }

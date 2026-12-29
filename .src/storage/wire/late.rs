@@ -98,6 +98,8 @@ impl Request {
             45 => Self::ReadMembers,
             46 => Self::ReadHead(cursor.u128_be()?, cursor.u32_be()?),
             47 => Self::Standbys,
+            94 => Self::ChangeDebugger(Box::new(debugger::Change::read(cursor)?)),
+            95 => Self::ReadDebugger(debugger::Read::read(cursor)?),
             48 => Self::ReadHop(cursor.u128_be()?),
             49 => Self::WriteCrossings(Vec::read(cursor)?),
             50 => Self::ReadCrossings,

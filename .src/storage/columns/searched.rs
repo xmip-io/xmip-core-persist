@@ -2,11 +2,14 @@
 //! record in which database is one, and its row read from it, or stamped as
 //! it is written.
 
+use debugger::{Activation, Breakpoint, PausedJourney};
+
 use super::super::act::{ACT, ActRecord};
 use super::super::audited::{KEPT_AUDIT_STREAMS, KeptStream};
 use super::super::commit::{DEAD, HELD, JOURNEY, MESSAGE};
 use super::super::crossing::{CROSSING, CrossingRecord};
 use super::super::dead::Dead;
+use super::super::debugging::{BREAKPOINT, DEBUGGER, PAUSED_JOURNEY};
 use super::super::failed::{FAILED, Failed};
 use super::super::hold::Held;
 use super::super::hop::{HOP, HopRecord};
@@ -38,6 +41,9 @@ pub(super) enum Searched {
     Instance,
     Hop,
     Crossing,
+    Debugger,
+    Breakpoint,
+    PausedJourney,
 }
 
 impl Searched {
@@ -58,6 +64,9 @@ impl Searched {
             (Database::Administration, SECRET) => Self::Secret,
             (Database::Administration, MEMBERSHIP) => Self::Membership,
             (Database::Administration, ACT) => Self::Act,
+            (Database::Administration, DEBUGGER) => Self::Debugger,
+            (Database::Administration, BREAKPOINT) => Self::Breakpoint,
+            (Database::Administration, PAUSED_JOURNEY) => Self::PausedJourney,
             _ => return None,
         })
     }
@@ -78,6 +87,9 @@ impl Searched {
             Self::Instance => "process_instance",
             Self::Hop => "journey_hop",
             Self::Crossing => CROSSING,
+            Self::Debugger => DEBUGGER,
+            Self::Breakpoint => BREAKPOINT,
+            Self::PausedJourney => PAUSED_JOURNEY,
         }
     }
 
@@ -99,6 +111,9 @@ impl Searched {
             Self::Instance => row::<InstanceRecord>(bytes),
             Self::Hop => row::<HopRecord>(bytes),
             Self::Crossing => row::<CrossingRecord>(bytes),
+            Self::Debugger => row::<Activation>(bytes),
+            Self::Breakpoint => row::<Breakpoint>(bytes),
+            Self::PausedJourney => row::<PausedJourney>(bytes),
         }
     }
 
@@ -125,6 +140,9 @@ impl Searched {
             Self::Instance => stamp::<InstanceRecord>(bytes, before, now),
             Self::Hop => stamp::<HopRecord>(bytes, before, now),
             Self::Crossing => stamp::<CrossingRecord>(bytes, before, now),
+            Self::Debugger => stamp::<Activation>(bytes, before, now),
+            Self::Breakpoint => stamp::<Breakpoint>(bytes, before, now),
+            Self::PausedJourney => stamp::<PausedJourney>(bytes, before, now),
         }
     }
 }

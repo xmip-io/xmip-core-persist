@@ -1,6 +1,7 @@
 //! The administration database's operations over the embedded engines.
 
 use codec::form::Form;
+use debugger::{Change, Read, Standing};
 use xcore::SecretName;
 
 use super::super::operator_state::{SCOPE_PAUSE, SUBSCRIPTION_STATE};
@@ -73,5 +74,13 @@ impl<R: Engine + 'static, A: Engine> AdministrationStorage for Embedded<R, A> {
         open: bool,
     ) -> Result<Vec<ActRecord>, PersistError> {
         self.acts_read(node, page, open)
+    }
+
+    fn change_debugger(&self, change: &Change) -> Result<bool, PersistError> {
+        self.debugger_changed(change)
+    }
+
+    fn read_debugger(&self, read: &Read) -> Result<Standing, PersistError> {
+        self.debugger_read(read)
     }
 }

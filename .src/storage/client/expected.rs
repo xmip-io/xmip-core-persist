@@ -176,6 +176,14 @@ pub(super) fn acts(answer: Answer) -> Result<Vec<ActRecord>, Answer> {
     }
 }
 
+/// The debugger as it stands.
+pub(super) fn debugging(answer: Answer) -> Result<debugger::Standing, Answer> {
+    match answer {
+        Answer::Debugger(standing) => Ok(*standing),
+        other => Err(other),
+    }
+}
+
 /// The members now.
 pub(super) fn members(answer: Answer) -> Result<Vec<MemberRecord>, Answer> {
     match answer {

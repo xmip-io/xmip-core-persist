@@ -46,6 +46,9 @@ tls = { workspace = true }
 # included (`cluster::Rotation`; ADR-0056, amendment 2026-11-13): the
 # cluster's pure part, without its sync plane.
 xcluster = { workspace = true, default-features = false }
+# The debugger's records and its rule: which Journeys pause is decided under
+# the Storage node's one writer.
+debugger = { workspace = true }
 # SQL the language: how a script quotes a name and writes a literal, in
 # each server's dialect (ADR-0044, amendment 2026-10-12). The schema's own
 # types, roles and databases stay here.
