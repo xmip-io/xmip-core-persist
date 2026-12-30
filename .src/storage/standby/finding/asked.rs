@@ -84,11 +84,7 @@ impl StorageNode {
         address: &str,
         within: Duration,
     ) -> Result<tls::Guarded, StandbyError> {
-        let host = address
-            .rsplit_once(':')
-            .map_or(address, |(host, _)| host)
-            .trim_prefix('[')
-            .trim_suffix(']');
+        let host = net::authority::host_of(address);
         let tcp = net::connect(address, Some(self.timings.timeout.min(within)))
             .map_err(StandbyError::Net)?;
         tcp.set_read_timeout(Some(within))

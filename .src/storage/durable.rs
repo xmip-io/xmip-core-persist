@@ -42,8 +42,8 @@ use std::time::Duration;
 use xcore::lock::{Locked, Waited};
 use xcore::told::caught;
 
-use super::row::span_nanos;
 use crate::PersistError;
+use xcore::clock::nanos_u64;
 
 /// What reads a write's durability where it was decided: the Storage
 /// node's second frame of a claim asked ahead (`super::client`).
@@ -152,7 +152,7 @@ impl Durable {
         self.figures.writes.store(writes, Ordering::Relaxed);
         self.figures
             .worked
-            .store(span_nanos(worked / writes), Ordering::Relaxed);
+            .store(nanos_u64(worked / writes), Ordering::Relaxed);
     }
 
     /// How many writes its batch holds: what a sync's wait is shared by.
@@ -165,7 +165,7 @@ impl Durable {
     pub(crate) fn synced_each(&self, synced: Duration) {
         self.figures
             .synced
-            .store(span_nanos(synced), Ordering::Relaxed);
+            .store(nanos_u64(synced), Ordering::Relaxed);
     }
 
     /// The processor time the Storage node's writer worked for each write

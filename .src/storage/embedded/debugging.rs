@@ -236,24 +236,16 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
     }
 
     fn activation(&self) -> Result<Activation, PersistError> {
-        self.debugger_record(DEBUGGER, ONE)
+        self.administration_record(DEBUGGER, ONE)
             .map(Option::unwrap_or_default)
     }
 
     fn breakpoint(&self, id: u128) -> Result<Option<Breakpoint>, PersistError> {
-        self.debugger_record(BREAKPOINT, id)
+        self.administration_record(BREAKPOINT, id)
     }
 
     fn paused_journey(&self, journey: u128) -> Result<Option<PausedJourney>, PersistError> {
-        self.debugger_record(PAUSED_JOURNEY, journey)
-    }
-
-    fn debugger_record<T: Form>(&self, kind: &str, id: u128) -> Result<Option<T>, PersistError> {
-        self.administration
-            .get(kind, &id.to_be_bytes())?
-            .map(|bytes| T::from_bytes(&bytes))
-            .transpose()
-            .map_err(PersistError::from)
+        self.administration_record(PAUSED_JOURNEY, journey)
     }
 }
 

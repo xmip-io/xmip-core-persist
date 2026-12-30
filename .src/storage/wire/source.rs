@@ -1,10 +1,10 @@
 //! A source's receipt and content digest precede the usual publication fields.
 use super::{Request, late};
-use crate::storage::row::span_nanos;
 use crate::storage::{BatchInput, Publication, SourceWrite, stream::read_digest};
 use crate::storage::{Receipt, ReceiveInput, StreamChunk, StreamRecord};
 use codec::{cursor::Cursor, field, form::Form, writer::ByteWriter};
 use std::time::Duration;
+use xcore::clock::nanos_u64;
 use xcore::{MessageId, StreamId};
 
 pub(super) fn write(
@@ -26,7 +26,7 @@ pub(super) fn write(
     );
     field::optional(out, receipt, |out, receipt| {
         out.extend_from_slice(&receipt.source);
-        out.u64_be(span_nanos(receipt.kept));
+        out.u64_be(nanos_u64(receipt.kept));
     });
     out.extend_from_slice(digest);
     field::optional(out, input, |out, streams| {

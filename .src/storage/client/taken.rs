@@ -14,7 +14,7 @@ impl StorageClient {
         lease: Duration,
         instance: Option<u128>,
     ) -> Result<Option<Box<Taken>>, PersistError> {
-        let nanos = u64::try_from(lease.as_nanos()).unwrap_or(u64::MAX);
+        let nanos = xcore::clock::nanos_u64(lease);
         let asked = Claim::asked(claim.0, claim.1, claim.2);
         expected(
             self.ask(&Request::ClaimRead(queue, at, asked, nanos, instance))?,

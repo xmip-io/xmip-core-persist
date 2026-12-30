@@ -229,7 +229,7 @@ impl XmipStorage for StorageClient {
     }
 
     fn reserve(&self, claim: Claim, lease: Duration) -> Result<crate::storage::Reservation> {
-        let nanos = crate::storage::row::span_nanos(lease);
+        let nanos = xcore::clock::nanos_u64(lease);
         self.request(&Request::Reserve(claim, nanos), super::expected::reserved)
     }
 

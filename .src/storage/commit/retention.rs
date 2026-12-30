@@ -11,8 +11,8 @@
 //! maintenance, a page at a time. No scan, and no timer.
 use super::{Batch, PUBLICATION, Writer, malformed};
 use crate::storage::Receipt;
-use crate::storage::row::span_nanos;
 use crate::{Engine, PersistError};
+use xcore::clock::nanos_u64;
 
 /// Every length of time a queue is kept for, eight bytes each.
 const WINDOWS: &[u8] = b"receive/order/v2/windows";
@@ -77,7 +77,7 @@ impl<R: Engine> Writer<R> {
         batch: &mut Batch<'_>,
         receipt: &Receipt,
     ) -> Result<(), PersistError> {
-        let window = span_nanos(receipt.kept);
+        let window = nanos_u64(receipt.kept);
         let mut queue = if let Some(queue) = self.receipt_queue(batch, window)? {
             queue
         } else {

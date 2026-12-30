@@ -70,7 +70,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
     }
 
     /// The record `id` of `table`, or `None`.
-    fn administration_record<T: Form>(
+    pub(super) fn administration_record<T: Form>(
         &self,
         table: &str,
         id: u128,

@@ -43,12 +43,12 @@ impl Node {
     ///
     /// Where `address` names no port.
     pub(super) fn listed(address: &str) -> Result<Self, PersistError> {
-        let (host, _) = address
-            .rsplit_once(':')
-            .ok_or_else(|| unreachable(format!("'{address}' names no port")))?;
+        let Ok((host, Some(_))) = net::authority::parse(address) else {
+            return Err(unreachable(format!("'{address}' names no port")));
+        };
         Ok(Self {
             address: address.to_string(),
-            host: host.trim_prefix('[').trim_suffix(']').to_string(),
+            host: host.to_string(),
             idle: Mutex::new(Vec::new()),
             asking: AtomicUsize::new(0),
             reaching: AtomicBool::new(false),

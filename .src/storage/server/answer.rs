@@ -10,9 +10,10 @@ use super::super::record::Claim;
 use super::super::standby::StorageNode;
 use super::super::watch::Position;
 use super::super::wire::{Answer, Request};
-use super::super::{Reservation, XmipStorage, row::span_nanos};
+use super::super::{Reservation, XmipStorage};
 use super::waiters::{Waiters, Waiting};
 use crate::PersistError;
+use xcore::clock::nanos_u64;
 
 /// What `storage` answers `claim` asked ahead of its sync for `lease`
 /// nanoseconds: the claim once readable, and, where it was taken, when it
@@ -64,7 +65,7 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
                 .reserve(claim, Duration::from_nanos(lease))
                 .map(|decision| match decision {
                     Reservation::Granted(grant) => Answer::Claim(Some(grant)),
-                    Reservation::Busy(left) => Answer::Remaining(span_nanos(left)),
+                    Reservation::Busy(left) => Answer::Remaining(nanos_u64(left)),
                 })
         }
         Request::Claim(claim, lease) => storage
