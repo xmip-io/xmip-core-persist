@@ -1,5 +1,5 @@
 //! What each request on the wire asks, in the words the Storage plane's
-//! admission reads (`authorize::plane`): whether it reads or writes, and
+//! admission reads (`identity::authorize::plane`): whether it reads or writes, and
 //! the operation it is.
 
 use super::Request;

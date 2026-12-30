@@ -10,7 +10,7 @@
 //! identifier, [`ALPN`] (RFC 7301), so a client that speaks something else
 //! is refused before it says anything.
 //!
-//! **Every request is admitted before it is answered** (`authorize::plane`,
+//! **Every request is admitted before it is answered** (`identity::authorize::plane`,
 //! [`RULES`]): a certificate under the anchors proves a caller of the
 //! cluster, and only one that authenticates a server — a node's, never a
 //! person's, which authenticates a client alone (ADR-0034) — asks Xmip
@@ -31,7 +31,7 @@ use std::time::Duration;
 use xcore::lock::Locked;
 use xcore::told::{said, told};
 
-use authorize::plane;
+use identity::authorize::plane;
 use net::accepting::{Counts, Door, Limits, Shuts, Taken};
 use net::reads::{Cuts, Reads};
 use net::watched::Watched;

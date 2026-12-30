@@ -23,9 +23,9 @@ xcore = { workspace = true }
 # (ADR-0063). Persist says what is sealed and where; secret seals it.
 secret = { workspace = true }
 # Who may ask the Storage plane what, decided once for every plane Xmip
-# serves its own parts (`authorize::plane`): every request on the wire is
+# serves its own parts (`identity::authorize::plane`): every request on the wire is
 # admitted by it before it is answered (server.rs).
-authorize = { workspace = true }
+identity = { workspace = true }
 # Xmip Storage's records and its wire, read and written over the estate's
 # one byte cursor and writer; SHA-1, which RFC 9562 names for a
 # name-based UUID, the identifier a held Journey's queue is found by; and

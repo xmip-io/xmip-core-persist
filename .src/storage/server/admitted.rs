@@ -1,4 +1,4 @@
-//! Who the Storage plane admits, and to what (`authorize::plane`): a
+//! Who the Storage plane admits, and to what (`identity::authorize::plane`): a
 //! node's certificate to every operation but following the primary, which
 //! only a Storage node listed asks, any other to none.
 //!
@@ -10,7 +10,7 @@
 //! client on the premises that proved a name (the code review of
 //! 2026-12-06).
 
-use authorize::plane::Rule;
+use identity::authorize::plane::Rule;
 
 use super::super::standby::StorageNode;
 

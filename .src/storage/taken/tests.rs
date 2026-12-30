@@ -84,13 +84,13 @@ fn packet_outcomes_and_required_permissions_preserve_the_operations() {
             instance.map(|_| ("read", "read_instance_for"))
         );
         let rules = [
-            authorize::plane::Rule::new("write", "claim", 1),
-            authorize::plane::Rule::new("read", "read_claimed", 1),
-            authorize::plane::Rule::new("read", "read_instance_for", 1),
+            identity::authorize::plane::Rule::new("write", "claim", 1),
+            identity::authorize::plane::Rule::new("read", "read_claimed", 1),
+            identity::authorize::plane::Rule::new("read", "read_instance_for", 1),
         ];
         for policy in [&rules[..1], &rules[..2], &rules[..]] {
             let admitted = operations.iter().all(|&operation| {
-                authorize::plane::admit(Some("node"), 1, operation, policy).is_ok()
+                identity::authorize::plane::admit(Some("node"), 1, operation, policy).is_ok()
             });
             assert_eq!(admitted, policy.len() >= operations.len());
         }
