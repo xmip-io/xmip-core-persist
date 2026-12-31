@@ -9,7 +9,7 @@ use xcore::AuditId;
 use xcore::audit_chain::Head;
 
 use super::kept_audit::KeptAudit;
-use super::stream::StreamRecord;
+use super::stream::XmipStreamRecord;
 use crate::PersistError;
 
 /// Where the audit database keeps how far each writer's chain is archived,
@@ -23,8 +23,8 @@ pub const INLINE_STREAM: u64 = 256 * 1024;
 /// One Stream an archived record carries: its record, and its bytes where
 /// they are in the page.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ArchivedStream {
-    pub record: StreamRecord,
+pub struct XmipArchivedStream {
+    pub record: XmipStreamRecord,
     pub bytes: Option<Vec<u8>>,
 }
 
@@ -34,7 +34,7 @@ pub struct ArchivedStream {
 pub struct ArchivedAudit {
     pub kept: KeptAudit,
     pub body: Vec<u8>,
-    pub streams: Vec<ArchivedStream>,
+    pub streams: Vec<XmipArchivedStream>,
 }
 
 /// Records of one writer's chain, one after the other.
@@ -72,7 +72,7 @@ pub trait AuditArchive: Send + Sync {
     fn stream(
         &self,
         audit: AuditId,
-        stream: &StreamRecord,
+        stream: &XmipStreamRecord,
         part: u32,
         bytes: Vec<u8>,
     ) -> Result<(), PersistError>;

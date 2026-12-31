@@ -116,7 +116,7 @@ pub(super) fn read(connection: &mut impl Read, limit: usize) -> io::Result<Optio
 mod tests {
     use super::*;
     use crate::fixture::crowd::publication;
-    use xcore::MessageId;
+    use xcore::XmipMessageId;
 
     #[test]
     fn a_staged_publication_crosses_the_actual_network_ceiling() {
@@ -127,7 +127,7 @@ mod tests {
             child.message.body = vec![u8::try_from(id).expect("id"); net::MAX_BODY / 16];
             children.push(child);
         }
-        let batch = Request::PublishRecords(MessageId::new(88), children, (1..=17).collect());
+        let batch = Request::PublishRecords(XmipMessageId::new(88), children, (1..=17).collect());
         let mut wire = Vec::new();
         ask(&mut wire, &batch).expect("large write");
         drop(batch);
@@ -139,7 +139,7 @@ mod tests {
             panic!("missing batch")
         };
         assert_eq!(input, b"");
-        assert_eq!(parent, MessageId::new(88));
+        assert_eq!(parent, XmipMessageId::new(88));
         assert_eq!(children.len(), 17);
         assert_eq!(ids, (1..=17).collect::<Vec<_>>());
         for (child, id) in children.iter().zip(ids) {
@@ -152,7 +152,7 @@ mod tests {
     #[test]
     fn staged_pages_are_ordered_complete_and_compatible() {
         let children = (1..=8).map(|id| publication(id..id + 1)).collect();
-        let batch = Request::PublishRecords(MessageId::new(99), children, (1..=8).collect());
+        let batch = Request::PublishRecords(XmipMessageId::new(99), children, (1..=8).collect());
         let mut small = Vec::new();
         ask(&mut small, &batch).expect("small");
         assert_eq!(&small[4..], batch.bytes());

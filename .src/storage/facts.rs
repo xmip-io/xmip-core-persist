@@ -23,8 +23,8 @@ use super::stream::{DIGEST, read_digest, write_digest};
 
 /// A Journey's fields, as its record is written.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct JourneyFacts {
-    /// Its state, by its word (`JourneyState::word`).
+pub struct XmipJourneyFacts {
+    /// Its state, by its word (`XmipJourneyState::word`).
     pub state: String,
     /// The Journey it came from.
     pub previous_journey: Option<u128>,
@@ -63,12 +63,12 @@ pub struct JourneyFacts {
 
 /// A Message's fields, as its record is written.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MessageFacts {
+pub struct XmipMessageFacts {
     pub previous_message: Option<u128>,
     /// How many times its content or metadata changed since it was received.
     pub generation: u32,
     /// How it was made, and its treatment — priority, execution profile,
-    /// durability — each by its word (`MessageCreationSource::word` and its
+    /// durability — each by its word (`XmipMessageCreationSource::word` and its
     /// siblings).
     pub created_by: String,
     pub priority: String,
@@ -186,7 +186,7 @@ pub(crate) fn word_maybe(text: Option<&String>) -> usize {
 /// The room an identifier that may be absent takes (`write_id_maybe`).
 const ID_MAYBE: usize = 17;
 
-impl Form for JourneyFacts {
+impl Form for XmipJourneyFacts {
     fn capacity(&self) -> usize {
         // Its four identifiers, three counts, two flags and two times.
         let fixed = 4 * ID_MAYBE + 3 * 4 + 2 + 2 * 8;
@@ -241,7 +241,7 @@ impl Form for JourneyFacts {
     }
 }
 
-impl Form for MessageFacts {
+impl Form for XmipMessageFacts {
     fn capacity(&self) -> usize {
         // Its two identifiers, its generation, its size and its time.
         let fixed = 2 * ID_MAYBE + 4 + 2 * 8;
@@ -393,7 +393,7 @@ mod tests {
 
     #[test]
     fn every_field_comes_back_from_its_bytes_as_it_was() {
-        let journey = JourneyFacts {
+        let journey = XmipJourneyFacts {
             state: "Failed".to_string(),
             previous_journey: Some(7),
             subscription: Some("billing".to_string()),
@@ -412,10 +412,10 @@ mod tests {
             updated_unix_nanos: 10,
         };
         assert_eq!(
-            JourneyFacts::from_bytes(&journey.bytes()).expect("read"),
+            XmipJourneyFacts::from_bytes(&journey.bytes()).expect("read"),
             journey
         );
-        let message = MessageFacts {
+        let message = XmipMessageFacts {
             previous_message: None,
             generation: 1,
             created_by: "Receive".to_string(),
@@ -429,7 +429,7 @@ mod tests {
             created_unix_nanos: 5,
         };
         assert_eq!(
-            MessageFacts::from_bytes(&message.bytes()).expect("read"),
+            XmipMessageFacts::from_bytes(&message.bytes()).expect("read"),
             message
         );
         let audit = AuditFacts {

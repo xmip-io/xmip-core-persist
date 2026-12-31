@@ -23,7 +23,7 @@ use codec::cursor::Cursor;
 use codec::field;
 use codec::form::Form;
 use codec::writer::ByteWriter;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 use super::commit::Batch;
 use super::hold;
@@ -45,7 +45,7 @@ pub struct Failed {
     pub queue: u128,
     /// Its place in the index, given as it failed: oldest lowest.
     pub sequence: u64,
-    pub journey: JourneyId,
+    pub journey: XmipJourneyId,
     /// Its place in its Send Port's queue.
     pub place: u64,
     /// Why it failed, in words.
@@ -94,7 +94,7 @@ pub(crate) const FAILED: &str = "failed-message";
 pub(crate) fn enter<R: Engine>(
     store: &EncryptedStore<R>,
     batch: &mut Batch<'_>,
-    journey: JourneyId,
+    journey: XmipJourneyId,
     failure: &Failure,
     now: i128,
 ) -> Result<(), PersistError> {
@@ -122,7 +122,7 @@ pub(crate) fn clear<R: Engine>(
     store: &EncryptedStore<R>,
     batch: &mut Batch<'_>,
     queue: u128,
-    journey: JourneyId,
+    journey: XmipJourneyId,
 ) -> Result<(), PersistError> {
     let about = (queue, journey.value());
     if let Placed::At(sequence) = queue::placed(store, batch, KINDS, about)? {
@@ -183,7 +183,7 @@ impl Form for Failed {
         Ok(Self {
             queue: cursor.u128_be()?,
             sequence: cursor.u64_be()?,
-            journey: JourneyId::new(cursor.u128_be()?),
+            journey: XmipJourneyId::new(cursor.u128_be()?),
             place: cursor.u64_be()?,
             reason: field::read_text(cursor)?,
             failed_unix_nanos: cursor.i128_be()?,
@@ -214,12 +214,12 @@ mod tests {
     use super::*;
     use crate::fixture::Memory;
     use crate::storage::{
-        AuditEntry, AuditFacts, Claim, Embedded, HandOn, Hold, JourneyFacts, JourneyRecord,
-        MessageFacts, MessageRecord, Publication, XmipStorage,
+        AuditEntry, AuditFacts, Claim, Embedded, HandOn, Hold, Publication, XmipJourneyFacts,
+        XmipJourneyRecord, XmipMessageFacts, XmipMessageRecord, XmipStorage,
     };
     use std::assert_matches;
     use std::time::Duration;
-    use xcore::{AuditId, MessageId};
+    use xcore::{AuditId, XmipMessageId};
 
     const QUEUE: u128 = 7;
 
@@ -243,12 +243,12 @@ mod tests {
     /// from one.
     fn published(node: &dyn XmipStorage, count: u128) {
         for id in 1..=count {
-            let journey = JourneyId::new(id);
+            let journey = XmipJourneyId::new(id);
             node.publish(Publication {
-                message: MessageRecord {
-                    message: MessageId::new(id),
+                message: XmipMessageRecord {
+                    message: XmipMessageId::new(id),
                     body: Vec::new(),
-                    facts: MessageFacts::default(),
+                    facts: XmipMessageFacts::default(),
                 },
                 journeys: vec![record(id, b"waiting")],
                 held: vec![Hold {
@@ -271,11 +271,11 @@ mod tests {
         }
     }
 
-    fn record(id: u128, body: &[u8]) -> JourneyRecord {
-        JourneyRecord {
-            journey: JourneyId::new(id),
+    fn record(id: u128, body: &[u8]) -> XmipJourneyRecord {
+        XmipJourneyRecord {
+            journey: XmipJourneyId::new(id),
             body: body.to_vec(),
-            facts: JourneyFacts::default(),
+            facts: XmipJourneyFacts::default(),
         }
     }
 
@@ -284,7 +284,7 @@ mod tests {
     fn handed(node: &dyn XmipStorage, id: u128, step: impl FnOnce(Claim) -> HandOn) {
         let holder = configure::fixture::test_cluster().node_scope(0);
         let lease = Duration::from_secs(30);
-        let claim = node.claim(JourneyId::new(id), &holder, id ^ 0x5eed, lease);
+        let claim = node.claim(XmipJourneyId::new(id), &holder, id ^ 0x5eed, lease);
         let claim = claim.expect("asked").expect("claimed");
         assert!(node.hand_on(step(claim)).expect("handed on").0);
     }
@@ -443,7 +443,7 @@ mod tests {
         );
         let other = configure::fixture::test_cluster().node_scope(1);
         let lease = Duration::from_secs(30);
-        let free = again.claim(JourneyId::new(1), &other, 3, lease);
+        let free = again.claim(XmipJourneyId::new(1), &other, 3, lease);
         assert_matches!(free, Ok(Some(_)), "its claim released");
     }
 
@@ -456,7 +456,7 @@ mod tests {
             failed: vec![Failed {
                 queue: 7,
                 sequence: 3,
-                journey: JourneyId::new(4),
+                journey: XmipJourneyId::new(4),
                 place: 9,
                 reason: "refused".to_string(),
                 failed_unix_nanos: -6,

@@ -23,13 +23,13 @@ use std::net::TcpListener;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xcore::latency::Rounds;
 use xcore::latency::{PlainWake, spread, woke_beside_a_plain_wake};
 use xmip_core_persist::fixture::{Hooked, Hooks, Memory};
 use xmip_core_persist::storage::standby::Bootstrap;
 use xmip_core_persist::storage::{
-    Embedded, JourneyFacts, JourneyRecord, StorageClient, StorageServer, XmipStorage,
+    Embedded, StorageClient, StorageServer, XmipJourneyFacts, XmipJourneyRecord, XmipStorage,
 };
 
 use super::authority::{Authority, nodes};
@@ -98,10 +98,10 @@ fn primary(first: &Own, authority: &Authority) -> (Served, Vec<String>) {
     two.1.stop();
     let storage = one.0.reaching();
     for number in 0..300 {
-        let record = JourneyRecord {
-            journey: JourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_0000 + number),
+        let record = XmipJourneyRecord {
+            journey: XmipJourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_0000 + number),
             body: vec![b'x'; 64],
-            facts: JourneyFacts::default(),
+            facts: XmipJourneyFacts::default(),
         };
         storage.write_journey(&record).expect("written");
     }
@@ -132,7 +132,7 @@ fn a_server_with_an_idle_connection_stops_within_a_millisecond_beyond_its_wakes(
         let server = StorageServer::start(storage, listener, &identity, &nodes()).expect("served");
         let node = StorageClient::new(&[address], &identity, WITHIN, WITHIN).expect("a node");
         // Answered, and its connection kept for the next question.
-        node.read_journey(JourneyId::new(1)).expect("answered");
+        node.read_journey(XmipJourneyId::new(1)).expect("answered");
         rounds.round(|| server.stop());
     }
     rounds.hold("a Storage node's server with an idle connection, stopped");

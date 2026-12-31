@@ -133,11 +133,11 @@ mod tests {
     use super::super::admitted::{NODE, OTHER};
     use super::*;
     use crate::storage::record::Claim;
-    use xcore::JourneyId;
+    use xcore::XmipJourneyId;
 
     fn claim() -> Claim {
         Claim {
-            journey: JourneyId::new(5),
+            journey: XmipJourneyId::new(5),
             holder: "edge-01".into(),
             token: 9,
             until_unix_nanos: 0,

@@ -1,21 +1,23 @@
 use crate::fixture::crowd::{QUEUE, node, publication};
-use crate::storage::{Receipt, ReceiveInput, StreamChunk, StreamDigest, StreamRecord, XmipStorage};
+use crate::storage::{
+    Receipt, ReceiveInput, XmipStorage, XmipStreamChunk, XmipStreamDigest, XmipStreamRecord,
+};
 use std::time::Duration;
-use xcore::{MessageId, StreamId};
+use xcore::{XmipMessageId, XmipStreamId};
 
-fn piece(id: u128, index: u32) -> StreamChunk {
-    StreamChunk {
-        stream: StreamId::new(id),
+fn piece(id: u128, index: u32) -> XmipStreamChunk {
+    XmipStreamChunk {
+        stream: XmipStreamId::new(id),
         index,
         bytes: vec![7],
     }
 }
 
-fn end(id: u128) -> StreamRecord {
-    let mut digest = StreamDigest::default();
+fn end(id: u128) -> XmipStreamRecord {
+    let mut digest = XmipStreamDigest::default();
     digest.update(&[7, 7]);
-    StreamRecord {
-        stream: StreamId::new(id),
+    XmipStreamRecord {
+        stream: XmipStreamId::new(id),
         chunks: 2,
         length: 2,
         digest: digest.finish(),
@@ -33,7 +35,7 @@ fn an_interrupted_preparation_is_reclaimed_in_pages_without_reviving_a_gap() {
     }
     clock.pass(Duration::from_secs(301));
     storage.maintain().expect("first sweep");
-    let stream = StreamId::new(1);
+    let stream = XmipStreamId::new(1);
     assert!(storage.read_chunk(stream, 5).expect("kept").is_some());
     assert!(storage.read_chunk(stream, 6).expect("reclaimed").is_none());
     assert!(storage.prepare_chunk(piece(1, 6), None).is_err());
@@ -62,13 +64,13 @@ fn progress_renews_a_preparation_and_completion_survives_sweeps_and_retries() {
     storage.maintain().expect("only first expired");
     assert!(
         storage
-            .read_chunk(StreamId::new(1), 0)
+            .read_chunk(XmipStreamId::new(1), 0)
             .expect("gone")
             .is_none()
     );
     assert!(
         storage
-            .read_chunk(StreamId::new(2), 0)
+            .read_chunk(XmipStreamId::new(2), 0)
             .expect("renewed")
             .is_some()
     );
@@ -86,7 +88,7 @@ fn progress_renews_a_preparation_and_completion_survives_sweeps_and_retries() {
     }
     clock.pass(Duration::from_secs(301));
     storage.maintain().expect("sweep");
-    let id = StreamId::new(3);
+    let id = XmipStreamId::new(3);
     assert_eq!(
         storage
             .read_stream(id)
@@ -99,7 +101,7 @@ fn progress_renews_a_preparation_and_completion_survives_sweeps_and_retries() {
         assert!(storage.read_chunk(id, index).expect("complete").is_some());
         assert!(
             storage
-                .read_chunk(StreamId::new(2), index)
+                .read_chunk(XmipStreamId::new(2), index)
                 .expect("gone")
                 .is_none()
         );
@@ -121,7 +123,7 @@ fn a_repeat_is_decided_at_publication_and_cleanup_cannot_touch_the_winner() {
     }
     let publish = |key: u8, id| {
         let mut publication = publication(1..2);
-        publication.message.message = MessageId::new(id);
+        publication.message.message = XmipMessageId::new(id);
         publication.message.facts.stream = Some(id);
         storage.publish_source(
             Some(Receipt {
@@ -129,9 +131,9 @@ fn a_repeat_is_decided_at_publication_and_cleanup_cannot_touch_the_winner() {
                 kept: Duration::from_hours(24),
             }),
             end(id).digest,
-            Some(crate::storage::ReceiveStreams {
+            Some(crate::storage::XmipReceiveStreams {
                 checkpoint: Some(Box::new(([9; 32], id.to_string()))),
-                original: StreamId::new(id),
+                original: XmipStreamId::new(id),
                 converted: None,
                 received: None,
             }),
@@ -148,13 +150,13 @@ fn a_repeat_is_decided_at_publication_and_cleanup_cannot_touch_the_winner() {
     for id in 1..=2 {
         assert!(
             !storage
-                .receive_input(ReceiveInput::Discard(StreamId::new(id)))
+                .receive_input(ReceiveInput::Discard(XmipStreamId::new(id)))
                 .expect("discard")
         );
     }
     assert!(
         storage
-            .read_stream(StreamId::new(2))
+            .read_stream(XmipStreamId::new(2))
             .expect("loser")
             .is_none()
     );
@@ -163,7 +165,7 @@ fn a_repeat_is_decided_at_publication_and_cleanup_cannot_touch_the_winner() {
         .maintain()
         .expect("recover abandoned complete input");
     for id in 1..=3 {
-        let stream = StreamId::new(id);
+        let stream = XmipStreamId::new(id);
         assert_eq!(
             storage.read_stream(stream).expect("record").is_some(),
             id == 1
@@ -183,7 +185,7 @@ fn a_repeat_is_decided_at_publication_and_cleanup_cannot_touch_the_winner() {
 #[test]
 fn a_claimed_message_published_under_another_id_is_found_and_published_once() {
     let (storage, _) = node();
-    let claimed = MessageId::new(900);
+    let claimed = XmipMessageId::new(900);
     let publish = |id: u128| {
         for index in 0..2 {
             let end = (index == 1).then(|| end(id));
@@ -193,9 +195,9 @@ fn a_claimed_message_published_under_another_id_is_found_and_published_once() {
         }
         let mut made = publication(id..id + 1);
         made.message.facts.stream = Some(id);
-        let input = crate::storage::ReceiveStreams {
+        let input = crate::storage::XmipReceiveStreams {
             checkpoint: None,
-            original: StreamId::new(id),
+            original: XmipStreamId::new(id),
             converted: None,
             received: Some(claimed),
         };
@@ -204,17 +206,29 @@ fn a_claimed_message_published_under_another_id_is_found_and_published_once() {
     assert!(!storage.has_publication(claimed).expect("before"));
     publish(1).expect("published");
     assert!(storage.has_publication(claimed).expect("claimed"));
-    assert!(storage.has_publication(MessageId::new(1)).expect("made"));
-    assert!(!storage.has_publication(MessageId::new(901)).expect("other"));
+    assert!(
+        storage
+            .has_publication(XmipMessageId::new(1))
+            .expect("made")
+    );
+    assert!(
+        !storage
+            .has_publication(XmipMessageId::new(901))
+            .expect("other")
+    );
     publish(2).expect("known already");
-    assert!(!storage.has_publication(MessageId::new(2)).expect("retry"));
+    assert!(
+        !storage
+            .has_publication(XmipMessageId::new(2))
+            .expect("retry")
+    );
     assert_eq!(storage.read_held(QUEUE, 0, 10).expect("held").count, 1);
 }
 
 #[test]
 fn interrupted_discard_leaves_a_bounded_cursor_for_maintenance() {
     let (storage, clock) = node();
-    let stream = StreamId::new(8);
+    let stream = XmipStreamId::new(8);
     for index in 0..70 {
         storage
             .receive_input(ReceiveInput::Append(piece(8, index), None))
@@ -247,8 +261,8 @@ fn processing_progress_keeps_both_private_streams_until_the_worker_stops() {
                 .expect("stage");
         }
     }
-    let raw = StreamId::new(1);
-    let converted = StreamId::new(2);
+    let raw = XmipStreamId::new(1);
+    let converted = XmipStreamId::new(2);
     clock.pass(Duration::from_secs(240));
     storage
         .receive_input(ReceiveInput::Renew(raw, Some(converted)))

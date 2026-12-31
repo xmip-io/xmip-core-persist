@@ -10,7 +10,7 @@
 
 use codec::form::Form;
 use secret::KekName;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 use super::super::columns::Columns;
 use super::super::commit::Batch;
@@ -42,7 +42,7 @@ pub(crate) fn held(sequence: u64) -> Vec<u8> {
         sequence,
         hold: Hold {
             queue: QUEUE,
-            journey: JourneyId::new(u128::from(sequence) + 1),
+            journey: XmipJourneyId::new(u128::from(sequence) + 1),
             body: Vec::new(),
         },
         held_unix_nanos: 0,

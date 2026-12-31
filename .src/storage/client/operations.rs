@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use xcore::{AuditId, JourneyId, MessageId, StreamId};
+use xcore::{AuditId, XmipJourneyId, XmipMessageId, XmipStreamId};
 
 use super::super::wire::Request;
 use super::StorageClient;
@@ -15,9 +15,9 @@ use super::expected::{
 use crate::PersistError;
 use crate::storage::{
     AuditEntry, Claim, Claimed, CrossingRecord, DeadEntry, DeadQueue, DuePart, DueQueue, Durable,
-    FailedQueue, HandOn, Head, HeldQueue, HopRecord, InstanceRecord, JourneyRecord, KeptAudit,
-    LifeIndex, MessageRecord, Moved, Position, ProcessPopulation, Publication, Query, Replay,
-    Replayed, StreamChunk, StreamRecord, Taken, Turn, Waiter, XmipStorage,
+    FailedQueue, HandOn, Head, HeldQueue, HopRecord, InstanceRecord, KeptAudit, LifeIndex, Moved,
+    Position, ProcessPopulation, Publication, Query, Replay, Replayed, Taken, Turn, Waiter,
+    XmipJourneyRecord, XmipMessageRecord, XmipStorage, XmipStreamChunk, XmipStreamRecord,
 };
 
 type Result<T> = std::result::Result<T, PersistError>;
@@ -27,7 +27,7 @@ impl XmipStorage for StorageClient {
         &self,
         queue: u128,
         at: u64,
-        claim: (JourneyId, &str, u128),
+        claim: (XmipJourneyId, &str, u128),
         lease: Duration,
         instance: Option<u128>,
     ) -> Result<Option<Box<Taken>>> {
@@ -43,35 +43,35 @@ impl XmipStorage for StorageClient {
         self.request(&Request::ReceiveInput(input), yes)
     }
 
-    fn prepare_chunk(&self, piece: StreamChunk, end: Option<StreamRecord>) -> Result<()> {
+    fn prepare_chunk(&self, piece: XmipStreamChunk, end: Option<XmipStreamRecord>) -> Result<()> {
         self.request(&Request::PrepareChunk(piece, end), done)
     }
 
-    fn write_chunk(&self, chunk: &StreamChunk) -> Result<()> {
+    fn write_chunk(&self, chunk: &XmipStreamChunk) -> Result<()> {
         self.request(&Request::WriteChunk(chunk.clone()), done)
     }
 
-    fn read_chunk(&self, stream: StreamId, index: u32) -> Result<Option<StreamChunk>> {
+    fn read_chunk(&self, stream: XmipStreamId, index: u32) -> Result<Option<XmipStreamChunk>> {
         self.chunk(stream, index)
     }
 
-    fn write_stream(&self, last: &StreamChunk, stream: &StreamRecord) -> Result<()> {
+    fn write_stream(&self, last: &XmipStreamChunk, stream: &XmipStreamRecord) -> Result<()> {
         self.request(&Request::WriteStream(last.clone(), *stream), done)
     }
 
-    fn read_stream(&self, stream: StreamId) -> Result<Option<StreamRecord>> {
+    fn read_stream(&self, stream: XmipStreamId) -> Result<Option<XmipStreamRecord>> {
         self.stream(stream)
     }
 
-    fn write_message(&self, message: &MessageRecord) -> Result<()> {
+    fn write_message(&self, message: &XmipMessageRecord) -> Result<()> {
         self.request(&Request::WriteMessage(message.clone()), done)
     }
 
-    fn read_message(&self, message: MessageId) -> Result<Option<MessageRecord>> {
+    fn read_message(&self, message: XmipMessageId) -> Result<Option<XmipMessageRecord>> {
         self.message(message)
     }
 
-    fn write_journey(&self, journey: &JourneyRecord) -> Result<()> {
+    fn write_journey(&self, journey: &XmipJourneyRecord) -> Result<()> {
         self.request(&Request::WriteJourney(journey.clone()), done)
     }
 
@@ -84,7 +84,7 @@ impl XmipStorage for StorageClient {
         &self,
         source: Option<crate::storage::Receipt>,
         digest: [u8; 32],
-        input: Option<crate::storage::ReceiveStreams>,
+        input: Option<crate::storage::XmipReceiveStreams>,
         publication: crate::storage::SourceWrite,
     ) -> Result<(Option<Vec<Claim>>, Durable)> {
         use super::super::wire::Answer;
@@ -106,42 +106,42 @@ impl XmipStorage for StorageClient {
 
     fn publish_batch(
         &self,
-        parent: MessageId,
+        parent: XmipMessageId,
         children: Vec<Publication>,
     ) -> Result<(Vec<Claim>, Durable)> {
         self.published(&Request::PublishBatch(parent, children))
     }
 
-    fn stage_record(&self, parent: MessageId, chunk: StreamChunk) -> Result<()> {
+    fn stage_record(&self, parent: XmipMessageId, chunk: XmipStreamChunk) -> Result<()> {
         self.request(&Request::StageRecord(parent, chunk), done)
     }
 
     fn publish_inline(
         &self,
-        parent: MessageId,
+        parent: XmipMessageId,
         children: Vec<Publication>,
-        records: Vec<StreamChunk>,
+        records: Vec<XmipStreamChunk>,
     ) -> Result<(Vec<Claim>, Durable)> {
         self.published(&Request::PublishInline(parent, children, records))
     }
 
-    fn turn_inline(&self, turn: &Turn, records: Vec<StreamChunk>) -> Result<bool> {
+    fn turn_inline(&self, turn: &Turn, records: Vec<XmipStreamChunk>) -> Result<bool> {
         self.commit_turn(Box::new(turn.clone()), Some(records))
     }
 
     fn prepare_child(
         &self,
-        parent: MessageId,
+        parent: XmipMessageId,
         index: u64,
         child: Publication,
-        chunk: StreamChunk,
+        chunk: XmipStreamChunk,
     ) -> Result<()> {
         self.request(
             &Request::Prepare(parent, index, Box::new(child), chunk),
             done,
         )
     }
-    fn seal_children(&self, parent: MessageId, count: u64) -> Result<()> {
+    fn seal_children(&self, parent: XmipMessageId, count: u64) -> Result<()> {
         self.request(&Request::Seal(parent, count), done)
     }
     fn release_children(&self) -> Result<bool> {
@@ -149,25 +149,25 @@ impl XmipStorage for StorageClient {
     }
 
     /// Advance one FIFO page and report whether this parent still waits.
-    fn release_through(&self, parent: MessageId) -> Result<bool> {
+    fn release_through(&self, parent: XmipMessageId) -> Result<bool> {
         self.request(&Request::ReleaseThrough(parent), yes)
     }
 
-    fn has_publication(&self, parent: MessageId) -> Result<bool> {
+    fn has_publication(&self, parent: XmipMessageId) -> Result<bool> {
         self.request(&Request::HasPublication(parent), yes)
     }
 
-    fn renew_records(&self, parent: MessageId) -> Result<()> {
+    fn renew_records(&self, parent: XmipMessageId) -> Result<()> {
         self.request(&Request::RenewRecords(parent), done)
     }
 
-    fn discard_record(&self, parent: MessageId, stream: StreamId) -> Result<()> {
+    fn discard_record(&self, parent: XmipMessageId, stream: XmipStreamId) -> Result<()> {
         self.request(&Request::DiscardRecord(parent, stream), done)
     }
 
     fn publish_records(
         &self,
-        parent: MessageId,
+        parent: XmipMessageId,
         children: Vec<Publication>,
         streams: Vec<u128>,
     ) -> Result<(Vec<Claim>, Durable)> {
@@ -187,7 +187,7 @@ impl XmipStorage for StorageClient {
         self.heads(queues, most)
     }
 
-    fn read_claimed(&self, q: u128, at: u64, j: JourneyId) -> Result<Claimed> {
+    fn read_claimed(&self, q: u128, at: u64, j: XmipJourneyId) -> Result<Claimed> {
         self.claimed(q, at, j)
     }
 
@@ -216,7 +216,7 @@ impl XmipStorage for StorageClient {
         self.request(&Request::ReadDead(queue, from, most), dead_queue)
     }
 
-    fn read_dead_message(&self, queue: u128, message: MessageId) -> Result<DeadEntry> {
+    fn read_dead_message(&self, queue: u128, message: XmipMessageId) -> Result<DeadEntry> {
         self.request(&Request::ReadDeadMessage(queue, message), dead_entry)
     }
 
@@ -224,7 +224,7 @@ impl XmipStorage for StorageClient {
         self.request(&Request::Replay(Box::new(replay.clone())), replayed)
     }
 
-    fn read_journey(&self, journey: JourneyId) -> Result<Option<JourneyRecord>> {
+    fn read_journey(&self, journey: XmipJourneyId) -> Result<Option<XmipJourneyRecord>> {
         self.request(&Request::ReadJourney(journey), super::expected::journey)
     }
 
@@ -235,7 +235,7 @@ impl XmipStorage for StorageClient {
 
     fn claim(
         &self,
-        journey: JourneyId,
+        journey: XmipJourneyId,
         holder: &str,
         token: u128,
         lease: Duration,
@@ -248,7 +248,7 @@ impl XmipStorage for StorageClient {
     /// frame on the same connection (`super::ahead`).
     fn claim_ahead(
         &self,
-        journey: JourneyId,
+        journey: XmipJourneyId,
         holder: &str,
         token: u128,
         lease: Duration,
@@ -284,7 +284,7 @@ impl XmipStorage for StorageClient {
         self.commit_turn(Box::new(turn.clone()), None)
     }
 
-    fn commit_turn(&self, turn: Box<Turn>, inline: Option<Vec<StreamChunk>>) -> Result<bool> {
+    fn commit_turn(&self, turn: Box<Turn>, inline: Option<Vec<XmipStreamChunk>>) -> Result<bool> {
         let request = match inline {
             Some(records) => Request::TurnInline(turn, records),
             None => Request::Turn(turn),
@@ -367,8 +367,8 @@ impl XmipStorage for StorageClient {
     fn read_kept_audit_stream(
         &self,
         id: AuditId,
-        stream: StreamId,
-    ) -> Result<Option<StreamRecord>> {
+        stream: XmipStreamId,
+    ) -> Result<Option<XmipStreamRecord>> {
         self.request(
             &Request::ReadKeptAuditStream(id, stream),
             super::expected::stream,
@@ -378,7 +378,7 @@ impl XmipStorage for StorageClient {
     fn read_kept_audit_chunk(
         &self,
         id: AuditId,
-        stream: Option<StreamId>,
+        stream: Option<XmipStreamId>,
         index: u32,
     ) -> Result<Option<Vec<u8>>> {
         self.request(&Request::ReadKeptAuditChunk(id, stream, index), bytes)

@@ -10,13 +10,13 @@
 //! is held by its origin — the Message it was received as — from its
 //! Publication on, and the Journeys born from it count whether it still
 //! needs it: each says, in its own record, its origin and whether it is
-//! open (`JourneyFacts::origin` and `open`).
+//! open (`XmipJourneyFacts::origin` and `open`).
 //!
 //! And, 2026-10-27, of a Send Port Group: *The result is a set of ports
 //! that succeeded or failed … one has to accumulate the results.* A
 //! delivery by a Group naming a Correlation holds its key until every
 //! member has succeeded or failed: each member says its delivery and
-//! whether it is open (`JourneyFacts::group_delivery` and `group_open`).
+//! whether it is open (`XmipJourneyFacts::group_delivery` and `group_open`).
 //!
 //! Xmip Storage counts them in the write that writes them, here, so no
 //! step can count them wrong: the last that closes lets the holder's places
@@ -25,11 +25,11 @@
 use codec::cursor::Cursor;
 use codec::form::Form;
 use codec::writer::ByteWriter;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 use super::commit::{Batch, JOURNEY};
 use super::hold::{self, Hold};
-use super::record::JourneyRecord;
+use super::record::XmipJourneyRecord;
 use crate::{EncryptedStore, Engine, PersistError};
 
 /// Where a holder's count of open Journeys and its places are kept.
@@ -63,7 +63,7 @@ impl Form for Origin {
 
 /// The holders `record` counts toward, each with whether it keeps it
 /// open: its origin, and its Send Port Group delivery.
-fn holders(record: &JourneyRecord) -> [(Option<u128>, bool); 2] {
+fn holders(record: &XmipJourneyRecord) -> [(Option<u128>, bool); 2] {
     let facts = &record.facts;
     [
         (facts.origin, facts.open),
@@ -81,12 +81,12 @@ fn holders(record: &JourneyRecord) -> [(Option<u128>, bool); 2] {
 pub(crate) fn counted<R: Engine>(
     store: &EncryptedStore<R>,
     batch: &mut Batch<'_>,
-    record: &JourneyRecord,
+    record: &XmipJourneyRecord,
     places: &[Hold],
-) -> Result<Option<JourneyRecord>, PersistError> {
+) -> Result<Option<XmipJourneyRecord>, PersistError> {
     let before = batch
         .read(store, JOURNEY, &record.journey.value().to_be_bytes())?
-        .map(|bytes| JourneyRecord::from_bytes(&bytes))
+        .map(|bytes| XmipJourneyRecord::from_bytes(&bytes))
         .transpose()?;
     let kept = before.as_ref().map(holders);
     for (at, (holder, open)) in holders(record).into_iter().enumerate() {
@@ -139,7 +139,7 @@ fn count<R: Engine>(
     }
     if counted.open == 0 {
         for queue in &counted.queues {
-            hold::let_go_of(store, batch, *queue, JourneyId::new(holder))?;
+            hold::let_go_of(store, batch, *queue, XmipJourneyId::new(holder))?;
         }
         batch.put(ORIGIN, key.to_vec(), None);
     } else {

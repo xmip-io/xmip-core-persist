@@ -7,13 +7,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use secret::{Held, KekName, KeyStore};
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 use super::{Bootstrap, StorageNode, Timings};
 use crate::Engine;
 use crate::fixture::{Hooked, Hooks, Memory};
 use crate::storage::authority::{Authority, nodes};
-use crate::storage::{JourneyFacts, JourneyRecord, StorageClient, StorageServer, XmipStorage};
+use crate::storage::{
+    StorageClient, StorageServer, XmipJourneyFacts, XmipJourneyRecord, XmipStorage,
+};
 
 fn timings() -> Timings {
     Timings {
@@ -152,11 +154,11 @@ fn client(listed: &[String], authority: &Authority) -> StorageClient {
     .expect("a client")
 }
 
-fn journey(number: u128, body: &[u8]) -> JourneyRecord {
-    JourneyRecord {
-        journey: JourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_0000 + number),
+fn journey(number: u128, body: &[u8]) -> XmipJourneyRecord {
+    XmipJourneyRecord {
+        journey: XmipJourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_0000 + number),
         body: body.to_vec(),
-        facts: JourneyFacts::default(),
+        facts: XmipJourneyFacts::default(),
     }
 }
 

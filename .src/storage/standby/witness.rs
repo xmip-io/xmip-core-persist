@@ -9,7 +9,7 @@ use std::time::Duration;
 use xcore::clock::{between, nanos};
 use xcore::lock::{Locked, Waited};
 use xcore::told::told;
-use xcore::{Clock, JourneyId};
+use xcore::{Clock, XmipJourneyId};
 
 pub(super) struct Witness {
     client: StorageClient,
@@ -187,7 +187,7 @@ impl Witness {
         let budget = interval.saturating_mul(3);
         let token = u128::from_be_bytes(codec::random::array());
         let asked = Claim::asked(
-            JourneyId::new(self.set),
+            XmipJourneyId::new(self.set),
             &format!("storage/{process}"),
             token,
         );

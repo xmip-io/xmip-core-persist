@@ -4,7 +4,7 @@
 //! debugger's own (`debugger`); the embedded Storage node decides it under
 //! its one writer (`embedded::debugging`).
 
-use debugger::{Activation, Breakpoint, PausedJourney};
+use debugger::{Activation, Breakpoint, XmipPausedJourney};
 
 use super::row::{Columned, Row, Value, text};
 
@@ -68,7 +68,7 @@ impl Columned for Breakpoint {
     }
 }
 
-impl Columned for PausedJourney {
+impl Columned for XmipPausedJourney {
     fn id(&self) -> u128 {
         self.journey
     }

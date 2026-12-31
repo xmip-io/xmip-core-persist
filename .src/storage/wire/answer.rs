@@ -19,19 +19,19 @@ use super::super::instance::InstanceRecord;
 use super::super::kept_audit::KeptAudit;
 use super::super::membership::MemberRecord;
 use super::super::operator_state::{ScopePauseRecord, SubscriptionStateRecord};
-use super::super::record::{Claim, JourneyRecord, MessageRecord, StreamChunk};
+use super::super::record::{Claim, XmipJourneyRecord, XmipMessageRecord, XmipStreamChunk};
 use super::super::secret::{SecretEntry, SecretRecord};
 use super::super::standby::{Follower, Standing};
-use super::super::stream::StreamRecord;
+use super::super::stream::XmipStreamRecord;
 use super::super::watch::Moved;
 
 /// What an operation answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Answer {
     Done,
-    Chunk(Option<StreamChunk>),
-    Message(Option<Box<MessageRecord>>),
-    Journey(Option<Box<JourneyRecord>>),
+    Chunk(Option<XmipStreamChunk>),
+    Message(Option<Box<XmipMessageRecord>>),
+    Journey(Option<Box<XmipJourneyRecord>>),
     Claim(Option<Claim>),
     Remaining(u64),
     /// The claims a Publication's node holds.
@@ -54,7 +54,7 @@ pub(crate) enum Answer {
     /// The identifiers of the records a query found.
     Records(Vec<u128>),
     /// A Stream's own record, or none.
-    Stream(Option<StreamRecord>),
+    Stream(Option<XmipStreamRecord>),
     /// A chunk of a kept audit record's body, or none.
     Bytes(Option<Vec<u8>>),
     /// A queue's index of failed Messages.

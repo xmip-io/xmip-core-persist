@@ -6,7 +6,7 @@ use codec::cursor::Cursor;
 use codec::field;
 use codec::form::Form;
 use codec::writer::ByteWriter;
-use xcore::{AuditId, JourneyId, SecretName, StreamId};
+use xcore::{AuditId, SecretName, XmipJourneyId, XmipStreamId};
 
 use super::super::act::{ActOutcome, ActRecord};
 use super::super::due::DuePart;
@@ -14,14 +14,14 @@ use super::super::hand_on::HandOn;
 use super::super::instance::Turn;
 use super::super::membership::MemberRecord;
 use super::super::query::Query;
-use super::super::record::{Claim, StreamChunk};
+use super::super::record::{Claim, XmipStreamChunk};
 use super::super::secret::SecretRecord;
 use super::super::standby::Follow;
-use super::super::stream::StreamRecord;
+use super::super::stream::XmipStreamRecord;
 use super::Request;
 mod administered;
 
-pub(super) fn publication_header(out: &mut Vec<u8>, parent: xcore::MessageId) {
+pub(super) fn publication_header(out: &mut Vec<u8>, parent: xcore::XmipMessageId) {
     out.byte(57);
     out.u128_be(parent.value());
 }
@@ -37,17 +37,20 @@ impl Request {
     pub(super) fn read_late(number: u8, cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         Ok(match number {
             22 => Self::Query(Query::read(cursor)?),
-            23 => Self::WriteStream(StreamChunk::read(cursor)?, StreamRecord::read(cursor)?),
-            24 => Self::ReadStream(StreamId::new(cursor.u128_be()?)),
+            23 => Self::WriteStream(
+                XmipStreamChunk::read(cursor)?,
+                XmipStreamRecord::read(cursor)?,
+            ),
+            24 => Self::ReadStream(XmipStreamId::new(cursor.u128_be()?)),
             25 => {
                 let id = AuditId::new(cursor.u128_be()?);
                 let carried = cursor.byte()? != 0;
-                let stream = StreamId::new(cursor.u128_be()?);
+                let stream = XmipStreamId::new(cursor.u128_be()?);
                 Self::ReadKeptAuditChunk(id, carried.then_some(stream), cursor.u32_be()?)
             }
             26 => {
                 let id = AuditId::new(cursor.u128_be()?);
-                Self::ReadKeptAuditStream(id, StreamId::new(cursor.u128_be()?))
+                Self::ReadKeptAuditStream(id, XmipStreamId::new(cursor.u128_be()?))
             }
             93 => Self::HandOnRead(
                 HandOn::read(cursor)?,
@@ -81,7 +84,7 @@ impl Request {
             38 => Self::EndWait(cursor.u128_be()?),
             39 => {
                 let (queue, at) = (cursor.u128_be()?, cursor.u64_be()?);
-                Self::ReadClaimed(queue, at, JourneyId::new(cursor.u128_be()?))
+                Self::ReadClaimed(queue, at, XmipJourneyId::new(cursor.u128_be()?))
             }
             40 => Self::ClaimAhead(Claim::read(cursor)?, cursor.u64_be()?),
             41 => Self::AskAct(Box::new(ActRecord::read(cursor)?)),
@@ -129,40 +132,46 @@ impl Request {
                 Vec::read(cursor)?,
                 field::read_optional(cursor, Cursor::u128_be)?,
             ),
-            56 => Self::PublishBatch(xcore::MessageId::new(cursor.u128_be()?), Vec::read(cursor)?),
+            56 => Self::PublishBatch(
+                xcore::XmipMessageId::new(cursor.u128_be()?),
+                Vec::read(cursor)?,
+            ),
             57 => Self::PublishRecords(
-                xcore::MessageId::new(cursor.u128_be()?),
+                xcore::XmipMessageId::new(cursor.u128_be()?),
                 Vec::read(cursor)?,
                 field::read_many(cursor, Cursor::u128_be)?,
             ),
             58 => Self::StageRecord(
-                xcore::MessageId::new(cursor.u128_be()?),
-                StreamChunk::read(cursor)?,
+                xcore::XmipMessageId::new(cursor.u128_be()?),
+                XmipStreamChunk::read(cursor)?,
             ),
             61 => Self::PublishInline(
-                xcore::MessageId::new(cursor.u128_be()?),
+                xcore::XmipMessageId::new(cursor.u128_be()?),
                 Vec::read(cursor)?,
                 Vec::read(cursor)?,
             ),
             62 => Self::TurnInline(Box::new(Turn::read_fields(cursor)?), Vec::read(cursor)?),
             69 => Self::TurnInline(Box::new(Turn::read(cursor)?), Vec::read(cursor)?),
             63 => Self::Prepare(
-                xcore::MessageId::new(cursor.u128_be()?),
+                xcore::XmipMessageId::new(cursor.u128_be()?),
                 cursor.u64_be()?,
                 Box::new(super::Publication::read(cursor)?),
-                StreamChunk::read(cursor)?,
+                XmipStreamChunk::read(cursor)?,
             ),
-            64 => Self::Seal(xcore::MessageId::new(cursor.u128_be()?), cursor.u64_be()?),
+            64 => Self::Seal(
+                xcore::XmipMessageId::new(cursor.u128_be()?),
+                cursor.u64_be()?,
+            ),
             65 => Self::ReleasePage,
             67 => Self::PrepareChunk(
-                StreamChunk::read(cursor)?,
-                field::read_optional(cursor, StreamRecord::read)?,
+                XmipStreamChunk::read(cursor)?,
+                field::read_optional(cursor, XmipStreamRecord::read)?,
             ),
-            66 => Self::ReleaseThrough(xcore::MessageId::new(cursor.u128_be()?)),
-            60 => Self::RenewRecords(xcore::MessageId::new(cursor.u128_be()?)),
+            66 => Self::ReleaseThrough(xcore::XmipMessageId::new(cursor.u128_be()?)),
+            60 => Self::RenewRecords(xcore::XmipMessageId::new(cursor.u128_be()?)),
             59 => Self::DiscardRecord(
-                xcore::MessageId::new(cursor.u128_be()?),
-                StreamId::new(cursor.u128_be()?),
+                xcore::XmipMessageId::new(cursor.u128_be()?),
+                XmipStreamId::new(cursor.u128_be()?),
             ),
             other => return Err(CodecError::new(format!("no operation is numbered {other}"))),
         })
@@ -188,7 +197,7 @@ impl Request {
                 out.byte(25);
                 out.u128_be(id.value());
                 out.byte(u8::from(stream.is_some()));
-                out.u128_be(stream.map_or(0, StreamId::value));
+                out.u128_be(stream.map_or(0, XmipStreamId::value));
                 out.u32_be(*index);
             }
             Self::ReadKeptAuditStream(id, stream) => {

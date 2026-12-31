@@ -2,9 +2,9 @@
 use super::super::{Answer, Request};
 use super::{HEADER, receive, send};
 use crate::fixture::crowd::{QUEUE, node, publication};
-use crate::storage::{StreamChunk, XmipStorage, standby::Shipped};
+use crate::storage::{XmipStorage, XmipStreamChunk, standby::Shipped};
 use codec::form::Form;
-use xcore::{MessageId, StreamId};
+use xcore::{XmipMessageId, XmipStreamId};
 
 const LIMIT: usize = 64;
 
@@ -41,7 +41,7 @@ fn encoded(record: &impl Form) -> Vec<u8> {
 #[test]
 fn the_writer_sees_a_complete_ordered_batch_once_even_after_a_lost_reply() {
     let (storage, _) = node();
-    let parent = MessageId::new(77);
+    let parent = XmipMessageId::new(77);
     let mut children = vec![publication(1..2), publication(2..3)];
     let mut ids = Vec::new();
     for (id, child) in (100_u128..).zip(&mut children) {
@@ -50,8 +50,8 @@ fn the_writer_sees_a_complete_ordered_batch_once_even_after_a_lost_reply() {
         storage
             .stage_record(
                 parent,
-                StreamChunk {
-                    stream: StreamId::new(id),
+                XmipStreamChunk {
+                    stream: XmipStreamId::new(id),
                     index: 0,
                     bytes: vec![42],
                 },
@@ -122,7 +122,7 @@ fn pages_never_consume_the_next_answer_or_replica_write() {
 #[test]
 fn a_missing_repeated_or_malformed_page_cannot_be_a_publication() {
     let wire = encoded(&Request::PublishBatch(
-        MessageId::new(9),
+        XmipMessageId::new(9),
         vec![publication(1..2)],
     ));
     let refuses = |bytes: &[u8]| assert!(receive::<Request>(&mut &bytes[..], LIMIT).is_err());

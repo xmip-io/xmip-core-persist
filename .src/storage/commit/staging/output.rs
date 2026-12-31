@@ -4,15 +4,15 @@
 //! trailing slot number, which can change when another entry is removed.
 use super::super::{CHUNK, Done, STREAM, Writer};
 use super::{Batch, IDLE, PUBLICATION, add, get, malformed, number, release};
-use crate::storage::{StreamChunk, StreamRecord, stream::chunk_key};
+use crate::storage::{XmipStreamChunk, XmipStreamRecord, stream::chunk_key};
 use crate::{Engine, PersistError};
 use codec::form::Form;
-use xcore::StreamId;
+use xcore::XmipStreamId;
 
 const SUFFIX: &[u8] = b"prepare-chunk";
 const INPUT: &[u8] = b"receive-input";
 
-fn input_key(stream: StreamId) -> Vec<u8> {
+fn input_key(stream: XmipStreamId) -> Vec<u8> {
     [stream.value().to_be_bytes().as_slice(), INPUT].concat()
 }
 
@@ -85,7 +85,7 @@ impl<R: Engine> Writer<R> {
                     let bytes = batch
                         .read(&self.store, STREAM, &id.value().to_be_bytes())?
                         .ok_or_else(|| malformed("missing refused Stream"))?;
-                    if StreamRecord::from_bytes(&bytes)?.digest != hash {
+                    if XmipStreamRecord::from_bytes(&bytes)?.digest != hash {
                         return Err(malformed("conflicting refused Stream"));
                     }
                 }
@@ -111,7 +111,7 @@ impl<R: Engine> Writer<R> {
     pub(in crate::storage::commit) fn commit_input(
         &self,
         batch: &mut Batch<'_>,
-        stream: StreamId,
+        stream: XmipStreamId,
         digest: [u8; 32],
     ) -> Result<(), PersistError> {
         let marker = input_key(stream);
@@ -119,7 +119,7 @@ impl<R: Engine> Writer<R> {
         let bytes = batch
             .read(&self.store, STREAM, &stream.value().to_be_bytes())?
             .ok_or_else(|| malformed("missing Receive Stream"))?;
-        let record = StreamRecord::from_bytes(&bytes)?;
+        let record = XmipStreamRecord::from_bytes(&bytes)?;
         if state.cleaning
             || record.digest != digest
             || record.chunks != state.chunks
@@ -133,8 +133,8 @@ impl<R: Engine> Writer<R> {
     pub(in crate::storage::commit) fn prepare_chunk(
         &self,
         batch: &mut Batch<'_>,
-        piece: &StreamChunk,
-        end: Option<StreamRecord>,
+        piece: &XmipStreamChunk,
+        end: Option<XmipStreamRecord>,
         receiving: bool,
     ) -> Result<Done, PersistError> {
         let id = piece.stream.value().to_be_bytes();
@@ -164,9 +164,9 @@ impl<R: Engine> Writer<R> {
         };
         if existing.is_none() || receiving {
             if let Some(saved) = batch.read(&self.store, STREAM, &id)? {
-                let prior = StreamRecord::from_bytes(&saved)?;
+                let prior = XmipStreamRecord::from_bytes(&saved)?;
                 if end.is_some_and(|record| {
-                    StreamRecord {
+                    XmipStreamRecord {
                         written_unix_nanos: prior.written_unix_nanos,
                         ..record
                     } == prior
@@ -252,7 +252,7 @@ impl<R: Engine> Writer<R> {
         let id = marker[..16]
             .try_into()
             .map_err(|_size| malformed("invalid preparation Stream"))?;
-        let stream = StreamId::new(u128::from_be_bytes(id));
+        let stream = XmipStreamId::new(u128::from_be_bytes(id));
         if marker.ends_with(INPUT) {
             batch.put(STREAM, id.to_vec(), None);
         } else if batch.read(&self.store, STREAM, &id)?.is_some() {

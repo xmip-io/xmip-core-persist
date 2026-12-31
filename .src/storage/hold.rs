@@ -33,7 +33,7 @@
 //! the administration database is found under the same.
 
 use codec::form::Form;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 use super::commit::{Batch, HELD, HELD_JOURNEY, PLACES};
 use super::queue::{self, Kinds};
@@ -47,7 +47,7 @@ mod form;
 pub struct Hold {
     /// The queue: the Subscription's identifier ([`named`]).
     pub queue: u128,
-    pub journey: JourneyId,
+    pub journey: XmipJourneyId,
     /// The holder's own words, kept as given.
     pub body: Vec<u8>,
 }
@@ -203,7 +203,7 @@ pub(crate) fn keep<R: Engine>(
 pub(crate) fn wait<R: Engine>(
     store: &EncryptedStore<R>,
     batch: &mut Batch<'_>,
-    (queue, journey): (u128, JourneyId),
+    (queue, journey): (u128, XmipJourneyId),
     due: i128,
 ) -> Result<(), PersistError> {
     let queue::Placed::At(sequence) = queue::placed(store, batch, KINDS, (queue, journey.value()))?
@@ -274,7 +274,7 @@ pub(crate) fn let_go_of<R: Engine>(
     store: &EncryptedStore<R>,
     batch: &mut Batch<'_>,
     queue: u128,
-    journey: JourneyId,
+    journey: XmipJourneyId,
 ) -> Result<(), PersistError> {
     match queue::placed(store, batch, KINDS, (queue, journey.value()))? {
         queue::Placed::At(sequence) => let_go(store, batch, queue, sequence),
@@ -290,7 +290,7 @@ pub(crate) fn to_the_end<R: Engine>(
     store: &EncryptedStore<R>,
     batch: &mut Batch<'_>,
     queue: u128,
-    journey: JourneyId,
+    journey: XmipJourneyId,
 ) -> Result<(), PersistError> {
     let queue::Placed::At(sequence) = queue::placed(store, batch, KINDS, (queue, journey.value()))?
     else {
@@ -329,7 +329,7 @@ pub(crate) fn read<R: Engine>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::{AuditFacts, JourneyFacts, MessageFacts};
+    use crate::storage::{AuditFacts, XmipJourneyFacts, XmipMessageFacts};
 
     #[test]
     fn a_name_is_its_version_five_uuid_the_same_every_time() {
@@ -351,9 +351,10 @@ mod tests {
     fn a_retry_moves_its_message_to_the_end_of_its_queue_keeping_what_was_kept() {
         use crate::fixture::Memory;
         use crate::storage::{
-            AuditEntry, Embedded, HandOn, JourneyRecord, MessageRecord, Publication, XmipStorage,
+            AuditEntry, Embedded, HandOn, Publication, XmipJourneyRecord, XmipMessageRecord,
+            XmipStorage,
         };
-        use xcore::{AuditId, MessageId};
+        use xcore::{AuditId, XmipMessageId};
 
         let keys = secret::Held::new(secret::fixture::Memory::default());
         let kek = secret::KekName::new("storage").expect("a name");
@@ -367,17 +368,17 @@ mod tests {
         .expect("open");
         let queue = 7;
         for id in 1..=3u128 {
-            let journey = JourneyId::new(id);
+            let journey = XmipJourneyId::new(id);
             node.publish(Publication {
-                message: MessageRecord {
-                    message: MessageId::new(id),
+                message: XmipMessageRecord {
+                    message: XmipMessageId::new(id),
                     body: Vec::new(),
-                    facts: MessageFacts::default(),
+                    facts: XmipMessageFacts::default(),
                 },
-                journeys: vec![JourneyRecord {
+                journeys: vec![XmipJourneyRecord {
                     journey,
                     body: b"waiting".to_vec(),
-                    facts: JourneyFacts::default(),
+                    facts: XmipJourneyFacts::default(),
                 }],
                 held: vec![Hold {
                     queue,
@@ -399,14 +400,14 @@ mod tests {
         }
         let holder = configure::fixture::test_cluster().node_scope(0);
         let lease = std::time::Duration::from_secs(30);
-        let first = JourneyId::new(1);
+        let first = XmipJourneyId::new(1);
         let claim = node.claim(first, &holder, 9, lease).expect("asked");
         let retried = HandOn {
             claim: claim.expect("claimed"),
-            result: JourneyRecord {
+            result: XmipJourneyRecord {
                 journey: first,
                 body: b"retried".to_vec(),
-                facts: JourneyFacts::default(),
+                facts: XmipJourneyFacts::default(),
             },
             messages: Vec::new(),
             next: Vec::new(),
@@ -439,7 +440,7 @@ mod tests {
                 sequence: 3,
                 hold: Hold {
                     queue: 9,
-                    journey: JourneyId::new(4),
+                    journey: XmipJourneyId::new(4),
                     body: b"facts".to_vec(),
                 },
                 held_unix_nanos: 6,

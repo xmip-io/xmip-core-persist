@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use debugger::{Breakpoint, Change, PausedJourney, Read, of_subscription};
+use debugger::{Breakpoint, Change, Read, XmipPausedJourney, of_subscription};
 use xcore::latency::Rounds;
 use xmip_core_persist::fixture::crowd::node;
 use xmip_core_persist::storage::{AdministrationStorage as _, Position, Watched};
@@ -26,10 +26,10 @@ fn a_wait_on_the_debugger_is_woken_within_a_millisecond_of_a_resume_asked() {
         ..Breakpoint::default()
     }));
     for journey in 1..=u128::from(ROUNDS) {
-        assert!(change(Change::Pause(PausedJourney {
+        assert!(change(Change::Pause(XmipPausedJourney {
             journey,
             breakpoint: 7,
-            ..PausedJourney::default()
+            ..XmipPausedJourney::default()
         })));
     }
     let standing = node.read_debugger(&Read::default()).expect("read");

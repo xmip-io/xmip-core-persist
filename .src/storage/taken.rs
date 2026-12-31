@@ -34,7 +34,7 @@ pub(super) fn take<S: XmipStorage + ?Sized>(
     storage: &S,
     queue: u128,
     at: u64,
-    requested: (xcore::JourneyId, &str, u128),
+    requested: (xcore::XmipJourneyId, &str, u128),
     lease: Duration,
     instance: Option<u128>,
 ) -> Result<Option<Box<Taken>>, PersistError> {

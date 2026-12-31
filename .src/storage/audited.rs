@@ -21,8 +21,8 @@
 //! **Each Stream is a row of its own** (the owner, 2026-10-09: *when the
 //! Xmip Core or its Providers use the Audit functionality the whole
 //! shebang goes to audit*): the keeper writes, in the record's own write, a
-//! [`KeptStream`] for each — the record's identifier, and the Stream's own
-//! record ([`super::StreamRecord`], the one home of its length, its chunks,
+//! [`XmipKeptStream`] for each — the record's identifier, and the Stream's own
+//! record ([`super::XmipStreamRecord`], the one home of its length, its chunks,
 //! its digest and when it was written) — which the `audit_stream` table
 //! lays out in columns, in the clear, found by the record and by the
 //! Stream. A read of a copy is held to its length and its digest
@@ -32,9 +32,9 @@ use codec::cursor::Cursor;
 use codec::field;
 use codec::form::Form;
 use codec::writer::ByteWriter;
-use xcore::{AuditId, StreamId};
+use xcore::{AuditId, XmipStreamId};
 
-use super::stream::StreamRecord;
+use super::stream::XmipStreamRecord;
 
 /// Where the audit database keeps the chunks of the Streams a
 /// kept audit record carries.
@@ -51,19 +51,19 @@ pub struct Audited {
     pub message: Vec<u8>,
     /// The Streams its Sections are over, in the order of its Sections,
     /// each once: those the audit keeper keeps beside the record.
-    pub streams: Vec<StreamId>,
+    pub streams: Vec<XmipStreamId>,
 }
 
 /// A Stream a kept audit record carries, as the keeper kept it: a row of
 /// the `audit_stream` table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct KeptStream {
+pub struct XmipKeptStream {
     pub audit: AuditId,
     /// The Stream's own record as the Ledger kept it.
-    pub stream: StreamRecord,
+    pub stream: XmipStreamRecord,
 }
 
-impl Form for KeptStream {
+impl Form for XmipKeptStream {
     fn write(&self, out: &mut Vec<u8>) {
         out.u128_be(self.audit.value());
         self.stream.write(out);
@@ -72,13 +72,13 @@ impl Form for KeptStream {
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         Ok(Self {
             audit: AuditId::new(cursor.u128_be()?),
-            stream: StreamRecord::read(cursor)?,
+            stream: XmipStreamRecord::read(cursor)?,
         })
     }
 }
 
 /// A kept Stream's key: the audit record's identifier and the Stream's.
-pub(crate) fn stream_key(audit: AuditId, stream: StreamId) -> Vec<u8> {
+pub(crate) fn stream_key(audit: AuditId, stream: XmipStreamId) -> Vec<u8> {
     [
         audit.value().to_be_bytes().as_slice(),
         &stream.value().to_be_bytes(),
@@ -98,7 +98,7 @@ impl Form for Audited {
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         let message = field::read_counted(cursor)?.to_vec();
         let streams = (0..cursor.how_many()?)
-            .map(|_| cursor.u128_be().map(StreamId::new))
+            .map(|_| cursor.u128_be().map(XmipStreamId::new))
             .collect::<Result<_, _>>()?;
         Ok(Self { message, streams })
     }
@@ -106,7 +106,7 @@ impl Form for Audited {
 
 /// A kept chunk's key: the audit record's identifier, the Stream's and
 /// the chunk's number.
-pub(crate) fn chunk_key(audit: AuditId, stream: StreamId, index: u32) -> Vec<u8> {
+pub(crate) fn chunk_key(audit: AuditId, stream: XmipStreamId, index: u32) -> Vec<u8> {
     [
         audit.value().to_be_bytes().as_slice(),
         &stream.value().to_be_bytes(),
@@ -123,22 +123,25 @@ mod tests {
     fn what_a_record_carries_comes_back_from_its_bytes_as_it_was() {
         let audited = Audited {
             message: b"the Message".to_vec(),
-            streams: vec![StreamId::new(4), StreamId::new(5)],
+            streams: vec![XmipStreamId::new(4), XmipStreamId::new(5)],
         };
         assert_eq!(
             Audited::from_bytes(&audited.bytes()).expect("read"),
             audited
         );
-        let kept = KeptStream {
+        let kept = XmipKeptStream {
             audit: AuditId::new(1),
-            stream: StreamRecord {
-                stream: StreamId::new(4),
+            stream: XmipStreamRecord {
+                stream: XmipStreamId::new(4),
                 length: 3,
                 chunks: 1,
                 digest: [2; super::super::DIGEST],
                 written_unix_nanos: 1,
             },
         };
-        assert_eq!(KeptStream::from_bytes(&kept.bytes()).expect("read"), kept);
+        assert_eq!(
+            XmipKeptStream::from_bytes(&kept.bytes()).expect("read"),
+            kept
+        );
     }
 }

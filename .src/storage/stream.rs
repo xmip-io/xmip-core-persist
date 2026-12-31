@@ -8,7 +8,7 @@
 //! SHA-256 of its bytes are its record's, and a reader holds what it reads
 //! to them. The Message keeps only which Stream it refers to. The digest is
 //! computed by the writer from the bytes as they pass once
-//! ([`StreamDigest`]), and an audit record of an act on a Message takes it
+//! ([`XmipStreamDigest`]), and an audit record of an act on a Message takes it
 //! from here when the audit keeper keeps the Stream's bytes beside it
 //! (ADR-0070).
 //!
@@ -34,10 +34,10 @@ use codec::CodecError;
 use codec::cursor::Cursor;
 use codec::form::Form;
 use codec::writer::ByteWriter;
-use xcore::{AuditId, StreamId};
+use xcore::{AuditId, XmipStreamId};
 
 use super::XmipStorage;
-use super::record::StreamChunk;
+use super::record::XmipStreamChunk;
 use crate::PersistError;
 use ended::unread;
 
@@ -48,21 +48,21 @@ pub const DIGEST: usize = 32;
 
 /// A Stream's own record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StreamRecord {
-    pub stream: StreamId,
+pub struct XmipStreamRecord {
+    pub stream: XmipStreamId,
     /// Its length, in bytes.
     pub length: u64,
     /// How many chunks it is kept in; an empty Stream is one empty chunk.
     pub chunks: u32,
     /// The SHA-256 of its bytes, as its writer computed it from them
-    /// passing once ([`StreamDigest`]).
+    /// passing once ([`XmipStreamDigest`]).
     pub digest: [u8; DIGEST],
     /// When Xmip Storage wrote it, in nanoseconds since the Unix epoch:
     /// Xmip Storage's to set.
     pub written_unix_nanos: u64,
 }
 
-impl Form for StreamRecord {
+impl Form for XmipStreamRecord {
     fn write(&self, out: &mut Vec<u8>) {
         out.u128_be(self.stream.value());
         out.u64_be(self.length);
@@ -73,7 +73,7 @@ impl Form for StreamRecord {
 
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         Ok(Self {
-            stream: StreamId::new(cursor.u128_be()?),
+            stream: XmipStreamId::new(cursor.u128_be()?),
             length: cursor.u64_be()?,
             chunks: cursor.u32_be()?,
             digest: read_digest(cursor)?,
@@ -83,7 +83,7 @@ impl Form for StreamRecord {
 }
 
 /// Where a Stream's chunk is kept: its Stream and its number in it.
-pub(crate) fn chunk_key(stream: StreamId, index: u32) -> Vec<u8> {
+pub(crate) fn chunk_key(stream: XmipStreamId, index: u32) -> Vec<u8> {
     [
         stream.value().to_be_bytes().as_slice(),
         &index.to_be_bytes(),
@@ -105,9 +105,9 @@ pub(crate) fn read_digest(cursor: &mut Cursor<'_>) -> codec::Result<[u8; DIGEST]
 /// record's copy is held to: the estate's one SHA-256 (`codec::digest`),
 /// named for what it digests here.
 #[derive(Clone, Debug, Default)]
-pub struct StreamDigest(codec::digest::Sha256);
+pub struct XmipStreamDigest(codec::digest::Sha256);
 
-impl StreamDigest {
+impl XmipStreamDigest {
     /// `bytes` taken in, after those before.
     pub fn update(&mut self, bytes: &[u8]) {
         self.0.update(bytes);
@@ -124,10 +124,10 @@ impl StreamDigest {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Chunked {
     /// The Ledger: the Stream's own chunks.
-    Ledger(StreamId),
+    Ledger(XmipStreamId),
     /// The copy of a Stream a kept audit record carries, and the digest the
     /// record says its bytes have.
-    Audit(AuditId, StreamId, [u8; DIGEST]),
+    Audit(AuditId, XmipStreamId, [u8; DIGEST]),
     /// A kept audit record's body, kept in chunks as a Stream is (ADR-0070,
     /// amendment 2026-10-10), and the digest the record says it has.
     AuditBody(AuditId, [u8; DIGEST]),
@@ -161,7 +161,7 @@ pub struct ChunkReader<'a> {
     /// How many bytes the chunks taken so far hold.
     read: u64,
     ended: bool,
-    digest: Option<StreamDigest>,
+    digest: Option<XmipStreamDigest>,
 }
 
 /// What it reads and how far it is — never the chunk it holds, which is the
@@ -213,7 +213,7 @@ impl ChunkReader<'static> {
     #[must_use]
     pub fn shared_from(
         storage: Arc<dyn XmipStorage>,
-        stream: StreamId,
+        stream: XmipStreamId,
         length: u64,
         (chunk, before): (u32, u64),
     ) -> Self {
@@ -241,7 +241,7 @@ impl<'a> ChunkReader<'a> {
             read: 0,
             ended: false,
             digest: matches!(from, Chunked::Audit(..) | Chunked::AuditBody(..))
-                .then(StreamDigest::default),
+                .then(XmipStreamDigest::default),
         }
     }
 
@@ -256,7 +256,7 @@ impl<'a> ChunkReader<'a> {
     pub fn audited(
         storage: &'a dyn XmipStorage,
         audit: AuditId,
-        stream: StreamId,
+        stream: XmipStreamId,
     ) -> Result<Option<Self>, PersistError> {
         let kept = storage.read_kept_audit_stream(audit, stream)?;
         Ok(kept.map(|kept| {
@@ -314,7 +314,7 @@ impl<'a> ChunkReader<'a> {
     }
 
     fn chunk(&self) -> Result<Option<Vec<u8>>, PersistError> {
-        let chunk = |chunk: Option<StreamChunk>| chunk.map(|chunk| chunk.bytes);
+        let chunk = |chunk: Option<XmipStreamChunk>| chunk.map(|chunk| chunk.bytes);
         let storage = self.storage.storage();
         match self.from {
             Chunked::Ledger(stream) => storage.read_chunk(stream, self.next).map(chunk),
@@ -368,22 +368,22 @@ mod tests {
 
     #[test]
     fn a_stream_s_record_comes_back_from_its_bytes_as_it_was() {
-        let record = StreamRecord {
-            stream: StreamId::new(9),
+        let record = XmipStreamRecord {
+            stream: XmipStreamId::new(9),
             length: 10_000,
             chunks: 3,
             digest: [7; DIGEST],
             written_unix_nanos: 42,
         };
         assert_eq!(
-            StreamRecord::from_bytes(&record.bytes()).expect("read"),
+            XmipStreamRecord::from_bytes(&record.bytes()).expect("read"),
             record
         );
     }
 
     #[test]
     fn the_digest_taken_a_chunk_at_a_time_is_the_sha_256_of_the_whole() {
-        let mut digest = StreamDigest::default();
+        let mut digest = XmipStreamDigest::default();
         digest.update(b"a");
         digest.update(b"bc");
         assert_eq!(

@@ -5,12 +5,12 @@
 
 use codec::form::Form;
 
-use super::audited::KeptStream;
+use super::audited::XmipKeptStream;
 use super::dead::Dead;
 use super::failed::Failed;
 use super::hold::Held;
 use super::kept_audit::KeptAudit;
-use super::record::{JourneyRecord, MessageRecord};
+use super::record::{XmipJourneyRecord, XmipMessageRecord};
 
 /// A value of a column: a time, a count, a flag, words, an identifier or
 /// bytes, each as it is.
@@ -65,7 +65,7 @@ fn id(id: Option<u128>) -> Option<Value> {
     id.map(Value::Id)
 }
 
-impl Columned for JourneyRecord {
+impl Columned for XmipJourneyRecord {
     fn id(&self) -> u128 {
         self.journey.value()
     }
@@ -101,7 +101,7 @@ impl Columned for JourneyRecord {
     }
 }
 
-impl Columned for MessageRecord {
+impl Columned for XmipMessageRecord {
     fn id(&self) -> u128 {
         self.message.value()
     }
@@ -239,7 +239,7 @@ impl Columned for KeptAudit {
     }
 }
 
-impl Columned for KeptStream {
+impl Columned for XmipKeptStream {
     /// The audit record that carries it: what the index by its Stream finds.
     fn id(&self) -> u128 {
         self.audit.value()

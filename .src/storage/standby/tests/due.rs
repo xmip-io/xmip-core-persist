@@ -11,7 +11,7 @@ use crate::storage::{DuePart, Failure, HandOn, Wait};
 /// cluster's first node and handed on as `how` leaves it.
 fn handed(client: &StorageClient, id: u128, how: impl FnOnce(&mut HandOn)) {
     let holder = configure::fixture::test_cluster().node_scope(0);
-    let claim = client.claim(JourneyId::new(id), &holder, id, LEASE);
+    let claim = client.claim(XmipJourneyId::new(id), &holder, id, LEASE);
     let mut handing = hand_on(claim.expect("asked").expect("claimed"));
     how(&mut handing);
     assert!(client.hand_on(handing).expect("handed on").0);

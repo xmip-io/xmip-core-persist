@@ -2,18 +2,18 @@
 //! the ordered sequence. Each later transaction advances the cursor together
 //! with its queue entries, audit and removal of the private row.
 use super::{Batch, Done, Op, PUBLICATION, Writer, malformed, private_child, staging};
-use crate::storage::{Publication, StreamChunk};
+use crate::storage::{Publication, XmipStreamChunk};
 use crate::{Engine, PersistError};
 use codec::form::Form;
-use xcore::MessageId;
+use xcore::XmipMessageId;
 
 const HEAD: &[u8] = b"out-head";
 const TAIL: &[u8] = b"out-tail";
 
-fn key(prefix: &[u8], parent: MessageId) -> Vec<u8> {
+fn key(prefix: &[u8], parent: XmipMessageId) -> Vec<u8> {
     [prefix, &parent.value().to_be_bytes()].concat()
 }
-fn row(parent: MessageId, index: u64) -> Vec<u8> {
+fn row(parent: XmipMessageId, index: u64) -> Vec<u8> {
     [key(b"row", parent), index.to_be_bytes().to_vec()].concat()
 }
 fn queue(index: u64) -> Vec<u8> {
@@ -37,7 +37,7 @@ impl<R: Engine> Writer<R> {
     pub(super) fn has_publication(
         &self,
         batch: &Batch<'_>,
-        parent: MessageId,
+        parent: XmipMessageId,
     ) -> Result<Done, PersistError> {
         let exists = |at: &[u8]| batch.inspect(&self.store, PUBLICATION, at, |_| ());
         Ok(Done::Yes(
@@ -57,10 +57,10 @@ impl<R: Engine> Writer<R> {
     pub(super) fn prepare(
         &self,
         batch: &mut Batch<'_>,
-        parent: MessageId,
+        parent: XmipMessageId,
         index: u64,
         child: &Publication,
-        chunk: &StreamChunk,
+        chunk: &XmipStreamChunk,
     ) -> Result<Done, PersistError> {
         let id = child.message.message;
         let stream = chunk.stream.value();
@@ -111,7 +111,7 @@ impl<R: Engine> Writer<R> {
     pub(super) fn seal(
         &self,
         batch: &mut Batch<'_>,
-        parent: MessageId,
+        parent: XmipMessageId,
         count: u64,
     ) -> Result<Done, PersistError> {
         let sealed = key(b"sealed", parent);
@@ -147,7 +147,7 @@ impl<R: Engine> Writer<R> {
     fn remove_plan(
         &self,
         batch: &mut Batch<'_>,
-        parent: MessageId,
+        parent: XmipMessageId,
         index: u64,
     ) -> Result<Publication, PersistError> {
         let slot = row(parent, index);
@@ -184,7 +184,7 @@ impl<R: Engine> Writer<R> {
     pub(super) fn cancel_prepared(
         &self,
         batch: &mut Batch<'_>,
-        parent: MessageId,
+        parent: XmipMessageId,
         marker: &[u8],
     ) -> Result<bool, PersistError> {
         let Some(id) = batch.read(&self.store, PUBLICATION, &owner(marker))? else {
@@ -211,7 +211,7 @@ impl<R: Engine> Writer<R> {
         &mut self,
         batch: &mut Batch<'_>,
         now: i128,
-        through: Option<MessageId>,
+        through: Option<XmipMessageId>,
     ) -> Result<Done, PersistError> {
         if let Some(target) = through
             && batch
@@ -224,7 +224,7 @@ impl<R: Engine> Writer<R> {
         let Some(raw) = batch.read(&self.store, PUBLICATION, &queue(head))? else {
             return Ok(Done::Yes(false));
         };
-        let parent = MessageId::new(u128::from_be_bytes(
+        let parent = XmipMessageId::new(u128::from_be_bytes(
             raw.try_into()
                 .map_err(|_size| malformed("invalid queued parent"))?,
         ));

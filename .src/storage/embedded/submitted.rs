@@ -10,6 +10,7 @@ use super::super::dead::Replayed;
 use super::super::durable::Durable;
 use super::super::record::{Claim, malformed};
 use super::Embedded;
+use crate::storage::ReceiveInput;
 use crate::{Engine, PersistError};
 
 impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
@@ -69,6 +70,30 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
         }
     }
 
+    /// What a receive that keeps its inputs was answered: whether more of
+    /// them wait.
+    pub(super) fn received(&self, input: ReceiveInput) -> Result<bool, PersistError> {
+        let done = if matches!(input, ReceiveInput::Retain(..)) {
+            self.committer.submit(Op::ReceiveInput(input))?
+        } else {
+            self.committer.ahead(Op::ReceiveInput(input))?.0
+        };
+        match done {
+            Done::Yes(more) => Ok(more),
+            _ => Err(malformed("missing Receive verdict")),
+        }
+    }
+
+    /// The claims a Publication's node holds, as [`Self::held_ahead`]; none
+    /// where its source was published before.
+    pub(super) fn sourced(&self, op: Op) -> Result<(Option<Vec<Claim>>, Durable), PersistError> {
+        match self.committer.ahead(op)? {
+            (Done::Claims(held), durable) => Ok((Some(held), durable)),
+            (Done::Written, durable) => Ok((None, durable)),
+            _ => Err(malformed("missing source receipt")),
+        }
+    }
+
     pub(super) fn yes(&self, op: Op) -> Result<bool, PersistError> {
         self.yes_kept(op).map(|(yes, _)| yes)
     }
@@ -107,7 +132,7 @@ mod tests {
     use std::time::Duration;
 
     use secret::{Held, KekName};
-    use xcore::JourneyId;
+    use xcore::XmipJourneyId;
 
     use crate::fixture::{Hooked, Hooks, Memory};
     use crate::storage::{Embedded, XmipStorage};
@@ -124,7 +149,7 @@ mod tests {
         (node.expect("opened"), hooks)
     }
 
-    const JOURNEY: JourneyId = JourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_00a1);
+    const JOURNEY: XmipJourneyId = XmipJourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_00a1);
     const LEASE: Duration = Duration::from_secs(30);
 
     fn holder() -> String {

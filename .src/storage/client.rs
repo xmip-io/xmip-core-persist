@@ -369,17 +369,17 @@ mod tests {
 
     use secret::{Held, KekName};
 
-    use crate::storage::{AuditFacts, JourneyFacts, MessageFacts};
+    use crate::storage::{AuditFacts, XmipJourneyFacts, XmipMessageFacts};
 
-    use xcore::{AuditId, JourneyId, MessageId, StreamId};
+    use xcore::{AuditId, XmipJourneyId, XmipMessageId, XmipStreamId};
 
     use super::*;
     use crate::fixture::Memory;
     use crate::storage::{
         AdministrationStorage, AuditEntry, Claim, DeadEntry, DeadQueue, Durable, Embedded,
-        FailedQueue, HandOn, Head, HeldQueue, Hold, JourneyRecord, MessageRecord, Publication,
-        Replay, Replayed, ScopePauseRecord, StorageServer, StreamChunk, SubscriptionStateRecord,
-        XmipStorage,
+        FailedQueue, HandOn, Head, HeldQueue, Hold, Publication, Replay, Replayed,
+        ScopePauseRecord, StorageServer, SubscriptionStateRecord, XmipJourneyRecord,
+        XmipMessageRecord, XmipStorage, XmipStreamChunk,
     };
 
     use crate::storage::authority::{Authority, nodes};
@@ -402,11 +402,11 @@ mod tests {
         StorageServer::start(Arc::clone(storage), listener, identity, &nodes()).expect("served")
     }
 
-    fn journey(body: &[u8]) -> JourneyRecord {
-        JourneyRecord {
-            journey: JourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_0011),
+    fn journey(body: &[u8]) -> XmipJourneyRecord {
+        XmipJourneyRecord {
+            journey: XmipJourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_0011),
             body: body.to_vec(),
-            facts: JourneyFacts::default(),
+            facts: XmipJourneyFacts::default(),
         }
     }
 
@@ -414,7 +414,7 @@ mod tests {
 
     #[test]
     fn a_prepared_stream_crosses_connections_and_only_its_last_chunk_completes_it() {
-        use crate::storage::{StreamDigest, StreamRecord};
+        use crate::storage::{XmipStreamDigest, XmipStreamRecord};
         let authority = Authority::new();
         let behind = storage();
         let server = serve(&behind, &authority.issue(&authority));
@@ -423,8 +423,8 @@ mod tests {
             StorageClient::new(&nodes, &authority.issue(&authority), TIMEOUT, PASS_OVER)
                 .expect("client")
         };
-        let stream = StreamId::new(700);
-        let chunk = |index, bytes: &[u8]| StreamChunk {
+        let stream = XmipStreamId::new(700);
+        let chunk = |index, bytes: &[u8]| XmipStreamChunk {
             stream,
             index,
             bytes: bytes.to_vec(),
@@ -434,9 +434,9 @@ mod tests {
             .expect("first");
         let client = connect();
         assert!(client.read_stream(stream).expect("unpublished").is_none());
-        let mut digest = StreamDigest::default();
+        let mut digest = XmipStreamDigest::default();
         digest.update(b"onetwo");
-        let record = StreamRecord {
+        let record = XmipStreamRecord {
             stream,
             length: 6,
             chunks: 2,
@@ -618,7 +618,7 @@ mod tests {
 
         fn publish_batch(
             &self,
-            parent: MessageId,
+            parent: XmipMessageId,
             children: Vec<Publication>,
         ) -> Result<(Vec<Claim>, Durable), PersistError> {
             let held = self.beneath.publish_batch(parent, children)?;
@@ -626,42 +626,52 @@ mod tests {
             Ok(held)
         }
 
-        fn write_chunk(&self, chunk: &StreamChunk) -> Result<(), PersistError> {
+        fn write_chunk(&self, chunk: &XmipStreamChunk) -> Result<(), PersistError> {
             self.beneath.write_chunk(chunk)
         }
 
-        fn read_chunk(&self, s: StreamId, i: u32) -> Result<Option<StreamChunk>, PersistError> {
+        fn read_chunk(
+            &self,
+            s: XmipStreamId,
+            i: u32,
+        ) -> Result<Option<XmipStreamChunk>, PersistError> {
             self.beneath.read_chunk(s, i)
         }
 
         fn write_stream(
             &self,
-            l: &StreamChunk,
-            s: &super::super::StreamRecord,
+            l: &XmipStreamChunk,
+            s: &super::super::XmipStreamRecord,
         ) -> Result<(), PersistError> {
             self.beneath.write_stream(l, s)
         }
 
         fn read_stream(
             &self,
-            s: StreamId,
-        ) -> Result<Option<super::super::StreamRecord>, PersistError> {
+            s: XmipStreamId,
+        ) -> Result<Option<super::super::XmipStreamRecord>, PersistError> {
             self.beneath.read_stream(s)
         }
 
-        fn write_message(&self, message: &MessageRecord) -> Result<(), PersistError> {
+        fn write_message(&self, message: &XmipMessageRecord) -> Result<(), PersistError> {
             self.beneath.write_message(message)
         }
 
-        fn read_message(&self, id: MessageId) -> Result<Option<MessageRecord>, PersistError> {
+        fn read_message(
+            &self,
+            id: XmipMessageId,
+        ) -> Result<Option<XmipMessageRecord>, PersistError> {
             self.beneath.read_message(id)
         }
 
-        fn write_journey(&self, journey: &JourneyRecord) -> Result<(), PersistError> {
+        fn write_journey(&self, journey: &XmipJourneyRecord) -> Result<(), PersistError> {
             self.beneath.write_journey(journey)
         }
 
-        fn read_journey(&self, id: JourneyId) -> Result<Option<JourneyRecord>, PersistError> {
+        fn read_journey(
+            &self,
+            id: XmipJourneyId,
+        ) -> Result<Option<XmipJourneyRecord>, PersistError> {
             self.beneath.read_journey(id)
         }
 
@@ -691,7 +701,7 @@ mod tests {
             self.beneath.read_due(q, p, f, m)
         }
 
-        fn read_dead_message(&self, q: u128, m: MessageId) -> Result<DeadEntry, PersistError> {
+        fn read_dead_message(&self, q: u128, m: XmipMessageId) -> Result<DeadEntry, PersistError> {
             self.beneath.read_dead_message(q, m)
         }
 
@@ -710,7 +720,7 @@ mod tests {
 
         fn claim(
             &self,
-            journey: JourneyId,
+            journey: XmipJourneyId,
             holder: &str,
             token: u128,
             lease: Duration,
@@ -802,15 +812,15 @@ mod tests {
         fn read_kept_audit_stream(
             &self,
             id: AuditId,
-            stream: StreamId,
-        ) -> Result<Option<super::super::StreamRecord>, PersistError> {
+            stream: XmipStreamId,
+        ) -> Result<Option<super::super::XmipStreamRecord>, PersistError> {
             self.beneath.read_kept_audit_stream(id, stream)
         }
 
         fn read_kept_audit_chunk(
             &self,
             id: AuditId,
-            stream: Option<StreamId>,
+            stream: Option<XmipStreamId>,
             index: u32,
         ) -> Result<Option<Vec<u8>>, PersistError> {
             self.beneath.read_kept_audit_chunk(id, stream, index)
@@ -928,7 +938,7 @@ mod tests {
             .expect("client");
         let children = vec![publication(1..2), publication(2..3)];
         let (_, durable) = client
-            .publish_batch(MessageId::new(9), children)
+            .publish_batch(XmipMessageId::new(9), children)
             .expect("retry through the other server");
         assert_eq!(durable.told(), Some(true));
         assert_eq!(behind.read_held(QUEUE, 0, 10).expect("held").count, 2);
@@ -975,10 +985,10 @@ mod tests {
         let client = StorageClient::new(&nodes, &authority.issue(&authority), TIMEOUT, PASS_OVER)
             .expect("client");
         let publication = Publication {
-            message: MessageRecord {
-                message: MessageId::new(1),
+            message: XmipMessageRecord {
+                message: XmipMessageId::new(1),
                 body: b"order".to_vec(),
-                facts: MessageFacts::default(),
+                facts: XmipMessageFacts::default(),
             },
             journeys: vec![journey(b"waiting")],
             held: vec![Hold {
@@ -1024,17 +1034,17 @@ mod tests {
     /// A Publication of the Message numbered `id`, its one Journey held in
     /// `queue`.
     fn held_in(queue: u128, id: u128) -> Publication {
-        let journey = JourneyId::new(id);
+        let journey = XmipJourneyId::new(id);
         Publication {
-            message: MessageRecord {
-                message: MessageId::new(id),
+            message: XmipMessageRecord {
+                message: XmipMessageId::new(id),
                 body: b"order".to_vec(),
-                facts: MessageFacts::default(),
+                facts: XmipMessageFacts::default(),
             },
-            journeys: vec![JourneyRecord {
+            journeys: vec![XmipJourneyRecord {
                 journey,
                 body: b"waiting".to_vec(),
-                facts: JourneyFacts::default(),
+                facts: XmipJourneyFacts::default(),
             }],
             held: vec![Hold {
                 queue,

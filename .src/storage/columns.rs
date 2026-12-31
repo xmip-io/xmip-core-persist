@@ -346,34 +346,34 @@ mod tests {
     use crate::fixture::Memory;
     use crate::storage::operator_state::tests::paused;
     use crate::storage::{
-        Ask, AuditFacts, CrossingRecord, Dead, DeadMessage, Embedded, Failed, Held, Hold,
-        JourneyFacts, JourneyRecord, KeptAudit, KeptStream, MemberRecord, MessageFacts,
-        MessageRecord, Publication, Query, Span, XmipStorage,
+        Ask, AuditFacts, CrossingRecord, Dead, Embedded, Failed, Held, Hold, KeptAudit,
+        MemberRecord, Publication, Query, Span, XmipDeadMessage, XmipJourneyFacts,
+        XmipJourneyRecord, XmipKeptStream, XmipMessageFacts, XmipMessageRecord, XmipStorage,
     };
     use secret::KekName;
     use std::assert_matches;
     use std::sync::Arc;
     use std::time::Duration;
     use xcore::clock::Stepped;
-    use xcore::{AuditId, Clock, JourneyId, MessageId};
+    use xcore::{AuditId, Clock, XmipJourneyId, XmipMessageId};
 
     /// A record of each searchable table, as a row.
     fn rows() -> Vec<(&'static str, Row)> {
-        let journey = JourneyRecord {
-            journey: JourneyId::new(1),
+        let journey = XmipJourneyRecord {
+            journey: XmipJourneyId::new(1),
             body: Vec::new(),
-            facts: JourneyFacts::default(),
+            facts: XmipJourneyFacts::default(),
         };
-        let message = MessageRecord {
-            message: MessageId::new(2),
+        let message = XmipMessageRecord {
+            message: XmipMessageId::new(2),
             body: Vec::new(),
-            facts: MessageFacts::default(),
+            facts: XmipMessageFacts::default(),
         };
         let held = Held {
             sequence: 0,
             hold: Hold {
                 queue: 3,
-                journey: JourneyId::new(1),
+                journey: XmipJourneyId::new(1),
                 body: Vec::new(),
             },
             held_unix_nanos: 0,
@@ -382,12 +382,12 @@ mod tests {
         };
         let dead = Dead {
             sequence: 0,
-            message: DeadMessage::default(),
+            message: XmipDeadMessage::default(),
         };
         let failed = Failed {
             queue: 3,
             sequence: 0,
-            journey: JourneyId::new(1),
+            journey: XmipJourneyId::new(1),
             place: 0,
             reason: "refused".to_string(),
             failed_unix_nanos: 0,
@@ -397,10 +397,10 @@ mod tests {
             streams: Vec::new(),
             facts: AuditFacts::default(),
         };
-        let kept_stream = KeptStream {
+        let kept_stream = XmipKeptStream {
             audit: AuditId::new(4),
-            stream: crate::storage::StreamRecord {
-                stream: xcore::StreamId::new(6),
+            stream: crate::storage::XmipStreamRecord {
+                stream: xcore::XmipStreamId::new(6),
                 length: 0,
                 chunks: 1,
                 digest: [0; crate::storage::DIGEST],
@@ -558,16 +558,16 @@ mod tests {
 
     /// The Journey `id + 100` of the Message `id`, bound for `port` in
     /// `state`.
-    fn journey(id: u128, port: &str, state: &str) -> JourneyRecord {
-        JourneyRecord {
-            journey: JourneyId::new(id + 100),
+    fn journey(id: u128, port: &str, state: &str) -> XmipJourneyRecord {
+        XmipJourneyRecord {
+            journey: XmipJourneyId::new(id + 100),
             body: b"to send".to_vec(),
-            facts: JourneyFacts {
+            facts: XmipJourneyFacts {
                 state: state.to_string(),
                 send_port: Some(port.to_string()),
                 previous_journey: Some(8),
                 message: Some(id),
-                ..JourneyFacts::default()
+                ..XmipJourneyFacts::default()
             },
         }
     }
@@ -577,20 +577,20 @@ mod tests {
     /// Message two.
     fn published(id: u128, party: &str, port: &str, state: &str) -> Publication {
         Publication {
-            message: MessageRecord {
-                message: MessageId::new(id),
+            message: XmipMessageRecord {
+                message: XmipMessageId::new(id),
                 body: b"order".to_vec(),
-                facts: MessageFacts {
+                facts: XmipMessageFacts {
                     party: Some(party.to_string()),
                     contract: Some("Order".to_string()),
                     previous_message: Some(7),
-                    ..MessageFacts::default()
+                    ..XmipMessageFacts::default()
                 },
             },
             journeys: vec![journey(id, port, state)],
             held: vec![Hold {
                 queue: 9,
-                journey: JourneyId::new(id + 100),
+                journey: XmipJourneyId::new(id + 100),
                 body: Vec::new(),
             }],
             dead: None,
@@ -689,7 +689,7 @@ mod tests {
         let mut moved = find(&node, billing("Completed"));
         moved.sort_unstable();
         assert_eq!(moved, [101, 103]);
-        let facts = node.read_journey(JourneyId::new(101)).expect("read");
+        let facts = node.read_journey(XmipJourneyId::new(101)).expect("read");
         let facts = facts.expect("there").facts;
         let times = (facts.created_unix_nanos, facts.updated_unix_nanos);
         assert_eq!(times, (10, 30), "created kept, updated now");
@@ -769,7 +769,7 @@ mod tests {
             sequence: 4,
             hold: Hold {
                 queue: 9,
-                journey: JourneyId::new(101),
+                journey: XmipJourneyId::new(101),
                 body: b"facts".to_vec(),
             },
             held_unix_nanos: 0,
@@ -815,13 +815,13 @@ mod tests {
         let mut unmatched = published(4, "partner-x", "Billing", "Active");
         unmatched.journeys.clear();
         unmatched.held.clear();
-        unmatched.dead = Some(DeadMessage {
+        unmatched.dead = Some(XmipDeadMessage {
             queue: 11,
-            message: MessageId::new(4),
+            message: XmipMessageId::new(4),
             received_unix_nanos: 40,
             node: "a node".to_string(),
             location: "OrdersIn".to_string(),
-            ..DeadMessage::default()
+            ..XmipDeadMessage::default()
         });
         node.publish(unmatched).expect("published");
         let dead = |queued| Ask::DeadMessages { queue: 11, queued };

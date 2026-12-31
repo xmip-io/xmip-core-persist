@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::time::Duration;
 
 use secret::{Held, KekName};
-use xcore::{Clock, JourneyId, SystemClock};
+use xcore::{Clock, SystemClock, XmipJourneyId};
 
 use super::{Committer, Done, Op};
 use crate::fixture::{Hooked, Hooks, Memory};
@@ -52,19 +52,19 @@ fn receipt(source: [u8; 32]) -> crate::storage::Receipt {
 
 #[test]
 fn a_new_writer_reclaims_a_private_stream_after_its_worker_disappears() {
-    use crate::storage::StreamChunk;
-    use xcore::{MessageId, StreamId, clock::Stepped};
+    use crate::storage::XmipStreamChunk;
+    use xcore::{XmipMessageId, XmipStreamId, clock::Stepped};
     let (memory, hooks, keys) = (Arc::default(), Arc::default(), keys());
     let clock = Arc::new(Stepped::at(1_000));
-    let parent = MessageId::new(77);
-    let stream = StreamId::new(123);
+    let parent = XmipMessageId::new(77);
+    let stream = XmipStreamId::new(123);
     let key = stream.value().to_be_bytes();
     {
         let (before, _) = writer_at(&memory, &hooks, &keys, Arc::clone(&clock) as Arc<dyn Clock>);
         before
             .submit(Op::StageRecord(
                 parent,
-                StreamChunk {
+                XmipStreamChunk {
                     stream,
                     index: 0,
                     bytes: vec![42],
@@ -89,7 +89,7 @@ fn a_new_writer_reclaims_a_private_stream_after_its_worker_disappears() {
 fn claim(number: u128, token: u128) -> Op {
     Op::Claim {
         claim: Claim {
-            journey: JourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_0000 + number),
+            journey: XmipJourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_0000 + number),
             holder: configure::fixture::test_cluster().node_scope(0),
             token,
             until_unix_nanos: 0,
@@ -162,7 +162,7 @@ fn racing_receivers_publish_a_record_only_once() {
                 let committer = &committer;
                 scope.spawn(move || {
                     let mut publication = crate::fixture::crowd::publication(1..2);
-                    publication.message.message = xcore::MessageId::new(id);
+                    publication.message.message = xcore::XmipMessageId::new(id);
                     let op = Op::PublishSource(
                         Some(receipt([9; 32])),
                         [1; 32],
@@ -191,7 +191,7 @@ fn source_receipts_survive_reopen_and_distinguish_retries_from_conflicts() {
     let (memory, hooks, keys) = (Arc::default(), Arc::default(), keys());
     let ask = |id, hash| {
         let mut publication = crate::fixture::crowd::publication(1..2);
-        publication.message.message = xcore::MessageId::new(id);
+        publication.message.message = xcore::XmipMessageId::new(id);
         Op::PublishSource(
             Some(receipt([9; 32])),
             [hash; 32],
@@ -275,7 +275,12 @@ fn witness_reopens_count_the_last_durable_term_from_each_new_clock() {
     let (memory, hooks, keys) = (Arc::default(), Arc::default(), keys());
     let clock = Arc::new(Stepped::at(1_000));
     let open = || writer_at(&memory, &hooks, &keys, Arc::clone(&clock) as Arc<dyn Clock>).0;
-    let ask = |token| Op::Reserve(Claim::asked(JourneyId::new(17), "storage/42", token), 30);
+    let ask = |token| {
+        Op::Reserve(
+            Claim::asked(XmipJourneyId::new(17), "storage/42", token),
+            30,
+        )
+    };
     let writer = open();
     let Done::Claim(Granted(first)) = writer.submit(ask(1)).expect("grant") else {
         panic!("no grant");
@@ -319,7 +324,7 @@ fn a_legacy_witness_deadline_alone_cannot_establish_safe_expiry() {
     use xcore::clock::Stepped;
     let (memory, hooks, keys) = (Arc::default(), Arc::default(), keys());
     let clock = Arc::new(Stepped::at(1_000));
-    let journey = JourneyId::new(17);
+    let journey = XmipJourneyId::new(17);
     let (writer, _) = writer_at(&memory, &hooks, &keys, Arc::clone(&clock) as Arc<dyn Clock>);
     writer
         .submit(Op::Claim {

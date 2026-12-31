@@ -3,7 +3,7 @@
 //! in the same writer decision. Parent activity protects even the first child of a long batch.
 use super::{Batch, PUBLICATION, malformed};
 use crate::{EncryptedStore, Engine, PersistError};
-use xcore::MessageId;
+use xcore::XmipMessageId;
 
 mod output;
 
@@ -79,7 +79,7 @@ fn stamp(batch: &mut Batch<'_>, key: Vec<u8>, time: u64, n: u64) {
 pub(super) fn renew<R: Engine>(
     store: &EncryptedStore<R>,
     batch: &mut Batch<'_>,
-    parent: MessageId,
+    parent: XmipMessageId,
 ) -> Result<super::Done, PersistError> {
     let key = lease(&parent.value().to_be_bytes());
     let (_, n) = activity(store, batch, &key)?;
@@ -177,10 +177,10 @@ impl<R: Engine> super::Writer<R> {
     pub(super) fn reindex_child(
         &self,
         batch: &mut Batch<'_>,
-        parent: MessageId,
-        stream: xcore::StreamId,
+        parent: XmipMessageId,
+        stream: xcore::XmipStreamId,
     ) -> Result<(), PersistError> {
-        use crate::storage::{StreamDigest, StreamRecord};
+        use crate::storage::{XmipStreamDigest, XmipStreamRecord};
         use codec::form::Form;
         let marker = super::debatch::private(parent, stream.value());
         let Some(digest) = batch.read(&self.store, PUBLICATION, &marker)? else {
@@ -197,17 +197,17 @@ impl<R: Engine> super::Writer<R> {
         let record = batch
             .read(&self.store, super::STREAM, &stream.value().to_be_bytes())?
             .ok_or_else(|| malformed("missing private child"))?;
-        let record = StreamRecord::from_bytes(&record)?;
+        let record = XmipStreamRecord::from_bytes(&record)?;
         if record.stream != stream || record.chunks != 1 || digest != record.digest {
             return Err(malformed("inconsistent private child"));
         }
         let key = crate::storage::stream::chunk_key(stream, 0);
         let valid = batch.inspect(&self.store, super::CHUNK, &key, |stored| {
-            use crate::storage::StreamChunk;
-            let Ok(chunk) = StreamChunk::from_bytes(stored) else {
+            use crate::storage::XmipStreamChunk;
+            let Ok(chunk) = XmipStreamChunk::from_bytes(stored) else {
                 return false;
             };
-            let mut actual = StreamDigest::default();
+            let mut actual = XmipStreamDigest::default();
             actual.update(&chunk.bytes);
             chunk.stream == stream
                 && chunk.index == 0
@@ -263,8 +263,8 @@ impl<R: Engine> super::Writer<R> {
                 };
                 if self.discard_record(
                     batch,
-                    MessageId::new(id(&pair[..16])?),
-                    xcore::StreamId::new(id(&pair[16..])?),
+                    XmipMessageId::new(id(&pair[..16])?),
+                    xcore::XmipStreamId::new(id(&pair[16..])?),
                 )? {
                     size -= 1;
                     continue;

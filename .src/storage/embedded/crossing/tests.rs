@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use secret::{Held, KekName};
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 use super::*;
 use crate::fixture::crowd::{Node, node};
@@ -193,7 +193,7 @@ fn a_crossing_is_readable_at_once_and_durable_with_the_next_durable_write() {
 
     // A claim is a durable write of the same database: its sync is the
     // crossing's too.
-    let journey = JourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_00c1);
+    let journey = XmipJourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_00c1);
     let holder = configure::fixture::test_cluster().node_scope(0);
     let lease = Duration::from_secs(30);
     storage.claim(journey, &holder, 7, lease).expect("claimed");

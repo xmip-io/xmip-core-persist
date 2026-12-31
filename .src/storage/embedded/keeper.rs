@@ -20,12 +20,12 @@ use std::io::Read as _;
 use xcore::lock::Locked;
 
 use codec::form::Form;
-use xcore::{AuditId, StreamId};
+use xcore::{AuditId, XmipStreamId};
 
 use super::super::ChunkReader;
 use super::super::audit_entry::{AuditBody, AuditEntry};
 use super::super::audited::{
-    KEPT_AUDIT_STREAM, KEPT_AUDIT_STREAMS, KeptStream, chunk_key as kept_chunk_key, stream_key,
+    KEPT_AUDIT_STREAM, KEPT_AUDIT_STREAMS, XmipKeptStream, chunk_key as kept_chunk_key, stream_key,
 };
 use super::super::chain::{Heads, carried_streams};
 use super::super::columns::KEPT_AUDIT;
@@ -33,8 +33,8 @@ use super::super::commit::{AUDIT, CHUNK, KEPT, NEXT, Op, STREAM, sequence};
 use super::super::facts::AuditFacts;
 use super::super::kept_audit::{KEPT_AUDIT_BODY, KeptAudit, body_key};
 use super::super::query::{Ask, Query, Span};
-use super::super::record::{StreamChunk, malformed};
-use super::super::stream::{StreamDigest, StreamRecord};
+use super::super::record::{XmipStreamChunk, malformed};
+use super::super::stream::{XmipStreamDigest, XmipStreamRecord};
 use super::{Embedded, XmipStorage};
 use crate::storage::stream::chunk_key;
 use crate::{Engine, PersistError, RecordChange};
@@ -197,7 +197,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
         page.heads.link(&self.audit, &mut kept, &streams)?;
         for stream in streams {
             let key = stream_key(entry.id, stream.stream);
-            let row = KeptStream {
+            let row = XmipKeptStream {
                 audit: entry.id,
                 stream,
             };
@@ -233,7 +233,11 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
 
     /// The record of the Stream `stream` the audit record `id` carries, as
     /// Xmip Storage holds it.
-    fn stream_carried(&self, id: AuditId, stream: StreamId) -> Result<StreamRecord, PersistError> {
+    fn stream_carried(
+        &self,
+        id: AuditId,
+        stream: XmipStreamId,
+    ) -> Result<XmipStreamRecord, PersistError> {
         self.read(STREAM, &stream.value().to_be_bytes())?
             .ok_or_else(|| missing(id, stream, "no record of it"))
     }
@@ -244,11 +248,11 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
         &self,
         page: &mut Page,
         id: AuditId,
-        record: &StreamRecord,
+        record: &XmipStreamRecord,
     ) -> Result<(), PersistError> {
         let stream = record.stream;
         for index in 0..record.chunks {
-            let chunk: StreamChunk = self
+            let chunk: XmipStreamChunk = self
                 .read(CHUNK, &chunk_key(stream, index))?
                 .ok_or_else(|| missing(id, stream, &format!("no chunk {index} of it")))?;
             let key = kept_chunk_key(id, stream, index);
@@ -268,7 +272,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
         facts: &mut AuditFacts,
     ) -> Result<(), PersistError> {
         let body = entry.body_bytes();
-        let mut digest = StreamDigest::default();
+        let mut digest = XmipStreamDigest::default();
         let mut index = 0;
         for piece in body.chunks(chunk.max(1)) {
             digest.update(piece);
@@ -297,7 +301,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
     pub(super) fn kept_beside(
         &self,
         id: AuditId,
-        stream: Option<StreamId>,
+        stream: Option<XmipStreamId>,
         index: u32,
     ) -> Result<Option<Vec<u8>>, PersistError> {
         match stream {
@@ -315,11 +319,11 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
     pub(super) fn kept_stream(
         &self,
         id: AuditId,
-        stream: StreamId,
-    ) -> Result<Option<StreamRecord>, PersistError> {
+        stream: XmipStreamId,
+    ) -> Result<Option<XmipStreamRecord>, PersistError> {
         self.audit
             .get(KEPT_AUDIT_STREAMS, &stream_key(id, stream))?
-            .map(|bytes| KeptStream::from_bytes(&bytes).map(|kept| kept.stream))
+            .map(|bytes| XmipKeptStream::from_bytes(&bytes).map(|kept| kept.stream))
             .transpose()
             .map_err(PersistError::from)
     }
@@ -328,18 +332,18 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
     fn kept_chunk(
         &self,
         id: AuditId,
-        stream: StreamId,
+        stream: XmipStreamId,
         index: u32,
-    ) -> Result<Option<StreamChunk>, PersistError> {
+    ) -> Result<Option<XmipStreamChunk>, PersistError> {
         self.audit
             .get(KEPT_AUDIT_STREAM, &kept_chunk_key(id, stream, index))?
-            .map(|bytes| StreamChunk::from_bytes(&bytes))
+            .map(|bytes| XmipStreamChunk::from_bytes(&bytes))
             .transpose()
             .map_err(PersistError::from)
     }
 }
 
-fn missing(id: AuditId, stream: StreamId, what: &str) -> PersistError {
+fn missing(id: AuditId, stream: XmipStreamId, what: &str) -> PersistError {
     malformed(format!(
         "the audit record {id} carries the Stream {stream}, and the Ledger holds {what}"
     ))
@@ -351,11 +355,13 @@ mod tests {
     use std::sync::Arc;
 
     use secret::{Held, KekName};
-    use xcore::{AuditId, StreamId};
+    use xcore::{AuditId, XmipStreamId};
 
     use super::*;
     use crate::fixture::Memory;
-    use crate::storage::{Ask, AuditFacts, Audited, ChunkReader, Query, StreamDigest, XmipStorage};
+    use crate::storage::{
+        Ask, AuditFacts, Audited, ChunkReader, Query, XmipStorage, XmipStreamDigest,
+    };
     use crate::{EncryptedStore, storage::Embedded as Node};
 
     fn node() -> Node<Memory, Memory> {
@@ -372,13 +378,13 @@ mod tests {
 
     /// `content` written as the Stream `stream` in chunks of `chunk` bytes,
     /// its record with them, as a writer writes one.
-    fn written(node: &Node<Memory, Memory>, stream: StreamId, content: &[u8], chunk: usize) {
+    fn written(node: &Node<Memory, Memory>, stream: XmipStreamId, content: &[u8], chunk: usize) {
         let pieces: Vec<&[u8]> = content.chunks(chunk).collect();
-        let mut digest = StreamDigest::default();
+        let mut digest = XmipStreamDigest::default();
         let last = u32::try_from(pieces.len() - 1).expect("chunks");
         for (index, bytes) in (0..).zip(&pieces) {
             digest.update(bytes);
-            let piece = StreamChunk {
+            let piece = XmipStreamChunk {
                 stream,
                 index,
                 bytes: bytes.to_vec(),
@@ -387,7 +393,7 @@ mod tests {
                 node.write_chunk(&piece).expect("chunk");
                 continue;
             }
-            let record = StreamRecord {
+            let record = XmipStreamRecord {
                 stream,
                 length: content.len() as u64,
                 chunks: last + 1,
@@ -401,7 +407,7 @@ mod tests {
     fn carrying(streams: &[u128]) -> Audited {
         Audited {
             message: b"the Message, in its one form".to_vec(),
-            streams: streams.iter().map(|id| StreamId::new(*id)).collect(),
+            streams: streams.iter().map(|id| XmipStreamId::new(*id)).collect(),
         }
     }
 
@@ -426,7 +432,7 @@ mod tests {
 
     fn verified(node: &Node<Memory, Memory>, entry: &AuditEntry, stream: u128) -> Vec<u8> {
         let mut read = Vec::new();
-        ChunkReader::audited(node, entry.id, StreamId::new(stream))
+        ChunkReader::audited(node, entry.id, XmipStreamId::new(stream))
             .expect("read")
             .expect("it carries it")
             .read_to_end(&mut read)
@@ -438,8 +444,8 @@ mod tests {
     fn a_kept_record_carries_its_message_and_every_stream_in_chunks_of_their_own() {
         let node = node();
         let (first, second) = (content(10_000, 0), content(5_000, 7));
-        written(&node, StreamId::new(7), &first, 4096);
-        written(&node, StreamId::new(8), &second, 4096);
+        written(&node, XmipStreamId::new(7), &first, 4096);
+        written(&node, XmipStreamId::new(8), &second, 4096);
         // Two Sections over the first Stream, one over the second.
         let kept = kept(&node, 1, Some(carrying(&[7, 8, 7])));
 
@@ -453,14 +459,14 @@ mod tests {
         let found = node.query(&carrying).expect("asked");
         assert_eq!(found, [kept.id.value()], "a shared Stream kept once");
         for (stream, bytes) in [(7, &first), (8, &second)] {
-            let ledger = node.read_stream(StreamId::new(stream)).expect("read");
-            let row = node.read_kept_audit_stream(kept.id, StreamId::new(stream));
+            let ledger = node.read_stream(XmipStreamId::new(stream)).expect("read");
+            let row = node.read_kept_audit_stream(kept.id, XmipStreamId::new(stream));
             assert_eq!(row.expect("read"), ledger, "its own row, in the clear");
             assert_eq!(verified(&node, &kept, stream), *bytes);
         }
-        let third = node.read_kept_audit_chunk(kept.id, Some(StreamId::new(7)), 2);
+        let third = node.read_kept_audit_chunk(kept.id, Some(XmipStreamId::new(7)), 2);
         assert_eq!(third.expect("read").expect("there"), first[8192..]);
-        let past = node.read_kept_audit_chunk(kept.id, Some(StreamId::new(8)), 2);
+        let past = node.read_kept_audit_chunk(kept.id, Some(XmipStreamId::new(8)), 2);
         assert_eq!(past.expect("read"), None);
     }
 
@@ -468,13 +474,13 @@ mod tests {
     fn a_large_stream_is_kept_and_read_a_chunk_at_a_time() {
         let node = node();
         let bytes = content(64_240 * 40 + 17, 0);
-        written(&node, StreamId::new(8), &bytes, 64_240);
+        written(&node, XmipStreamId::new(8), &bytes, 64_240);
         let kept = kept(&node, 2, Some(carrying(&[8])));
 
-        let reader = ChunkReader::audited(&node, kept.id, StreamId::new(8)).expect("read");
+        let reader = ChunkReader::audited(&node, kept.id, XmipStreamId::new(8)).expect("read");
         let mut reader = reader.expect("carried");
         let mut buffer = vec![0; 8192];
-        let mut digest = StreamDigest::default();
+        let mut digest = XmipStreamDigest::default();
         let mut length = 0;
         loop {
             let taken = reader.read(&mut buffer).expect("verified");
@@ -485,19 +491,19 @@ mod tests {
             length += taken;
         }
         assert_eq!(length, bytes.len());
-        let row = node.read_kept_audit_stream(kept.id, StreamId::new(8));
+        let row = node.read_kept_audit_stream(kept.id, XmipStreamId::new(8));
         let row = row.expect("read").expect("its row");
         assert_eq!(digest.finish(), row.digest);
-        let last = node.read_kept_audit_chunk(kept.id, Some(StreamId::new(8)), 40);
+        let last = node.read_kept_audit_chunk(kept.id, Some(XmipStreamId::new(8)), 40);
         assert!(last.expect("read").is_some(), "41 chunks of their own");
     }
 
     #[test]
     fn a_changed_byte_in_a_kept_copy_is_refused_on_read_in_words() {
         let node = node();
-        written(&node, StreamId::new(9), &content(9_000, 0), 4096);
+        written(&node, XmipStreamId::new(9), &content(9_000, 0), 4096);
         let kept = kept(&node, 3, Some(carrying(&[9])));
-        let (id, stream) = (kept.id, StreamId::new(9));
+        let (id, stream) = (kept.id, XmipStreamId::new(9));
         let changed = node.kept_chunk(id, stream, 1).expect("read");
         let mut changed = changed.expect("a second chunk");
         changed.bytes[0] ^= 1;
@@ -522,7 +528,7 @@ mod tests {
         let node = node();
         let kept = kept(&node, 4, None);
         assert_eq!(kept.audited, None);
-        let reader = ChunkReader::audited(&node, kept.id, StreamId::new(1)).expect("read");
+        let reader = ChunkReader::audited(&node, kept.id, XmipStreamId::new(1)).expect("read");
         assert!(reader.is_none());
     }
 

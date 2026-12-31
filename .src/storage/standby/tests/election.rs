@@ -48,7 +48,7 @@ fn a_standby_waits_for_the_returning_writer_and_copies_its_recovered_ledger() {
     let client = client(&listed, &authority);
     // Publish before the failure. Once the standby has caught up, it must
     // recover both the children and the parent's original ordered decision.
-    let parent = xcore::MessageId::new(900);
+    let parent = xcore::XmipMessageId::new(900);
     let parts = vec![
         crate::fixture::crowd::publication(701..702),
         crate::fixture::crowd::publication(601..602),

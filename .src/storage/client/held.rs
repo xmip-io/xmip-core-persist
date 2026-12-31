@@ -78,7 +78,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use xcore::JourneyId;
+    use xcore::XmipJourneyId;
 
     use super::super::ahead::tests::served;
     use crate::fixture::crowd::{LEASE, QUEUE, hand_on, publication};
@@ -99,7 +99,7 @@ mod tests {
         let (server, client, _) = served(Duration::from_secs(10));
         client.publish(publication(1..4)).expect("published");
         let holder = configure::fixture::test_cluster().node_scope(0);
-        let claim = client.claim(JourneyId::new(1), &holder, 1, LEASE);
+        let claim = client.claim(XmipJourneyId::new(1), &holder, 1, LEASE);
         let mut first = hand_on(claim.expect("asked").expect("claimed"));
         first.leaves = vec![QUEUE];
         let mut anothers = first.clone();
@@ -113,7 +113,7 @@ mod tests {
         let held: Vec<_> = heads[0].held.held.iter().map(|h| h.hold.journey).collect();
         assert_eq!(
             held,
-            [JourneyId::new(2), JourneyId::new(3)],
+            [XmipJourneyId::new(2), XmipJourneyId::new(3)],
             "as it left it"
         );
         assert_eq!((heads.len(), heads[1].held.count), (2, 0));
@@ -127,7 +127,7 @@ mod tests {
         let client = Arc::new(client);
         client.publish(publication(1..3)).expect("published");
         let holder = configure::fixture::test_cluster().node_scope(0);
-        let claim = client.claim(JourneyId::new(1), &holder, 1, LEASE);
+        let claim = client.claim(XmipJourneyId::new(1), &holder, 1, LEASE);
         let mut first = hand_on(claim.expect("asked").expect("claimed"));
         first.leaves = vec![QUEUE];
         hooks.hold_syncs();
@@ -140,7 +140,7 @@ mod tests {
         while client.read_held(QUEUE, 0, 1).expect("readable").held[0]
             .hold
             .journey
-            != JourneyId::new(2)
+            != XmipJourneyId::new(2)
         {
             assert!(Instant::now() < deadline, "the hand-on readable");
             std::thread::yield_now();
@@ -161,7 +161,11 @@ mod tests {
         hooks.release_syncs();
         let heads = reading.join().expect("joined").expect("read");
         let head = &heads[0];
-        assert_eq!(head.held.held[0].hold.journey, JourneyId::new(2), "moved");
+        assert_eq!(
+            head.held.held[0].hold.journey,
+            XmipJourneyId::new(2),
+            "moved"
+        );
         assert!(head.moving.is_none(), "durable once answered");
         if batch {
             assert_eq!(heads.len(), 3);

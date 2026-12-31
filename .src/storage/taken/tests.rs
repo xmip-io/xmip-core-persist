@@ -5,7 +5,7 @@ use crate::storage::standby::{Delegated, Lent};
 use crate::storage::wire::{Answer, Request};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 #[test]
 fn read_failures_and_panics_return_the_claim_that_must_be_settled() {
@@ -27,7 +27,7 @@ fn read_failures_and_panics_return_the_claim_that_must_be_settled() {
             &delegated,
             QUEUE,
             0,
-            (JourneyId::new(1), "node", 1),
+            (XmipJourneyId::new(1), "node", 1),
             LEASE,
             None,
         )
@@ -47,7 +47,7 @@ fn read_failures_and_panics_return_the_claim_that_must_be_settled() {
 fn a_refused_claim_reads_nothing() {
     let (storage, _) = node();
     storage.publish(publication(1..2)).expect("published");
-    let id = JourneyId::new(1);
+    let id = XmipJourneyId::new(1);
     storage
         .claim(id, "first", 1, LEASE)
         .expect("asked")
@@ -69,7 +69,7 @@ fn a_refused_claim_reads_nothing() {
 
 #[test]
 fn packet_outcomes_and_required_permissions_preserve_the_operations() {
-    let claim = Claim::asked(JourneyId::new(1), "node", 2);
+    let claim = Claim::asked(XmipJourneyId::new(1), "node", 2);
     for instance in [None, Some(1)] {
         let request = Request::ClaimRead(QUEUE, 0, claim.clone(), 30, instance);
         assert_eq!(

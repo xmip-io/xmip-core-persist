@@ -1,24 +1,24 @@
 //! The whole parent is one decision, even if the last child conflicts.
 
-use xcore::{JourneyId, MessageId};
+use xcore::{XmipJourneyId, XmipMessageId};
 
 use crate::fixture::crowd::{QUEUE, node, publication};
 use crate::storage::XmipStorage;
 
 #[test]
 fn abandoned_children_expire_in_pages_while_renewed_and_published_streams_survive() {
-    use crate::storage::StreamChunk;
+    use crate::storage::XmipStreamChunk;
     use std::time::Duration;
-    use xcore::StreamId;
+    use xcore::XmipStreamId;
     let (storage, clock) = node();
-    let abandoned = MessageId::new(88);
-    let live = MessageId::new(89);
+    let abandoned = XmipMessageId::new(88);
+    let live = XmipMessageId::new(89);
     let stage = |parent, id| {
         storage
             .stage_record(
                 parent,
-                StreamChunk {
-                    stream: StreamId::new(id),
+                XmipStreamChunk {
+                    stream: XmipStreamId::new(id),
                     index: 0,
                     bytes: vec![1],
                 },
@@ -35,7 +35,7 @@ fn abandoned_children_expire_in_pages_while_renewed_and_published_streams_surviv
     storage.maintain().expect("first sweep");
     assert!((1..=70).any(|id| {
         storage
-            .read_stream(StreamId::new(id))
+            .read_stream(XmipStreamId::new(id))
             .expect("remaining")
             .is_some()
     }));
@@ -43,7 +43,7 @@ fn abandoned_children_expire_in_pages_while_renewed_and_published_streams_surviv
     storage.maintain().expect("second sweep");
     storage.renew_records(live).expect("still live");
     for id in 1..=70 {
-        let stream = StreamId::new(id);
+        let stream = XmipStreamId::new(id);
         assert!(storage.read_stream(stream).expect("stream").is_none());
         assert!(storage.read_chunk(stream, 0).expect("chunk").is_none());
     }
@@ -64,11 +64,11 @@ fn abandoned_children_expire_in_pages_while_renewed_and_published_streams_surviv
         .expect("durable");
     clock.pass(Duration::from_secs(600));
     storage
-        .discard_record(live, StreamId::new(100))
+        .discard_record(live, XmipStreamId::new(100))
         .expect("late");
     assert!(
         storage
-            .read_chunk(StreamId::new(100), 0)
+            .read_chunk(XmipStreamId::new(100), 0)
             .expect("published")
             .is_some()
     );
@@ -76,12 +76,12 @@ fn abandoned_children_expire_in_pages_while_renewed_and_published_streams_surviv
 
 #[test]
 fn inline_children_are_atomic_and_a_retry_checks_the_bytes() {
-    use crate::storage::StreamChunk;
-    use xcore::StreamId;
+    use crate::storage::XmipStreamChunk;
+    use xcore::XmipStreamId;
     let (storage, _) = node();
-    let parent = MessageId::new(77);
-    let stream = StreamId::new(222);
-    let chunk = StreamChunk {
+    let parent = XmipMessageId::new(77);
+    let stream = XmipStreamId::new(222);
+    let chunk = XmipStreamChunk {
         stream,
         index: 0,
         bytes: vec![1, 2],
@@ -120,13 +120,13 @@ fn inline_children_are_atomic_and_a_retry_checks_the_bytes() {
 
 #[test]
 fn a_rejected_debatch_leaves_no_child_streams_and_a_retry_cannot_replace_them() {
-    use crate::storage::StreamChunk;
-    use xcore::StreamId;
+    use crate::storage::XmipStreamChunk;
+    use xcore::XmipStreamId;
 
     let (storage, _) = node();
-    let parent = MessageId::new(88);
-    let stream = StreamId::new(444);
-    let part = StreamChunk {
+    let parent = XmipMessageId::new(88);
+    let stream = XmipStreamId::new(444);
+    let part = XmipStreamChunk {
         stream,
         index: 0,
         bytes: b"one".to_vec(),
@@ -137,7 +137,7 @@ fn a_rejected_debatch_leaves_no_child_streams_and_a_retry_cannot_replace_them() 
     storage.stage_record(parent, part.clone()).expect("stage");
     storage.stage_record(parent, part.clone()).expect("retry");
     storage
-        .discard_record(MessageId::new(89), stream)
+        .discard_record(XmipMessageId::new(89), stream)
         .expect("other parent");
     assert_eq!(
         storage.read_chunk(stream, 0).expect("private"),
@@ -152,7 +152,7 @@ fn a_rejected_debatch_leaves_no_child_streams_and_a_retry_cannot_replace_them() 
     assert_eq!(storage.read_stream(stream).expect("record"), None);
     assert_eq!(storage.read_chunk(stream, 0).expect("chunk"), None);
     let mut second = part.clone();
-    second.stream = StreamId::new(445);
+    second.stream = XmipStreamId::new(445);
     storage.stage_record(parent, part.clone()).expect("stage");
     storage.stage_record(parent, second).expect("stage");
     let mut streams = vec![444, 445];
@@ -176,7 +176,7 @@ fn a_rejected_debatch_leaves_no_child_streams_and_a_retry_cannot_replace_them() 
 #[test]
 fn a_debatch_keeps_input_order_and_retries_without_repeating_audit_or_holds() {
     let (storage, _) = node();
-    let parent = MessageId::new(9);
+    let parent = XmipMessageId::new(9);
     let children = vec![publication(5..6), publication(1..3)];
     for _ in 0..2 {
         let (_, durable) = storage
@@ -205,7 +205,7 @@ fn a_debatch_keeps_input_order_and_retries_without_repeating_audit_or_holds() {
 #[test]
 fn a_conflict_on_the_last_child_rolls_back_the_whole_debatch() {
     let (storage, _) = node();
-    let parent = MessageId::new(9);
+    let parent = XmipMessageId::new(9);
     storage
         .publish(publication(2..3))
         .expect("independent publication");
@@ -213,13 +213,13 @@ fn a_conflict_on_the_last_child_rolls_back_the_whole_debatch() {
     assert!(storage.publish_batch(parent, children).is_err());
     assert!(
         storage
-            .read_message(MessageId::new(1))
+            .read_message(XmipMessageId::new(1))
             .expect("read")
             .is_none()
     );
     assert!(
         storage
-            .read_journey(JourneyId::new(1))
+            .read_journey(XmipJourneyId::new(1))
             .expect("read")
             .is_none()
     );
@@ -234,7 +234,7 @@ fn a_conflict_on_the_last_child_rolls_back_the_whole_debatch() {
 #[test]
 fn a_debatch_refuses_empty_or_reused_identifiers() {
     let (storage, _) = node();
-    let parent = MessageId::new(9);
+    let parent = XmipMessageId::new(9);
     for children in [
         vec![],
         vec![publication(9..10)],

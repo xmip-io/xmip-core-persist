@@ -20,7 +20,7 @@ use std::io::{self, Read, Write};
 use codec::cursor::Cursor;
 use codec::form::Form;
 use codec::writer::ByteWriter;
-use xcore::{AuditId, JourneyId, MessageId, SecretName, StreamId};
+use xcore::{AuditId, SecretName, XmipJourneyId, XmipMessageId, XmipStreamId};
 
 use super::act::{ActOutcome, ActRecord};
 use super::audit_entry::AuditEntry;
@@ -32,10 +32,10 @@ use super::membership::MemberRecord;
 use super::operator_state::{ScopePauseRecord, SubscriptionStateRecord};
 use super::publication::Publication;
 use super::query::Query;
-use super::record::{Claim, JourneyRecord, MessageRecord, StreamChunk};
+use super::record::{Claim, XmipJourneyRecord, XmipMessageRecord, XmipStreamChunk};
 use super::secret::SecretRecord;
 use super::standby::Follow;
-use super::stream::StreamRecord;
+use super::stream::XmipStreamRecord;
 use super::watch::Position;
 
 mod answer;
@@ -51,14 +51,14 @@ pub(crate) use answer::Answer;
 /// One operation asked of Xmip Storage, with its fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Request {
-    WriteChunk(StreamChunk),
-    PrepareChunk(StreamChunk, Option<StreamRecord>),
-    ReadChunk(StreamId, u32),
-    WriteMessage(MessageRecord),
-    HasPublication(MessageId),
-    ReadMessage(MessageId),
-    WriteJourney(JourneyRecord),
-    ReadJourney(JourneyId),
+    WriteChunk(XmipStreamChunk),
+    PrepareChunk(XmipStreamChunk, Option<XmipStreamRecord>),
+    ReadChunk(XmipStreamId, u32),
+    WriteMessage(XmipMessageRecord),
+    HasPublication(XmipMessageId),
+    ReadMessage(XmipMessageId),
+    WriteJourney(XmipJourneyRecord),
+    ReadJourney(XmipJourneyId),
     Claim(Claim, u64),
     Reserve(Claim, u64),
     ClaimRead(u128, u64, Claim, u64, Option<u128>),
@@ -81,31 +81,31 @@ pub(crate) enum Request {
     PublishSource(
         Option<crate::storage::Receipt>,
         [u8; 32],
-        Option<crate::storage::ReceiveStreams>,
+        Option<crate::storage::XmipReceiveStreams>,
         Box<crate::storage::SourceWrite>,
     ),
     PublishInputs(Vec<crate::storage::BatchInput>),
-    PublishBatch(MessageId, Vec<Publication>),
-    PublishRecords(MessageId, Vec<Publication>, Vec<u128>),
-    StageRecord(MessageId, StreamChunk),
-    PublishInline(MessageId, Vec<Publication>, Vec<StreamChunk>),
-    TurnInline(Box<Turn>, Vec<StreamChunk>),
-    Prepare(MessageId, u64, Box<Publication>, StreamChunk),
-    Seal(MessageId, u64),
+    PublishBatch(XmipMessageId, Vec<Publication>),
+    PublishRecords(XmipMessageId, Vec<Publication>, Vec<u128>),
+    StageRecord(XmipMessageId, XmipStreamChunk),
+    PublishInline(XmipMessageId, Vec<Publication>, Vec<XmipStreamChunk>),
+    TurnInline(Box<Turn>, Vec<XmipStreamChunk>),
+    Prepare(XmipMessageId, u64, Box<Publication>, XmipStreamChunk),
+    Seal(XmipMessageId, u64),
     ReleasePage,
-    ReleaseThrough(MessageId),
-    RenewRecords(MessageId),
-    DiscardRecord(MessageId, StreamId),
+    ReleaseThrough(XmipMessageId),
+    RenewRecords(XmipMessageId),
+    DiscardRecord(XmipMessageId, XmipStreamId),
     ReadHeld(u128, u64, u32),
     ReadHeads(Vec<u128>, u32),
     ReadDead(u128, u64, u32),
-    ReadDeadMessage(u128, MessageId),
+    ReadDeadMessage(u128, XmipMessageId),
     Replay(Box<Replay>),
     Query(Query),
-    WriteStream(StreamChunk, StreamRecord),
-    ReadStream(StreamId),
-    ReadKeptAuditChunk(AuditId, Option<StreamId>, u32),
-    ReadKeptAuditStream(AuditId, StreamId),
+    WriteStream(XmipStreamChunk, XmipStreamRecord),
+    ReadStream(XmipStreamId),
+    ReadKeptAuditChunk(AuditId, Option<XmipStreamId>, u32),
+    ReadKeptAuditStream(AuditId, XmipStreamId),
     ArchivedAudit(String),
     ReadFailed(u128, u64, u32),
     ReadDue(u128, DuePart, (u64, u64), u32),
@@ -136,7 +136,7 @@ pub(crate) enum Request {
     EndWait(u128),
     /// What a Message is acted on under its claim: its place in a queue,
     /// its Journey, its Message and its Stream's record (`super::claimed`).
-    ReadClaimed(u128, u64, JourneyId),
+    ReadClaimed(u128, u64, XmipJourneyId),
     /// A claim for so many nanoseconds, asked ahead of its sync: answered
     /// twice, the claim once readable and, where it was taken, a second
     /// frame once it is durable or why it is not (`Answer::Kept`).
@@ -308,21 +308,21 @@ impl Form for Request {
 
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         Ok(match cursor.byte()? {
-            1 => Self::WriteChunk(StreamChunk::read(cursor)?),
+            1 => Self::WriteChunk(XmipStreamChunk::read(cursor)?),
             70 => Self::TurnSummary(
                 codec::field::read_text(cursor)?,
                 codec::field::read_optional(cursor, Cursor::u128_be)?,
             ),
-            2 => Self::ReadChunk(StreamId::new(cursor.u128_be()?), cursor.u32_be()?),
-            3 => Self::WriteMessage(MessageRecord::read(cursor)?),
+            2 => Self::ReadChunk(XmipStreamId::new(cursor.u128_be()?), cursor.u32_be()?),
+            3 => Self::WriteMessage(XmipMessageRecord::read(cursor)?),
             84 => Self::ReadCheckpoint(super::stream::read_digest(cursor)?),
             tag @ 79..=83 => source::input(tag, cursor)?,
             tag @ (75..=78 | 85..=88) => source::read(tag, cursor)?,
             source::BATCH => source::read_batch(cursor)?,
-            71 => Self::HasPublication(MessageId::new(cursor.u128_be()?)),
-            4 => Self::ReadMessage(MessageId::new(cursor.u128_be()?)),
-            5 => Self::WriteJourney(JourneyRecord::read(cursor)?),
-            6 => Self::ReadJourney(JourneyId::new(cursor.u128_be()?)),
+            71 => Self::HasPublication(XmipMessageId::new(cursor.u128_be()?)),
+            4 => Self::ReadMessage(XmipMessageId::new(cursor.u128_be()?)),
+            5 => Self::WriteJourney(XmipJourneyRecord::read(cursor)?),
+            6 => Self::ReadJourney(XmipJourneyId::new(cursor.u128_be()?)),
             7 => Self::Claim(Claim::read(cursor)?, cursor.u64_be()?),
             72 => Self::Reserve(Claim::read(cursor)?, cursor.u64_be()?),
             8 => Self::Renew(Vec::read(cursor)?, cursor.u64_be()?),
@@ -339,7 +339,7 @@ impl Form for Request {
             17 => Self::Publish(Box::new(Publication::read(cursor)?)),
             18 => Self::ReadHeld(cursor.u128_be()?, cursor.u64_be()?, cursor.u32_be()?),
             19 => Self::ReadDead(cursor.u128_be()?, cursor.u64_be()?, cursor.u32_be()?),
-            20 => Self::ReadDeadMessage(cursor.u128_be()?, MessageId::new(cursor.u128_be()?)),
+            20 => Self::ReadDeadMessage(cursor.u128_be()?, XmipMessageId::new(cursor.u128_be()?)),
             21 => Self::Replay(Box::new(Replay::read(cursor)?)),
             // Numbered from 22 on.
             number => Self::read_late(number, cursor)?,
@@ -393,7 +393,7 @@ fn failed(error: net::NetError) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::{AuditFacts, JourneyFacts, MessageFacts};
+    use crate::storage::{AuditFacts, XmipJourneyFacts, XmipMessageFacts};
     use crate::storage::{DeadEntry, DeadQueue, FailedQueue, HeldQueue, Replayed};
     use std::assert_matches;
     use std::time::Duration;
@@ -402,10 +402,10 @@ mod tests {
     fn delivered(claim: &Claim) -> HandOn {
         HandOn {
             claim: claim.clone(),
-            result: JourneyRecord {
+            result: XmipJourneyRecord {
                 journey: claim.journey,
                 body: b"delivered".to_vec(),
-                facts: JourneyFacts::default(),
+                facts: XmipJourneyFacts::default(),
             },
             messages: Vec::new(),
             next: Vec::new(),
@@ -427,7 +427,7 @@ mod tests {
     /// The claim the requests and answers below are of, `holder`'s.
     fn claimed(holder: String) -> Claim {
         Claim {
-            journey: JourneyId::new(5),
+            journey: XmipJourneyId::new(5),
             holder,
             token: 9,
             until_unix_nanos: 0,
@@ -442,7 +442,7 @@ mod tests {
             Request::Reserve(claim.clone(), u64::MAX),
             Request::renew(vec![claim.clone(), claim.clone()], Duration::from_secs(30)),
             Request::Release(claim.clone()),
-            Request::ReadChunk(StreamId::new(1), 2),
+            Request::ReadChunk(XmipStreamId::new(1), 2),
             Request::ReadCheckpoint([9; 32]),
             Request::PublishSource(
                 Some(crate::storage::Receipt {
@@ -450,23 +450,23 @@ mod tests {
                     kept: Duration::from_hours(24),
                 }),
                 [8; 32],
-                Some(crate::storage::ReceiveStreams {
-                    original: StreamId::new(1),
+                Some(crate::storage::XmipReceiveStreams {
+                    original: XmipStreamId::new(1),
                     converted: None,
-                    received: Some(MessageId::new(2)),
+                    received: Some(XmipMessageId::new(2)),
                     checkpoint: Some(Box::new(([9; 32], "1740315296000-72".into()))),
                 }),
-                Box::new(crate::storage::SourceWrite::Seal(MessageId::new(1), 5)),
+                Box::new(crate::storage::SourceWrite::Seal(XmipMessageId::new(1), 5)),
             ),
             Request::PublishInputs(vec![crate::storage::BatchInput {
                 digest: [8; 32],
-                streams: crate::storage::ReceiveStreams {
-                    original: StreamId::new(1),
+                streams: crate::storage::XmipReceiveStreams {
+                    original: XmipStreamId::new(1),
                     converted: None,
                     received: None,
                     checkpoint: None,
                 },
-                write: crate::storage::SourceWrite::Seal(MessageId::new(1), 5),
+                write: crate::storage::SourceWrite::Seal(XmipMessageId::new(1), 5),
             }]),
             Request::KeepAudit(64, 4096),
             Request::TurnSummary(claim.holder.clone(), None),
@@ -482,10 +482,10 @@ mod tests {
             Request::WriteSubscriptionState(SubscriptionStateRecord::default()),
             Request::ReadSubscriptionState(4),
             Request::Publish(Box::new(Publication {
-                message: MessageRecord {
-                    message: MessageId::new(1),
+                message: XmipMessageRecord {
+                    message: XmipMessageId::new(1),
                     body: b"order".to_vec(),
-                    facts: MessageFacts::default(),
+                    facts: XmipMessageFacts::default(),
                 },
                 journeys: Vec::new(),
                 held: Vec::new(),
@@ -501,10 +501,10 @@ mod tests {
                 hop: None,
             })),
             Request::ReadDead(7, 2, 64),
-            Request::ReadDeadMessage(7, MessageId::new(1)),
+            Request::ReadDeadMessage(7, XmipMessageId::new(1)),
             Request::Replay(Box::new(Replay {
                 queue: 7,
-                message: MessageId::new(1),
+                message: XmipMessageId::new(1),
                 journeys: Vec::new(),
                 held: Vec::new(),
                 audit: AuditEntry {
@@ -658,7 +658,7 @@ mod tests {
 
     #[test]
     fn a_private_batch_renewal_names_its_parent_across_the_wire() {
-        let request = Request::RenewRecords(MessageId::new(42));
+        let request = Request::RenewRecords(XmipMessageId::new(42));
         assert_eq!(request.operation(), ("write", "renew-records"));
         assert_eq!(
             Request::from_bytes(&request.bytes()).expect("read"),
@@ -668,17 +668,17 @@ mod tests {
 
     #[test]
     fn a_read_under_a_claim_and_its_answer_cross_a_frame_as_they_were() {
-        let request = Request::ReadClaimed(7, 3, JourneyId::new(u128::MAX - 1));
+        let request = Request::ReadClaimed(7, 3, XmipJourneyId::new(u128::MAX - 1));
         assert_eq!(request.operation(), ("read", "read_claimed"));
         assert_eq!(
             Request::from_bytes(&request.bytes()).expect("read"),
             request
         );
         let claimed = super::super::Claimed {
-            journey: Some(JourneyRecord {
-                journey: JourneyId::new(4),
+            journey: Some(XmipJourneyRecord {
+                journey: XmipJourneyId::new(4),
                 body: b"to send".to_vec(),
-                facts: JourneyFacts::default(),
+                facts: XmipJourneyFacts::default(),
             }),
             ..super::super::Claimed::default()
         };
@@ -688,7 +688,7 @@ mod tests {
 
     #[test]
     fn a_claim_asked_ahead_and_its_second_frame_cross_a_frame_as_they_were() {
-        let claim = Claim::asked(JourneyId::new(5), "edge-01", 9);
+        let claim = Claim::asked(XmipJourneyId::new(5), "edge-01", 9);
         let request = Request::claim_ahead(claim, Duration::from_secs(30));
         assert_eq!(
             request.operation(),
@@ -706,31 +706,31 @@ mod tests {
 
     #[test]
     fn a_stream_s_record_and_its_last_chunk_cross_a_frame_as_they_were() {
-        let record = StreamRecord {
-            stream: StreamId::new(1),
+        let record = XmipStreamRecord {
+            stream: XmipStreamId::new(1),
             length: 5,
             chunks: 1,
             digest: [3; super::super::DIGEST],
             written_unix_nanos: 2,
         };
-        let last = StreamChunk {
-            stream: StreamId::new(1),
+        let last = XmipStreamChunk {
+            stream: XmipStreamId::new(1),
             index: 0,
             bytes: b"order".to_vec(),
         };
         for request in [
             Request::WriteStream(last, record),
-            Request::ReadStream(StreamId::new(1)),
-            Request::ReadKeptAuditChunk(AuditId::new(2), Some(StreamId::new(1)), 3),
+            Request::ReadStream(XmipStreamId::new(1)),
+            Request::ReadKeptAuditChunk(AuditId::new(2), Some(XmipStreamId::new(1)), 3),
             Request::ReadKeptAuditChunk(AuditId::new(2), None, 3),
-            Request::ReadKeptAuditStream(AuditId::new(2), StreamId::new(1)),
+            Request::ReadKeptAuditStream(AuditId::new(2), XmipStreamId::new(1)),
             Request::ArchivedAudit("cluster/node".to_string()),
             Request::WriteAudit(AuditEntry {
                 id: AuditId::new(2),
                 body: b"published".to_vec(),
                 audited: Some(super::super::Audited {
                     message: b"order".to_vec(),
-                    streams: vec![StreamId::new(1)],
+                    streams: vec![XmipStreamId::new(1)],
                 }),
                 facts: AuditFacts::default(),
             }),
@@ -756,7 +756,7 @@ mod tests {
             ]
         );
         for request in [
-            Request::HasPublication(MessageId::new(77)),
+            Request::HasPublication(XmipMessageId::new(77)),
             Request::ReadTurn(vec![1, 2], 3),
             Request::ReadInstanceFor(vec![1, 2], 3),
             Request::ReadInstanceFor(vec![], 3),

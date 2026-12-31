@@ -5,7 +5,7 @@
 //! keeps as its first, no range read.
 
 use codec::form::Form;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 use super::super::hold::KINDS;
 use super::{Places, page, places_key, scanned};
@@ -46,7 +46,7 @@ fn alike(node: &Node, past: u64) -> bool {
 /// The Journey `id` claimed by `holder` under `token` and handed on as
 /// `how` says.
 fn handed(node: &Node, (holder, token): (&str, u128), id: u128, how: impl FnOnce(&mut HandOn)) {
-    let claim = node.claim(JourneyId::new(id), holder, token, LEASE);
+    let claim = node.claim(XmipJourneyId::new(id), holder, token, LEASE);
     let mut handing = hand_on(claim.expect("asked").expect("claimed"));
     how(&mut handing);
     assert!(
@@ -71,7 +71,7 @@ fn a_head_read_where_it_is_answers_as_the_range_does_whatever_its_queue_holds() 
     assert!(alike(&node, 8), "the first waiting for a retry");
     handed(&node, ("a node", 2), 2, fails);
     assert!(alike(&node, 8), "the second failed");
-    let claimed = node.claim(JourneyId::new(3), "another node", 3, LEASE);
+    let claimed = node.claim(XmipJourneyId::new(3), "another node", 3, LEASE);
     assert!(claimed.expect("asked").is_some(), "claimed by another node");
     assert!(alike(&node, 8), "the third claimed by another node");
     settled(&node, 1);

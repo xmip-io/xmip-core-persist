@@ -33,7 +33,7 @@ impl<R: Engine> Writer<R> {
         now: i128,
         receipt: Option<crate::storage::Receipt>,
         digest: [u8; 32],
-        input: Option<crate::storage::ReceiveStreams>,
+        input: Option<crate::storage::XmipReceiveStreams>,
         asked: SourceWrite,
     ) -> Result<Done, PersistError> {
         let parent = asked.message();

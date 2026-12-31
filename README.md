@@ -96,7 +96,7 @@ claim performs no reads. Update Storage servers before clients using this packet
   the queue of the Send Port each leads to, the claims its node takes on
   those it sends itself (`Publication::claims`, for `lease_nanos`), its
   entry in the node's Dead Message Queue where nothing matched
-  (`DeadMessage`: receive context, gate verdicts, promoted properties, every
+  (`XmipDeadMessage`: receive context, gate verdicts, promoted properties, every
   Subscription's decline) and its audit record — as one atomic write, once
   by its Message, answering the claims its node holds of those it asked
   for; read
@@ -355,7 +355,7 @@ claim performs no reads. Update Storage servers before clients using this packet
   and Definition, newest first (`Ask::HopsAt`; ADR-0066, amendment
   2026-12-09).
   The writer
-  says the values, typed, beside the body (`JourneyFacts`, `MessageFacts`,
+  says the values, typed, beside the body (`XmipJourneyFacts`, `XmipMessageFacts`,
   `AuditFacts`; the runtime fills them in one place from its objects); the
   times are Xmip Storage's, on its clock. A database server keeps them as
   columns and indexes; the embedded engines, which have no columns, keep
@@ -815,10 +815,10 @@ a receive cycle costs one sync, its Publication's, and how
 `XmipStorage::write_crossings` writes a node's crossing counts, with their
 index entries (`EncryptedStore::apply_indexed_deferred`). A chunk is its Stream and its
 number in it, nothing more: a Stream ends where it has no further chunk. A
-Stream is a record of its own (`StreamRecord`, `write_stream` with its last
+Stream is a record of its own (`XmipStreamRecord`, `write_stream` with its last
 chunk, in the same unsynced write), written once and never changed: the one
 home of its length, its chunks and the SHA-256 digest its writer took of its
-bytes as they passed once (`StreamDigest`; ADR-0070), which every Message
+bytes as they passed once (`XmipStreamDigest`; ADR-0070), which every Message
 referring to it refers to by its identifier (the owner, 2026-10-09). A Stream
 is read back a chunk at a time by `ChunkReader`, held to its length: as a
 reader, or a whole chunk as kept at a time (`ChunkReader::next_chunk`), and

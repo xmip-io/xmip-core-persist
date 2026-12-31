@@ -3,7 +3,7 @@
 //! one round trip, where the four reads one by one were four (open problem
 //! 46, 2026-11-12).
 
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 use super::super::claimed::Claimed;
 use super::super::wire::{Answer, Request};
@@ -18,7 +18,7 @@ impl StorageClient {
         &self,
         queue: u128,
         at: u64,
-        journey: JourneyId,
+        journey: XmipJourneyId,
     ) -> Result<Claimed, PersistError> {
         expected(
             self.ask(&Request::ReadClaimed(queue, at, journey))?,

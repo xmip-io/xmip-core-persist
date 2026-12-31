@@ -9,7 +9,9 @@ use xcore::clock::Stepped;
 use super::*;
 use crate::EncryptedStore;
 use crate::fixture::Memory;
-use crate::storage::{AuditEntry, AuditFacts, Audited, StreamChunk, StreamDigest, XmipStorage};
+use crate::storage::{
+    AuditEntry, AuditFacts, Audited, XmipStorage, XmipStreamChunk, XmipStreamDigest,
+};
 
 type Node = Embedded<Memory, Memory>;
 
@@ -28,7 +30,7 @@ impl AuditArchive for Kept {
     fn stream(
         &self,
         _: AuditId,
-        _: &StreamRecord,
+        _: &XmipStreamRecord,
         part: u32,
         bytes: Vec<u8>,
     ) -> Result<(), PersistError> {
@@ -59,7 +61,7 @@ fn node() -> (Node, Arc<Stepped>, Arc<Kept>) {
 }
 
 /// The records `ids` of [`WRITER`], each carrying `streams`, kept.
-fn records(node: &Node, ids: std::ops::RangeInclusive<u128>, streams: &[StreamId]) {
+fn records(node: &Node, ids: std::ops::RangeInclusive<u128>, streams: &[XmipStreamId]) {
     for id in ids {
         let audited = (!streams.is_empty()).then(|| Audited {
             message: b"the Message".to_vec(),
@@ -133,12 +135,12 @@ fn what_the_archive_refuses_stays_and_the_same_page_is_offered_again() {
 fn a_stream_longer_than_a_page_holds_is_handed_over_in_parts_ahead_of_it() {
     let (node, clock, archive) = node();
     let bytes: Vec<u8> = (0..=u8::MAX).cycle().take(5 * 1024 * 1024).collect();
-    let stream = StreamId::new(7);
-    let mut digest = StreamDigest::default();
+    let stream = XmipStreamId::new(7);
+    let mut digest = XmipStreamDigest::default();
     let pieces: Vec<&[u8]> = bytes.chunks(64 * 1024).collect();
     for (index, piece) in (0..).zip(&pieces) {
         digest.update(piece);
-        let chunk = StreamChunk {
+        let chunk = XmipStreamChunk {
             stream,
             index,
             bytes: piece.to_vec(),
@@ -147,7 +149,7 @@ fn a_stream_longer_than_a_page_holds_is_handed_over_in_parts_ahead_of_it() {
             node.write_chunk(&chunk).expect("a chunk");
             continue;
         }
-        let record = StreamRecord {
+        let record = XmipStreamRecord {
             stream,
             length: bytes.len() as u64,
             chunks: index + 1,

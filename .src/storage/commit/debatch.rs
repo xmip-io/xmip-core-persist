@@ -5,13 +5,13 @@
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 
-use xcore::MessageId;
+use xcore::XmipMessageId;
 
 use super::super::publication::{self, Decided, Publication};
 use super::{Batch, Done, Op, PUBLICATION, Writer};
 use crate::{Engine, PersistError};
 
-pub(super) fn batch_key(parent: MessageId) -> Vec<u8> {
+pub(super) fn batch_key(parent: XmipMessageId) -> Vec<u8> {
     let mut key = parent.value().to_be_bytes().to_vec();
     key.push(1);
     key
@@ -21,19 +21,19 @@ impl<R: Engine> Writer<R> {
     pub(super) fn stage_record(
         &self,
         batch: &mut Batch<'_>,
-        parent: MessageId,
-        chunk: &crate::storage::StreamChunk,
+        parent: XmipMessageId,
+        chunk: &crate::storage::XmipStreamChunk,
         inline: bool,
     ) -> Result<Done, PersistError> {
         use super::super::stream::chunk_key;
-        use crate::storage::{StreamDigest, StreamRecord};
+        use crate::storage::{XmipStreamDigest, XmipStreamRecord};
         use codec::form::Form;
         let stream = chunk.stream;
         let key = stream.value().to_be_bytes();
         let marker = private(parent, stream.value());
-        let mut digest = StreamDigest::default();
+        let mut digest = XmipStreamDigest::default();
         digest.update(&chunk.bytes);
-        let record = StreamRecord {
+        let record = XmipStreamRecord {
             stream,
             length: chunk.bytes.len() as u64,
             chunks: 1,
@@ -75,9 +75,9 @@ impl<R: Engine> Writer<R> {
 
     pub(super) fn publish_inline(
         &mut self,
-        parent: MessageId,
+        parent: XmipMessageId,
         children: Vec<Publication>,
-        records: Vec<crate::storage::StreamChunk>,
+        records: Vec<crate::storage::XmipStreamChunk>,
         now: i128,
         batch: &mut Batch<'_>,
     ) -> Result<Done, PersistError> {
@@ -107,7 +107,7 @@ impl<R: Engine> Writer<R> {
     pub(super) fn turn_inline(
         &mut self,
         turn: crate::storage::Turn,
-        records: Vec<crate::storage::StreamChunk>,
+        records: Vec<crate::storage::XmipStreamChunk>,
         now: i128,
         batch: &mut Batch<'_>,
     ) -> Result<Done, PersistError> {
@@ -119,7 +119,7 @@ impl<R: Engine> Writer<R> {
             .filter_map(|message| {
                 Some((
                     message.facts.stream?,
-                    MessageId::new(message.facts.previous_message?),
+                    XmipMessageId::new(message.facts.previous_message?),
                 ))
             })
             .collect();
@@ -148,8 +148,8 @@ impl<R: Engine> Writer<R> {
     pub(super) fn discard_record(
         &self,
         batch: &mut Batch<'_>,
-        parent: MessageId,
-        stream: xcore::StreamId,
+        parent: XmipMessageId,
+        stream: xcore::XmipStreamId,
     ) -> Result<bool, PersistError> {
         let marker = private(parent, stream.value());
         if batch.read(&self.store, PUBLICATION, &marker)?.is_some() {
@@ -170,7 +170,7 @@ impl<R: Engine> Writer<R> {
 
     pub(super) fn publish_batch(
         &mut self,
-        parent: MessageId,
+        parent: XmipMessageId,
         children: Vec<Publication>,
         streams: Option<Vec<u128>>,
         now: i128,
@@ -252,7 +252,7 @@ impl<R: Engine> Writer<R> {
 }
 
 // Distinct from single (16 bytes) and batch (17 bytes) decisions.
-pub(crate) fn private(parent: MessageId, stream: u128) -> Vec<u8> {
+pub(crate) fn private(parent: XmipMessageId, stream: u128) -> Vec<u8> {
     [parent.value().to_be_bytes(), stream.to_be_bytes()].concat()
 }
 

@@ -1,17 +1,17 @@
 //! A source's receipt and content digest precede the usual publication fields.
 use super::{Request, late};
 use crate::storage::{BatchInput, Publication, SourceWrite, stream::read_digest};
-use crate::storage::{Receipt, ReceiveInput, StreamChunk, StreamRecord};
+use crate::storage::{Receipt, ReceiveInput, XmipStreamChunk, XmipStreamRecord};
 use codec::{cursor::Cursor, field, form::Form, writer::ByteWriter};
 use std::time::Duration;
 use xcore::clock::nanos_u64;
-use xcore::{MessageId, StreamId};
+use xcore::{XmipMessageId, XmipStreamId};
 
 pub(super) fn write(
     out: &mut Vec<u8>,
     receipt: Option<&Receipt>,
     digest: &[u8; 32],
-    input: Option<&crate::storage::ReceiveStreams>,
+    input: Option<&crate::storage::XmipReceiveStreams>,
     write: &SourceWrite,
 ) {
     let positioned = input.is_some_and(|s| s.checkpoint.is_some());
@@ -71,32 +71,32 @@ pub(super) fn read(tag: u8, cursor: &mut Cursor<'_>) -> codec::Result<Request> {
     })?;
     let digest = read_digest(cursor)?;
     let input = field::read_optional(cursor, |c| {
-        Ok(crate::storage::ReceiveStreams {
+        Ok(crate::storage::XmipReceiveStreams {
             checkpoint: if tag >= 85 {
                 Some(Box::new((read_digest(c)?, field::read_text(c)?)))
             } else {
                 None
             },
-            original: StreamId::new(c.u128_be()?),
+            original: XmipStreamId::new(c.u128_be()?),
             converted: field::read_optional(c, |c| {
-                Ok((StreamId::new(c.u128_be()?), read_digest(c)?))
+                Ok((XmipStreamId::new(c.u128_be()?), read_digest(c)?))
             })?,
-            received: field::read_optional(c, |c| Ok(MessageId::new(c.u128_be()?)))?,
+            received: field::read_optional(c, |c| Ok(XmipMessageId::new(c.u128_be()?)))?,
         })
     })?;
     let write = match if tag >= 85 { tag - 10 } else { tag } {
         75 => SourceWrite::from(Publication::read(cursor)?),
         76 => SourceWrite::Inline(
-            MessageId::new(cursor.u128_be()?),
+            XmipMessageId::new(cursor.u128_be()?),
             Vec::read(cursor)?,
             Vec::read(cursor)?,
         ),
         77 => SourceWrite::Records(
-            MessageId::new(cursor.u128_be()?),
+            XmipMessageId::new(cursor.u128_be()?),
             Vec::read(cursor)?,
             field::read_many(cursor, Cursor::u128_be)?,
         ),
-        _ => SourceWrite::Seal(MessageId::new(cursor.u128_be()?), cursor.u64_be()?),
+        _ => SourceWrite::Seal(XmipMessageId::new(cursor.u128_be()?), cursor.u64_be()?),
     };
     Ok(Request::PublishSource(
         source,
@@ -173,22 +173,22 @@ pub(super) fn append(out: &mut Vec<u8>, input: &ReceiveInput) {
 pub(super) fn input(tag: u8, cursor: &mut Cursor<'_>) -> codec::Result<Request> {
     Ok(Request::ReceiveInput(if tag == 79 {
         ReceiveInput::Append(
-            StreamChunk::read(cursor)?,
-            field::read_optional(cursor, StreamRecord::read)?,
+            XmipStreamChunk::read(cursor)?,
+            field::read_optional(cursor, XmipStreamRecord::read)?,
         )
     } else if tag == 83 {
         ReceiveInput::Renew(
-            StreamId::new(cursor.u128_be()?),
-            field::read_optional(cursor, |c| c.u128_be().map(StreamId::new))?,
+            XmipStreamId::new(cursor.u128_be()?),
+            field::read_optional(cursor, |c| c.u128_be().map(XmipStreamId::new))?,
         )
     } else if tag == 82 {
-        ReceiveInput::Retain(StreamId::new(cursor.u128_be()?), read_digest(cursor)?)
+        ReceiveInput::Retain(XmipStreamId::new(cursor.u128_be()?), read_digest(cursor)?)
     } else if tag == 81 {
         ReceiveInput::Reindex(
-            MessageId::new(cursor.u128_be()?),
-            StreamId::new(cursor.u128_be()?),
+            XmipMessageId::new(cursor.u128_be()?),
+            XmipStreamId::new(cursor.u128_be()?),
         )
     } else {
-        ReceiveInput::Discard(StreamId::new(cursor.u128_be()?))
+        ReceiveInput::Discard(XmipStreamId::new(cursor.u128_be()?))
     }))
 }

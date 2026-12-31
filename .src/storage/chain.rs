@@ -41,13 +41,13 @@ use codec::cursor::Cursor;
 use codec::field;
 use codec::form::Form;
 use codec::writer::ByteWriter;
-use xcore::StreamId;
+use xcore::XmipStreamId;
 use xcore::audit_chain::{self, Head};
 
 use super::audit_entry::AuditEntry;
 use super::kept_audit::KeptAudit;
 use super::record::malformed;
-use super::stream::{DIGEST, StreamRecord};
+use super::stream::{DIGEST, XmipStreamRecord};
 use crate::{EncryptedStore, Engine, PersistError, RecordChange};
 
 /// Where the audit database keeps the head of each writer's
@@ -76,7 +76,7 @@ pub(crate) fn writers<A: Engine>(store: &EncryptedStore<A>) -> Result<Vec<String
 /// The canonical form of the kept record `kept`, which carries `streams`
 /// (ADR-0070 clause 5): what its digest is taken over.
 #[must_use]
-pub fn canonical_form(kept: &KeptAudit, streams: &[StreamRecord]) -> Vec<u8> {
+pub fn canonical_form(kept: &KeptAudit, streams: &[XmipStreamRecord]) -> Vec<u8> {
     let mut unsealed = kept.clone();
     unsealed.facts.digest = [0; DIGEST];
     unsealed.facts.kept_unix_nanos = 0;
@@ -90,14 +90,14 @@ pub fn canonical_form(kept: &KeptAudit, streams: &[StreamRecord]) -> Vec<u8> {
 
 /// The SHA-256 of the canonical form of `kept`, which carries `streams`.
 #[must_use]
-pub fn chain_digest(kept: &KeptAudit, streams: &[StreamRecord]) -> [u8; DIGEST] {
+pub fn chain_digest(kept: &KeptAudit, streams: &[XmipStreamRecord]) -> [u8; DIGEST] {
     audit_chain::digest(&canonical_form(kept, streams))
 }
 
 /// The Streams `entry` carries, in its order, each once.
 #[must_use]
-pub fn carried_streams(entry: &AuditEntry) -> Vec<StreamId> {
-    let mut carried: Vec<StreamId> = Vec::new();
+pub fn carried_streams(entry: &AuditEntry) -> Vec<XmipStreamId> {
+    let mut carried: Vec<XmipStreamId> = Vec::new();
     for stream in entry.audited.iter().flat_map(|audited| &audited.streams) {
         if !carried.contains(stream) {
             carried.push(*stream);
@@ -123,7 +123,7 @@ impl Heads {
         &mut self,
         store: &EncryptedStore<A>,
         kept: &mut KeptAudit,
-        streams: &[StreamRecord],
+        streams: &[XmipStreamRecord],
     ) -> Result<(), PersistError> {
         let writer = kept.facts.writer.as_str();
         let head = match self.0.get(writer) {
@@ -299,7 +299,7 @@ mod tests {
     fn a_kept_record_digests_as_it_always_has() {
         let entry = KeptAudit {
             id: AuditId::new(7),
-            streams: vec![StreamId::new(2)],
+            streams: vec![XmipStreamId::new(2)],
             facts: AuditFacts {
                 writer: "edge-01".to_string(),
                 position: 3,
@@ -307,8 +307,8 @@ mod tests {
                 ..AuditFacts::default()
             },
         };
-        let stream = StreamRecord {
-            stream: StreamId::new(2),
+        let stream = XmipStreamRecord {
+            stream: XmipStreamId::new(2),
             length: 3,
             chunks: 1,
             digest: [4; DIGEST],
@@ -324,11 +324,11 @@ mod tests {
     fn a_stream_s_record_is_inside_the_canonical_form() {
         let entry = KeptAudit {
             id: AuditId::new(1),
-            streams: vec![StreamId::new(2)],
+            streams: vec![XmipStreamId::new(2)],
             facts: AuditFacts::default(),
         };
-        let mut stream = StreamRecord {
-            stream: StreamId::new(2),
+        let mut stream = XmipStreamRecord {
+            stream: XmipStreamId::new(2),
             length: 3,
             chunks: 1,
             digest: [4; DIGEST],

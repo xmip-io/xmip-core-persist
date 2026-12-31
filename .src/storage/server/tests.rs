@@ -9,7 +9,7 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use secret::{Held, KekName};
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 use super::StorageServer;
 use crate::fixture::Memory;
@@ -79,7 +79,8 @@ fn a_stop_ends_the_connection_a_node_keeps_asking_on() {
         let asking = Arc::clone(&asking);
         std::thread::spawn(move || {
             let mut count = 0;
-            while asking.load(Ordering::SeqCst) && node.read_journey(JourneyId::new(1)).is_ok() {
+            while asking.load(Ordering::SeqCst) && node.read_journey(XmipJourneyId::new(1)).is_ok()
+            {
                 count += 1;
                 if count == ANSWERED {
                     told.send(())

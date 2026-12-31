@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use xcore::clock::Stepped;
-use xcore::{Clock, JourneyId};
+use xcore::{Clock, XmipJourneyId};
 
 use super::super::{DUE_PLACES, DuePlaces, NO_RETRY, places_key, said};
 use crate::EncryptedStore;
@@ -61,7 +61,7 @@ impl Opened {
 /// Xmip Storage took it.
 fn handed(node: &Node, id: u128, how: impl FnOnce(&mut HandOn)) -> bool {
     let holder = configure::fixture::test_cluster().node_scope(0);
-    let claim = node.claim(JourneyId::new(id), &holder, id, LEASE);
+    let claim = node.claim(XmipJourneyId::new(id), &holder, id, LEASE);
     let mut handing = hand_on(claim.expect("asked").expect("claimed"));
     how(&mut handing);
     node.hand_on(handing).is_ok_and(|(taken, _)| taken)
@@ -163,7 +163,7 @@ fn what_the_writer_keeps_is_what_the_store_holds_after_every_write_a_refusal_and
     let place = node.read_held(QUEUE, 0, 100).expect("read").held;
     let place = place
         .iter()
-        .find(|held| held.hold.journey == JourneyId::new(7));
+        .find(|held| held.hold.journey == XmipJourneyId::new(7));
     let place = place.expect("held").sequence;
     let key = node.runtime().lookup_key(HELD, &entry_key(QUEUE, place));
     opened.hooks.refuse_deferred(Some((key.to_vec(), None)));

@@ -12,7 +12,7 @@ use std::time::Duration;
 use super::commit::{Batch, CLAIM, JOURNEY, MESSAGE};
 use super::hand_on::HandOn;
 use super::hold::Hold;
-use super::record::{Claim, JourneyRecord, malformed};
+use super::record::{Claim, XmipJourneyRecord, malformed};
 use super::{failed, hold, hop};
 use crate::{EncryptedStore, Engine, PersistError};
 
@@ -249,7 +249,7 @@ pub(crate) fn hand_on<R: Engine>(
             && let (Some(parent), Some(stream)) =
                 (message.facts.previous_message, message.facts.stream)
         {
-            let marker = super::commit::private_child(xcore::MessageId::new(parent), stream);
+            let marker = super::commit::private_child(xcore::XmipMessageId::new(parent), stream);
             super::commit::release_child(store, batch, marker)?;
         }
         batch.record(MESSAGE, message.message.value(), &message);
@@ -291,7 +291,7 @@ pub(crate) fn hand_on<R: Engine>(
 fn written<R: Engine>(
     store: &EncryptedStore<R>,
     batch: &mut Batch<'_>,
-    record: JourneyRecord,
+    record: XmipJourneyRecord,
     places: &[Hold],
 ) -> Result<(), PersistError> {
     let before = super::origin::counted(store, batch, &record, places)?;

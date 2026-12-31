@@ -22,10 +22,10 @@ use std::time::Duration;
 use xcore::audit_chain::Head;
 use xcore::clock::nanos;
 use xcore::lock::Locked;
-use xcore::{AuditId, StreamId};
+use xcore::{AuditId, XmipStreamId};
 
 use super::super::archived::{
-    ARCHIVED, ArchivedAudit, ArchivedStream, AuditArchive, AuditPage, INLINE_STREAM,
+    ARCHIVED, ArchivedAudit, AuditArchive, AuditPage, INLINE_STREAM, XmipArchivedStream,
 };
 use super::super::audited::{KEPT_AUDIT_STREAM, KEPT_AUDIT_STREAMS, chunk_key, stream_key};
 use super::super::chain::writers;
@@ -34,7 +34,7 @@ use super::super::kept_audit::{KEPT_AUDIT_BODY, KeptAudit, body_key};
 use super::super::query::{Ask, Query};
 use super::super::record::malformed;
 use super::super::row;
-use super::super::stream::StreamRecord;
+use super::super::stream::XmipStreamRecord;
 use super::super::{ChunkReader, Chunked};
 use super::Embedded;
 use super::keeper::{PAGE, PAGE_BYTES};
@@ -55,7 +55,7 @@ pub(super) struct Archiving {
 }
 
 /// A record taken into a page: its kept row and its Streams' records.
-type Taken = (KeptAudit, Vec<StreamRecord>);
+type Taken = (KeptAudit, Vec<XmipStreamRecord>);
 
 /// The next page of a writer's chain.
 enum Next {
@@ -187,7 +187,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
             .map(|record| {
                 let bytes = self.stream_handed(kept.id, record, archive)?;
                 let record = *record;
-                Ok(ArchivedStream { record, bytes })
+                Ok(XmipArchivedStream { record, bytes })
             })
             .collect::<Result<_, PersistError>>()?;
         Ok(ArchivedAudit {
@@ -202,7 +202,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
     fn stream_handed(
         &self,
         audit: AuditId,
-        record: &StreamRecord,
+        record: &XmipStreamRecord,
         archive: &dyn AuditArchive,
     ) -> Result<Option<Vec<u8>>, PersistError> {
         let mut read = ChunkReader::audited(self, audit, record.stream)?
@@ -263,7 +263,7 @@ const fn whole(length: u64) -> bool {
     length <= INLINE_STREAM
 }
 
-fn lacks(audit: AuditId, stream: StreamId) -> PersistError {
+fn lacks(audit: AuditId, stream: XmipStreamId) -> PersistError {
     malformed(format!(
         "the audit record {audit} carries the Stream {stream}, and no row of it is kept"
     ))

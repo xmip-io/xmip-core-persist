@@ -2,13 +2,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
 
 use codec::form::Form;
-use xcore::{AuditId, JourneyId, MessageId};
+use xcore::{AuditId, XmipJourneyId, XmipMessageId};
 
 use super::*;
 use crate::fixture::crowd::{LEASE, Node, QUEUE, handed_by, node, published};
 use crate::storage::{
-    AuditEntry, AuditFacts, Claim, Hold, JourneyFacts, JourneyRecord, MessageFacts, MessageRecord,
-    Publication, XmipStorage,
+    AuditEntry, AuditFacts, Claim, Hold, Publication, XmipJourneyFacts, XmipJourneyRecord,
+    XmipMessageFacts, XmipMessageRecord, XmipStorage,
 };
 
 /// Far longer than any test here takes: a wait that ends sooner was
@@ -66,17 +66,17 @@ fn waited(node: &Node, seen: &[Position], bound: Duration, waiter: &Arc<Waiter>)
 /// The Message of the Journey `id` published, held in [`QUEUE`] and claimed
 /// by `holder` in the same write, as a node publishes what it sends itself.
 fn claimed(node: &Node, holder: &str, id: u128) {
-    let journey = JourneyId::new(id);
+    let journey = XmipJourneyId::new(id);
     let publication = Publication {
-        message: MessageRecord {
-            message: MessageId::new(id),
+        message: XmipMessageRecord {
+            message: XmipMessageId::new(id),
             body: b"order".to_vec(),
-            facts: MessageFacts::default(),
+            facts: XmipMessageFacts::default(),
         },
-        journeys: vec![JourneyRecord {
+        journeys: vec![XmipJourneyRecord {
             journey,
             body: b"to send".to_vec(),
-            facts: JourneyFacts::default(),
+            facts: XmipJourneyFacts::default(),
         }],
         held: vec![Hold {
             queue: QUEUE,
@@ -236,7 +236,7 @@ fn a_hand_on_that_queues_a_message_wakes_its_queue_and_a_send_moves_none() {
     handed_by(&node, &holder(), 2, |onward| {
         onward.queued = vec![Hold {
             queue: OTHER,
-            journey: JourneyId::new(2),
+            journey: XmipJourneyId::new(2),
             body: Vec::new(),
         }];
     });

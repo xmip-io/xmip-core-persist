@@ -1,5 +1,5 @@
 use debugger::{
-    Breakpoint, Change, MOST_BREAKPOINTS, PausedJourney, Read, Standing, Which, of_subscription,
+    Breakpoint, Change, MOST_BREAKPOINTS, Read, Standing, Which, XmipPausedJourney, of_subscription,
 };
 
 use super::*;
@@ -31,11 +31,11 @@ fn activate(node: &Node, active: bool) -> bool {
 }
 
 fn pause(node: &Node, journey: u128, breakpoint: u128) -> bool {
-    let paused = PausedJourney {
+    let paused = XmipPausedJourney {
         journey,
         breakpoint,
         kept: vec![1],
-        ..PausedJourney::default()
+        ..XmipPausedJourney::default()
     };
     change(node, &Change::Pause(paused))
 }

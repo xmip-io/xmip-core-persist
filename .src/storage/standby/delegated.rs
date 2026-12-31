@@ -4,14 +4,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use xcore::{AuditId, JourneyId, MessageId, StreamId};
+use xcore::{AuditId, XmipJourneyId, XmipMessageId, XmipStreamId};
 
 use crate::PersistError;
 use crate::storage::{
     AuditEntry, Claim, Claimed, CrossingRecord, DeadEntry, DeadQueue, DuePart, DueQueue, Durable,
-    FailedQueue, HandOn, Head, HeldQueue, InstanceRecord, JourneyRecord, KeptAudit, MessageRecord,
-    Moved, Position, Publication, Query, Replay, Replayed, StreamChunk, StreamRecord, Turn, Waiter,
-    XmipStorage,
+    FailedQueue, HandOn, Head, HeldQueue, InstanceRecord, KeptAudit, Moved, Position, Publication,
+    Query, Replay, Replayed, Turn, Waiter, XmipJourneyRecord, XmipMessageRecord, XmipStorage,
+    XmipStreamChunk, XmipStreamRecord,
 };
 
 use super::Delegated;
@@ -23,7 +23,7 @@ impl XmipStorage for Delegated {
         &self,
         queue: u128,
         at: u64,
-        claim: (JourneyId, &str, u128),
+        claim: (XmipJourneyId, &str, u128),
         lease: Duration,
         instance: Option<u128>,
     ) -> Result<Option<Box<crate::storage::Taken>>> {
@@ -36,39 +36,39 @@ impl XmipStorage for Delegated {
         self.now()?.storage.receive_input(input)
     }
 
-    fn prepare_chunk(&self, piece: StreamChunk, end: Option<StreamRecord>) -> Result<()> {
+    fn prepare_chunk(&self, piece: XmipStreamChunk, end: Option<XmipStreamRecord>) -> Result<()> {
         self.now()?.storage.prepare_chunk(piece, end)
     }
 
-    fn write_chunk(&self, chunk: &StreamChunk) -> Result<()> {
+    fn write_chunk(&self, chunk: &XmipStreamChunk) -> Result<()> {
         self.now()?.storage.write_chunk(chunk)
     }
 
-    fn read_chunk(&self, s: StreamId, index: u32) -> Result<Option<StreamChunk>> {
+    fn read_chunk(&self, s: XmipStreamId, index: u32) -> Result<Option<XmipStreamChunk>> {
         self.now()?.storage.read_chunk(s, index)
     }
 
-    fn write_stream(&self, last: &StreamChunk, s: &StreamRecord) -> Result<()> {
+    fn write_stream(&self, last: &XmipStreamChunk, s: &XmipStreamRecord) -> Result<()> {
         self.now()?.storage.write_stream(last, s)
     }
 
-    fn read_stream(&self, s: StreamId) -> Result<Option<StreamRecord>> {
+    fn read_stream(&self, s: XmipStreamId) -> Result<Option<XmipStreamRecord>> {
         self.now()?.storage.read_stream(s)
     }
 
-    fn write_message(&self, message: &MessageRecord) -> Result<()> {
+    fn write_message(&self, message: &XmipMessageRecord) -> Result<()> {
         self.now()?.storage.write_message(message)
     }
 
-    fn read_message(&self, message: MessageId) -> Result<Option<MessageRecord>> {
+    fn read_message(&self, message: XmipMessageId) -> Result<Option<XmipMessageRecord>> {
         self.now()?.storage.read_message(message)
     }
 
-    fn write_journey(&self, journey: &JourneyRecord) -> Result<()> {
+    fn write_journey(&self, journey: &XmipJourneyRecord) -> Result<()> {
         self.now()?.storage.write_journey(journey)
     }
 
-    fn read_journey(&self, journey: JourneyId) -> Result<Option<JourneyRecord>> {
+    fn read_journey(&self, journey: XmipJourneyId) -> Result<Option<XmipJourneyRecord>> {
         self.now()?.storage.read_journey(journey)
     }
 
@@ -80,7 +80,7 @@ impl XmipStorage for Delegated {
         &self,
         source: Option<crate::storage::Receipt>,
         digest: [u8; 32],
-        input: Option<crate::storage::ReceiveStreams>,
+        input: Option<crate::storage::XmipReceiveStreams>,
         publication: crate::storage::SourceWrite,
     ) -> Result<(Option<Vec<Claim>>, Durable)> {
         self.now()?
@@ -97,43 +97,43 @@ impl XmipStorage for Delegated {
 
     fn publish_batch(
         &self,
-        parent: MessageId,
+        parent: XmipMessageId,
         children: Vec<Publication>,
     ) -> Result<(Vec<Claim>, Durable)> {
         self.now()?.storage.publish_batch(parent, children)
     }
 
-    fn stage_record(&self, parent: MessageId, chunk: StreamChunk) -> Result<()> {
+    fn stage_record(&self, parent: XmipMessageId, chunk: XmipStreamChunk) -> Result<()> {
         self.now()?.storage.stage_record(parent, chunk)
     }
 
     fn publish_inline(
         &self,
-        parent: MessageId,
+        parent: XmipMessageId,
         children: Vec<Publication>,
-        records: Vec<StreamChunk>,
+        records: Vec<XmipStreamChunk>,
     ) -> Result<(Vec<Claim>, Durable)> {
         self.now()?
             .storage
             .publish_inline(parent, children, records)
     }
 
-    fn turn_inline(&self, turn: &Turn, records: Vec<StreamChunk>) -> Result<bool> {
+    fn turn_inline(&self, turn: &Turn, records: Vec<XmipStreamChunk>) -> Result<bool> {
         self.now()?.storage.turn_inline(turn, records)
     }
 
     fn prepare_child(
         &self,
-        parent: MessageId,
+        parent: XmipMessageId,
         index: u64,
         child: Publication,
-        chunk: StreamChunk,
+        chunk: XmipStreamChunk,
     ) -> Result<()> {
         self.now()?
             .storage
             .prepare_child(parent, index, child, chunk)
     }
-    fn seal_children(&self, parent: MessageId, count: u64) -> Result<()> {
+    fn seal_children(&self, parent: XmipMessageId, count: u64) -> Result<()> {
         self.now()?.storage.seal_children(parent, count)
     }
     fn release_children(&self) -> Result<bool> {
@@ -141,25 +141,25 @@ impl XmipStorage for Delegated {
     }
 
     /// Advance one FIFO page and report whether this parent still waits.
-    fn release_through(&self, parent: MessageId) -> Result<bool> {
+    fn release_through(&self, parent: XmipMessageId) -> Result<bool> {
         self.now()?.storage.release_through(parent)
     }
 
-    fn has_publication(&self, parent: MessageId) -> Result<bool> {
+    fn has_publication(&self, parent: XmipMessageId) -> Result<bool> {
         self.now()?.storage.has_publication(parent)
     }
 
-    fn renew_records(&self, parent: MessageId) -> Result<()> {
+    fn renew_records(&self, parent: XmipMessageId) -> Result<()> {
         self.now()?.storage.renew_records(parent)
     }
 
-    fn discard_record(&self, parent: MessageId, stream: StreamId) -> Result<()> {
+    fn discard_record(&self, parent: XmipMessageId, stream: XmipStreamId) -> Result<()> {
         self.now()?.storage.discard_record(parent, stream)
     }
 
     fn publish_records(
         &self,
-        parent: MessageId,
+        parent: XmipMessageId,
         children: Vec<Publication>,
         streams: Vec<u128>,
     ) -> Result<(Vec<Claim>, Durable)> {
@@ -194,7 +194,7 @@ impl XmipStorage for Delegated {
         self.now()?.storage.read_due(queue, part, from, most)
     }
 
-    fn read_claimed(&self, queue: u128, at: u64, journey: JourneyId) -> Result<Claimed> {
+    fn read_claimed(&self, queue: u128, at: u64, journey: XmipJourneyId) -> Result<Claimed> {
         self.now()?.storage.read_claimed(queue, at, journey)
     }
 
@@ -232,7 +232,7 @@ impl XmipStorage for Delegated {
         self.now()?.storage.read_dead(queue, from, most)
     }
 
-    fn read_dead_message(&self, queue: u128, m: MessageId) -> Result<DeadEntry> {
+    fn read_dead_message(&self, queue: u128, m: XmipMessageId) -> Result<DeadEntry> {
         self.now()?.storage.read_dead_message(queue, m)
     }
 
@@ -246,7 +246,7 @@ impl XmipStorage for Delegated {
 
     fn claim(
         &self,
-        journey: JourneyId,
+        journey: XmipJourneyId,
         holder: &str,
         token: u128,
         lease: Duration,
@@ -257,7 +257,7 @@ impl XmipStorage for Delegated {
     /// Durability outlives the loan. A stopping primary syncs before releasing it.
     fn claim_ahead(
         &self,
-        journey: JourneyId,
+        journey: XmipJourneyId,
         holder: &str,
         token: u128,
         lease: Duration,
@@ -292,7 +292,7 @@ impl XmipStorage for Delegated {
         self.now()?.storage.turn(turn)
     }
 
-    fn commit_turn(&self, turn: Box<Turn>, inline: Option<Vec<StreamChunk>>) -> Result<bool> {
+    fn commit_turn(&self, turn: Box<Turn>, inline: Option<Vec<XmipStreamChunk>>) -> Result<bool> {
         self.now()?.storage.commit_turn(turn, inline)
     }
 
@@ -369,8 +369,8 @@ impl XmipStorage for Delegated {
     fn read_kept_audit_stream(
         &self,
         id: AuditId,
-        stream: StreamId,
-    ) -> Result<Option<StreamRecord>> {
+        stream: XmipStreamId,
+    ) -> Result<Option<XmipStreamRecord>> {
         self.now()?.storage.read_kept_audit_stream(id, stream)
     }
 
@@ -381,7 +381,7 @@ impl XmipStorage for Delegated {
     fn read_kept_audit_chunk(
         &self,
         id: AuditId,
-        stream: Option<StreamId>,
+        stream: Option<XmipStreamId>,
         index: u32,
     ) -> Result<Option<Vec<u8>>> {
         self.now()?.storage.read_kept_audit_chunk(id, stream, index)

@@ -2,35 +2,28 @@
 use super::{
     Arc, AuditEntry, AuditId, CHUNK, Claim, DeadEntry, DeadQueue, DuePart, DueQueue, Durable,
     Duration, Embedded, Engine, FailedQueue, HandOn, Head, HeldQueue, InstanceRecord, JOURNEY,
-    JourneyId, JourneyRecord, KeptAudit, MESSAGE, MessageId, MessageRecord, Moved, Op,
-    PersistError, Position, Publication, Query, Replay, Replayed, STREAM, StreamChunk, StreamId,
-    StreamRecord, Turn, Waiter, XmipStorage, chunk_key, dead, due, nanos, row, watch,
+    KeptAudit, MESSAGE, Moved, Op, PersistError, Position, Publication, Query, Replay, Replayed,
+    STREAM, Turn, Waiter, XmipJourneyId, XmipJourneyRecord, XmipMessageId, XmipMessageRecord,
+    XmipStorage, XmipStreamChunk, XmipStreamId, XmipStreamRecord, chunk_key, dead, due, nanos,
+    watch,
 };
 use crate::storage::Reservation;
 use codec::form::Form;
 
 impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
     fn receive_input(&self, input: crate::storage::ReceiveInput) -> Result<bool, PersistError> {
-        let done = if matches!(input, crate::storage::ReceiveInput::Retain(..)) {
-            self.committer.submit(Op::ReceiveInput(input))?
-        } else {
-            self.committer.ahead(Op::ReceiveInput(input))?.0
-        };
-        match done {
-            crate::storage::commit::Done::Yes(more) => Ok(more),
-            _ => Err(crate::storage::record::malformed("missing Receive verdict")),
-        }
+        self.received(input)
     }
 
     fn prepare_chunk(
         &self,
-        piece: StreamChunk,
-        end: Option<StreamRecord>,
+        piece: XmipStreamChunk,
+        end: Option<XmipStreamRecord>,
     ) -> Result<(), PersistError> {
         self.committer.ahead(Op::PrepareChunk(piece, end)).map(drop)
     }
 
-    fn write_chunk(&self, chunk: &StreamChunk) -> Result<(), PersistError> {
+    fn write_chunk(&self, chunk: &XmipStreamChunk) -> Result<(), PersistError> {
         // The next writer batch syncs this unconditional write.
         let key = chunk_key(chunk.stream, chunk.index);
         self.runtime
@@ -39,46 +32,45 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
 
     fn read_chunk(
         &self,
-        stream: StreamId,
+        stream: XmipStreamId,
         index: u32,
-    ) -> Result<Option<StreamChunk>, PersistError> {
+    ) -> Result<Option<XmipStreamChunk>, PersistError> {
         self.read(CHUNK, &chunk_key(stream, index))
     }
 
-    fn write_stream(&self, last: &StreamChunk, stream: &StreamRecord) -> Result<(), PersistError> {
-        // With the last chunk, unsynced as it is: the Publication's sync
-        // makes both durable. Its time is this node's.
-        let written = StreamRecord {
-            written_unix_nanos: row::nanos(self.clock.unix_timestamp_nanos()),
-            ..*stream
-        };
-        let key = chunk_key(last.stream, last.index);
-        let id = stream.stream.value().to_be_bytes().to_vec();
-        self.runtime.apply_deferred(&[
-            (CHUNK, key, Some(last.bytes())),
-            (STREAM, id, Some(written.bytes())),
-        ])
+    fn write_stream(
+        &self,
+        last: &XmipStreamChunk,
+        stream: &XmipStreamRecord,
+    ) -> Result<(), PersistError> {
+        self.stream_ended(last, stream)
     }
 
-    fn read_stream(&self, stream: StreamId) -> Result<Option<StreamRecord>, PersistError> {
+    fn read_stream(&self, stream: XmipStreamId) -> Result<Option<XmipStreamRecord>, PersistError> {
         self.read(STREAM, &stream.value().to_be_bytes())
     }
 
-    fn write_message(&self, message: &MessageRecord) -> Result<(), PersistError> {
+    fn write_message(&self, message: &XmipMessageRecord) -> Result<(), PersistError> {
         let key = message.message.value().to_be_bytes().to_vec();
         self.written(Op::Put(MESSAGE, key, message.bytes()))
     }
 
-    fn read_message(&self, message: MessageId) -> Result<Option<MessageRecord>, PersistError> {
+    fn read_message(
+        &self,
+        message: XmipMessageId,
+    ) -> Result<Option<XmipMessageRecord>, PersistError> {
         self.read(MESSAGE, &message.value().to_be_bytes())
     }
 
-    fn write_journey(&self, journey: &JourneyRecord) -> Result<(), PersistError> {
+    fn write_journey(&self, journey: &XmipJourneyRecord) -> Result<(), PersistError> {
         let key = journey.journey.value().to_be_bytes().to_vec();
         self.written(Op::Put(JOURNEY, key, journey.bytes()))
     }
 
-    fn read_journey(&self, journey: JourneyId) -> Result<Option<JourneyRecord>, PersistError> {
+    fn read_journey(
+        &self,
+        journey: XmipJourneyId,
+    ) -> Result<Option<XmipJourneyRecord>, PersistError> {
         self.read(JOURNEY, &journey.value().to_be_bytes())
     }
 
@@ -90,16 +82,15 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
         &self,
         source: Option<crate::storage::Receipt>,
         digest: [u8; 32],
-        input: Option<crate::storage::ReceiveStreams>,
+        input: Option<crate::storage::XmipReceiveStreams>,
         publication: crate::storage::SourceWrite,
     ) -> Result<(Option<Vec<Claim>>, Durable), PersistError> {
-        use crate::storage::commit::Done;
-        let op = Op::PublishSource(source, digest, input, Box::new(publication));
-        match self.committer.ahead(op)? {
-            (Done::Claims(held), durable) => Ok((Some(held), durable)),
-            (Done::Written, durable) => Ok((None, durable)),
-            _ => Err(crate::storage::record::malformed("missing source receipt")),
-        }
+        self.sourced(Op::PublishSource(
+            source,
+            digest,
+            input,
+            Box::new(publication),
+        ))
     }
 
     fn publish_inputs(
@@ -111,13 +102,17 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
 
     fn publish_batch(
         &self,
-        parent: MessageId,
+        parent: XmipMessageId,
         children: Vec<Publication>,
     ) -> Result<(Vec<Claim>, Durable), PersistError> {
         self.held_ahead(Op::PublishBatch(parent, children))
     }
 
-    fn stage_record(&self, parent: MessageId, chunk: StreamChunk) -> Result<(), PersistError> {
+    fn stage_record(
+        &self,
+        parent: XmipMessageId,
+        chunk: XmipStreamChunk,
+    ) -> Result<(), PersistError> {
         self.committer
             .ahead(Op::StageRecord(parent, chunk))
             .map(drop)
@@ -125,29 +120,33 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
 
     fn publish_inline(
         &self,
-        parent: MessageId,
+        parent: XmipMessageId,
         children: Vec<Publication>,
-        records: Vec<StreamChunk>,
+        records: Vec<XmipStreamChunk>,
     ) -> Result<(Vec<Claim>, Durable), PersistError> {
         self.held_ahead(Op::PublishInline(parent, children, records))
     }
 
-    fn turn_inline(&self, turn: &Turn, records: Vec<StreamChunk>) -> Result<bool, PersistError> {
+    fn turn_inline(
+        &self,
+        turn: &Turn,
+        records: Vec<XmipStreamChunk>,
+    ) -> Result<bool, PersistError> {
         self.commit_turn(Box::new(turn.clone()), Some(records))
     }
 
     fn prepare_child(
         &self,
-        parent: MessageId,
+        parent: XmipMessageId,
         index: u64,
         child: Publication,
-        chunk: StreamChunk,
+        chunk: XmipStreamChunk,
     ) -> Result<(), PersistError> {
         self.committer
             .ahead(Op::Prepare(parent, index, Box::new(child), chunk))
             .map(drop)
     }
-    fn seal_children(&self, parent: MessageId, count: u64) -> Result<(), PersistError> {
+    fn seal_children(&self, parent: XmipMessageId, count: u64) -> Result<(), PersistError> {
         self.committer.submit(Op::Seal(parent, count)).map(drop)
     }
     fn release_children(&self) -> Result<bool, PersistError> {
@@ -155,19 +154,23 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
     }
 
     /// Advance one FIFO page and report whether this parent still waits.
-    fn release_through(&self, parent: MessageId) -> Result<bool, PersistError> {
+    fn release_through(&self, parent: XmipMessageId) -> Result<bool, PersistError> {
         self.yes(Op::ReleaseThrough(parent))
     }
 
-    fn has_publication(&self, parent: MessageId) -> Result<bool, PersistError> {
+    fn has_publication(&self, parent: XmipMessageId) -> Result<bool, PersistError> {
         self.yes(Op::HasPublication(parent))
     }
 
-    fn renew_records(&self, parent: MessageId) -> Result<(), PersistError> {
+    fn renew_records(&self, parent: XmipMessageId) -> Result<(), PersistError> {
         self.committer.ahead(Op::RenewRecords(parent)).map(drop)
     }
 
-    fn discard_record(&self, parent: MessageId, stream: StreamId) -> Result<(), PersistError> {
+    fn discard_record(
+        &self,
+        parent: XmipMessageId,
+        stream: XmipStreamId,
+    ) -> Result<(), PersistError> {
         self.committer
             .ahead(Op::DiscardRecord(parent, stream))
             .map(drop)
@@ -175,7 +178,7 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
 
     fn publish_records(
         &self,
-        parent: MessageId,
+        parent: XmipMessageId,
         children: Vec<Publication>,
         streams: Vec<u128>,
     ) -> Result<(Vec<Claim>, Durable), PersistError> {
@@ -212,7 +215,7 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
     fn read_dead_message(
         &self,
         queue: u128,
-        message: MessageId,
+        message: XmipMessageId,
     ) -> Result<DeadEntry, PersistError> {
         dead::read_one(&self.runtime, queue, message)
     }
@@ -235,7 +238,7 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
 
     fn claim(
         &self,
-        journey: JourneyId,
+        journey: XmipJourneyId,
         holder: &str,
         token: u128,
         lease: Duration,
@@ -252,7 +255,7 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
 
     fn claim_ahead(
         &self,
-        journey: JourneyId,
+        journey: XmipJourneyId,
         holder: &str,
         token: u128,
         lease: Duration,
@@ -284,7 +287,7 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
     fn commit_turn(
         &self,
         turn: Box<Turn>,
-        inline: Option<Vec<StreamChunk>>,
+        inline: Option<Vec<XmipStreamChunk>>,
     ) -> Result<bool, PersistError> {
         self.yes(match inline {
             Some(records) => Op::TurnInline(turn, records),
@@ -366,8 +369,8 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
     fn read_kept_audit_stream(
         &self,
         id: AuditId,
-        stream: StreamId,
-    ) -> Result<Option<StreamRecord>, PersistError> {
+        stream: XmipStreamId,
+    ) -> Result<Option<XmipStreamRecord>, PersistError> {
         self.kept_stream(id, stream)
     }
 
@@ -381,7 +384,7 @@ impl<R: Engine + 'static, A: Engine> XmipStorage for Embedded<R, A> {
     fn read_kept_audit_chunk(
         &self,
         id: AuditId,
-        stream: Option<StreamId>,
+        stream: Option<XmipStreamId>,
         index: u32,
     ) -> Result<Option<Vec<u8>>, PersistError> {
         self.kept_beside(id, stream, index)

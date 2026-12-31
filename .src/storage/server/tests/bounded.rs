@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use net::accepting::{Counts, Limits};
 use net::fixture::holding::{Dribbling, closed, silent};
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 use super::super::accepting::{Accepting, accept};
 use super::super::{ALPN, LISTENER, Serving, StorageServer};
@@ -42,7 +42,7 @@ fn bounded(limits: Limits) -> (StorageServer, Authority) {
 /// its own, is answered.
 fn answered(server: &StorageServer, authority: &Authority) -> bool {
     node(server, authority)
-        .read_journey(JourneyId::new(1))
+        .read_journey(XmipJourneyId::new(1))
         .is_ok()
 }
 
@@ -182,7 +182,7 @@ fn a_stop_joins_every_connection_it_took_those_in_their_handshake_too() {
     });
     let at = server.address();
     let node = node(&server, &authority);
-    node.read_journey(JourneyId::new(1)).expect("answered");
+    node.read_journey(XmipJourneyId::new(1)).expect("answered");
     let mut handshaking = [silent(at, SHORT), silent(at, SHORT), silent(at, SHORT)];
     for tcp in &mut handshaking {
         assert!(!closed(tcp), "taken, and held in its handshake");

@@ -45,16 +45,16 @@ pub(super) fn turned(
     (key, ended): (u128, bool),
 ) {
     published(node, id..id + 1);
-    let claim = node.claim(JourneyId::new(id), &holder(), id, LEASE);
+    let claim = node.claim(XmipJourneyId::new(id), &holder(), id, LEASE);
     let owned = InstanceKey { key, instance };
     let turn = Turn {
         audit: Vec::new(),
         hand_on: HandOn {
             claim: claim.expect("asked").expect("claimed"),
-            result: JourneyRecord {
-                journey: JourneyId::new(id),
+            result: XmipJourneyRecord {
+                journey: XmipJourneyId::new(id),
                 body: b"turned".to_vec(),
-                facts: JourneyFacts::default(),
+                facts: XmipJourneyFacts::default(),
             },
             messages: Vec::new(),
             next: Vec::new(),

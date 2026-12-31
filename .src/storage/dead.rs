@@ -3,7 +3,7 @@
 //! ADR-0013, amendments 2026-10-01 and 2026-10-03).
 //!
 //! **Kept with its Publication.** A Publication that matched nothing
-//! carries its entry, [`DeadMessage`] — the Message's identity, its receive
+//! carries its entry, [`XmipDeadMessage`] — the Message's identity, its receive
 //! context, what its gates concluded, its promoted properties and every
 //! Subscription's reason for declining — and Xmip Storage writes it in the
 //! Publication's one write: the Message and its entry together, or neither,
@@ -21,13 +21,13 @@
 //! ([`Replayed::Before`]), and so does the Publication's write asked again.
 
 use codec::form::Form;
-use xcore::{MessageId, StreamId};
+use xcore::{XmipMessageId, XmipStreamId};
 
 use super::audit_entry::AuditEntry;
 use super::commit::{Batch, DEAD, DEAD_MESSAGE, DEAD_PLACES, JOURNEY};
 use super::hold::{self, Hold};
 use super::queue::{self, Kinds, Placed};
-use super::record::JourneyRecord;
+use super::record::XmipJourneyRecord;
 use crate::{EncryptedStore, Engine, PersistError};
 
 mod form;
@@ -68,12 +68,12 @@ impl Named {
 
 /// A Message nothing matched, as its node's Dead Message Queue keeps it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DeadMessage {
+pub struct XmipDeadMessage {
     /// The queue: the node's Dead Message Queue's identifier.
     pub queue: u128,
-    pub message: MessageId,
+    pub message: XmipMessageId,
     /// The Stream the Message was created over.
-    pub stream: StreamId,
+    pub stream: XmipStreamId,
     /// The node that received it: `xmip:///<cluster>/node/<name>`.
     pub node: String,
     /// The Receive Location it arrived at.
@@ -91,13 +91,13 @@ pub struct DeadMessage {
     pub body: Vec<u8>,
 }
 
-impl Default for DeadMessage {
+impl Default for XmipDeadMessage {
     /// An entry about nothing yet: what a test fills in.
     fn default() -> Self {
         Self {
             queue: 0,
-            message: MessageId::new(0),
-            stream: StreamId::new(0),
+            message: XmipMessageId::new(0),
+            stream: XmipStreamId::new(0),
             node: String::new(),
             location: String::new(),
             received_unix_nanos: 0,
@@ -114,7 +114,7 @@ impl Default for DeadMessage {
 pub struct Dead {
     /// Its place, given by Xmip Storage as it was kept: oldest lowest.
     pub sequence: u64,
-    pub message: DeadMessage,
+    pub message: XmipDeadMessage,
 }
 
 /// A Dead Message Queue as read: its places, how many it holds, and the
@@ -140,8 +140,8 @@ pub struct Replay {
     /// The node's Dead Message Queue.
     pub queue: u128,
     /// The Message the entry is for.
-    pub message: MessageId,
-    pub journeys: Vec<JourneyRecord>,
+    pub message: XmipMessageId,
+    pub journeys: Vec<XmipJourneyRecord>,
     pub held: Vec<Hold>,
     pub audit: AuditEntry,
 }
@@ -176,7 +176,7 @@ pub enum Replayed {
 pub(crate) fn keep<R: Engine>(
     store: &EncryptedStore<R>,
     batch: &mut Batch<'_>,
-    dead: DeadMessage,
+    dead: XmipDeadMessage,
 ) -> Result<(), PersistError> {
     let about = (dead.queue, dead.message.value());
     queue::place(store, batch, KINDS, about, |sequence| Dead {
@@ -237,7 +237,7 @@ pub(crate) fn read<R: Engine>(
 pub(crate) fn read_one<R: Engine>(
     store: &EncryptedStore<R>,
     queue: u128,
-    message: MessageId,
+    message: XmipMessageId,
 ) -> Result<DeadEntry, PersistError> {
     let Some(place) = store.get(DEAD_MESSAGE, &queue::by_key(queue, message.value()))? else {
         return Ok(DeadEntry::Never);
@@ -255,7 +255,7 @@ pub(crate) fn read_one<R: Engine>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::{AuditFacts, MessageFacts, MessageRecord, Publication};
+    use crate::storage::{AuditFacts, Publication, XmipMessageFacts, XmipMessageRecord};
     use codec::cursor::Cursor;
     use std::assert_matches;
     use xcore::AuditId;
@@ -264,10 +264,10 @@ mod tests {
     fn an_entry_and_a_replay_come_back_from_their_bytes_as_they_were() {
         let dead = Dead {
             sequence: 4,
-            message: DeadMessage {
+            message: XmipDeadMessage {
                 queue: 9,
-                message: MessageId::new(1),
-                stream: StreamId::new(2),
+                message: XmipMessageId::new(1),
+                stream: XmipStreamId::new(2),
                 node: "a node".to_string(),
                 location: "a Location".to_string(),
                 received_unix_nanos: -7,
@@ -299,7 +299,8 @@ mod tests {
             );
         }
         assert_matches!(Replayed::from_bytes(&[3]), Err(_));
-        let refused = DeadMessage::read_numbered(&mut Cursor::new(&[2])).expect_err("another form");
+        let refused =
+            XmipDeadMessage::read_numbered(&mut Cursor::new(&[2])).expect_err("another form");
         assert_eq!(
             refused.message,
             "a Dead Message Queue entry of form 2, and this reads form 1"
@@ -308,11 +309,11 @@ mod tests {
 
     /// An entry and the bytes it is written in: its form's number, then its
     /// fields, each laid out by hand here, so a change of the form shows.
-    fn golden() -> (DeadMessage, Vec<u8>) {
-        let dead = DeadMessage {
+    fn golden() -> (XmipDeadMessage, Vec<u8>) {
+        let dead = XmipDeadMessage {
             queue: 9,
-            message: MessageId::new(1),
-            stream: StreamId::new(2),
+            message: XmipMessageId::new(1),
+            stream: XmipStreamId::new(2),
             node: "n".to_string(),
             location: "l".to_string(),
             received_unix_nanos: -7,
@@ -344,7 +345,10 @@ mod tests {
         message.write_numbered(&mut written);
         assert_eq!(written, entry, "numbered");
         let mut cursor = Cursor::new(&entry);
-        assert_eq!(DeadMessage::read_numbered(&mut cursor), Ok(message.clone()));
+        assert_eq!(
+            XmipDeadMessage::read_numbered(&mut cursor),
+            Ok(message.clone())
+        );
         assert!(cursor.is_empty(), "read whole");
         let dead = Dead {
             sequence: 4,
@@ -362,10 +366,10 @@ mod tests {
             facts: AuditFacts::default(),
         };
         let published = Publication {
-            message: MessageRecord {
-                message: MessageId::new(1),
+            message: XmipMessageRecord {
+                message: XmipMessageId::new(1),
                 body: Vec::new(),
-                facts: MessageFacts::default(),
+                facts: XmipMessageFacts::default(),
             },
             journeys: Vec::new(),
             held: Vec::new(),

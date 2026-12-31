@@ -7,9 +7,9 @@ use codec::cursor::Cursor;
 use codec::field;
 use codec::form::{Form, numbered, opened};
 use codec::writer::ByteWriter;
-use xcore::{MessageId, StreamId};
+use xcore::{XmipMessageId, XmipStreamId};
 
-use super::{Dead, DeadEntry, DeadMessage, DeadQueue, Named, Replay, Replayed};
+use super::{Dead, DeadEntry, DeadQueue, Named, Replay, Replayed, XmipDeadMessage};
 use crate::storage::audit_entry::AuditEntry;
 
 impl Form for Named {
@@ -29,14 +29,14 @@ impl Form for Named {
 /// The form's number, the first byte of every entry written.
 const FORM: u8 = 1;
 
-impl DeadMessage {
+impl XmipDeadMessage {
     /// The entry after its form's number, written after what `out` holds:
     /// how its queue keeps it ([`Dead`]) and a Publication hands it on.
     pub(crate) fn write_numbered(&self, out: &mut Vec<u8>) {
         numbered(out, FORM, self);
     }
 
-    /// An entry [`DeadMessage::write_numbered`] wrote, read from where
+    /// An entry [`XmipDeadMessage::write_numbered`] wrote, read from where
     /// `cursor` is.
     ///
     /// # Errors
@@ -49,8 +49,8 @@ impl DeadMessage {
 }
 
 /// The entry's fields, without the form's number
-/// `DeadMessage::write_numbered` writes before them.
-impl Form for DeadMessage {
+/// `XmipDeadMessage::write_numbered` writes before them.
+impl Form for XmipDeadMessage {
     fn write(&self, out: &mut Vec<u8>) {
         out.u128_be(self.queue);
         out.u128_be(self.message.value());
@@ -67,8 +67,8 @@ impl Form for DeadMessage {
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         Ok(Self {
             queue: cursor.u128_be()?,
-            message: MessageId::new(cursor.u128_be()?),
-            stream: StreamId::new(cursor.u128_be()?),
+            message: XmipMessageId::new(cursor.u128_be()?),
+            stream: XmipStreamId::new(cursor.u128_be()?),
             node: field::read_text(cursor)?,
             location: field::read_text(cursor)?,
             received_unix_nanos: cursor.i128_be()?,
@@ -89,7 +89,7 @@ impl Form for Dead {
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         Ok(Self {
             sequence: cursor.u64_be()?,
-            message: DeadMessage::read_numbered(cursor)?,
+            message: XmipDeadMessage::read_numbered(cursor)?,
         })
     }
 }
@@ -124,7 +124,7 @@ impl Form for Replay {
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         Ok(Self {
             queue: cursor.u128_be()?,
-            message: MessageId::new(cursor.u128_be()?),
+            message: XmipMessageId::new(cursor.u128_be()?),
             journeys: Vec::read(cursor)?,
             held: Vec::read(cursor)?,
             audit: AuditEntry::read(cursor)?,

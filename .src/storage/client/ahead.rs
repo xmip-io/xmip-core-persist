@@ -90,16 +90,16 @@ pub(super) mod tests {
 
     use secret::{Held, KekName};
     use xcore::lock::Locked;
-    use xcore::{JourneyId, MessageId};
+    use xcore::{XmipJourneyId, XmipMessageId};
 
     use crate::fixture::{Hooked, Hooks, Memory};
     use crate::storage::authority::{Authority, nodes};
     use crate::storage::client::PASS_OVER;
     use crate::storage::{
-        Embedded, JourneyFacts, JourneyRecord, StorageClient, StorageServer, XmipStorage,
+        Embedded, StorageClient, StorageServer, XmipJourneyFacts, XmipJourneyRecord, XmipStorage,
     };
 
-    const JOURNEY: JourneyId = JourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_00b1);
+    const JOURNEY: XmipJourneyId = XmipJourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_00b1);
     const LEASE: Duration = Duration::from_secs(30);
 
     fn holder() -> String {
@@ -177,15 +177,18 @@ pub(super) mod tests {
         // and asked again, its next request would read the notice instead
         // of its answer.
         hooks.release_syncs();
-        let journey = JourneyRecord {
+        let journey = XmipJourneyRecord {
             journey: JOURNEY,
             body: b"to send".to_vec(),
-            facts: JourneyFacts::default(),
+            facts: XmipJourneyFacts::default(),
         };
         client.write_journey(&journey).expect("its own answer");
         let read = client.read_journey(JOURNEY).expect("its own answer");
         assert_eq!(read.map(|record| record.body), Some(b"to send".to_vec()));
-        assert_eq!(client.read_message(MessageId::new(1)).expect("read"), None);
+        assert_eq!(
+            client.read_message(XmipMessageId::new(1)).expect("read"),
+            None
+        );
         server.stop();
     }
 

@@ -72,7 +72,9 @@ mod monotonic_clock;
 mod operator_state;
 mod origin;
 mod source;
-pub use source::{BatchInput, PRIVATE_IDLE, Receipt, ReceiveInput, ReceiveStreams, SourceWrite};
+pub use source::{
+    BatchInput, PRIVATE_IDLE, Receipt, ReceiveInput, SourceWrite, XmipReceiveStreams,
+};
 mod publication;
 mod query;
 mod queue;
@@ -90,21 +92,21 @@ mod wire;
 
 pub use act::{ActOutcome, ActRecord};
 pub use administration::AdministrationStorage;
-pub use archived::{ArchivedAudit, ArchivedStream, AuditArchive, AuditPage, INLINE_STREAM};
+pub use archived::{ArchivedAudit, AuditArchive, AuditPage, INLINE_STREAM, XmipArchivedStream};
 pub use audit_entry::{AuditBody, AuditEntry};
-pub use audited::{Audited, KeptStream};
+pub use audited::{Audited, XmipKeptStream};
 pub use chain::{canonical_form, carried_streams, chain_digest};
 pub use claim::Reservation;
 pub use claimed::Claimed;
 pub use client::{Reached, StorageClient, statement};
 pub use crossing::CrossingRecord;
 pub use dead::{
-    Dead, DeadEntry, DeadMessage, DeadQueue, Named, Replay, Replayed, dead_message_queue,
+    Dead, DeadEntry, DeadQueue, Named, Replay, Replayed, XmipDeadMessage, dead_message_queue,
 };
 pub use due::{DuePart, DueQueue};
 pub use durable::Durable;
 pub use embedded::{AuditKeeper, Embedded, WRITER_KEPT};
-pub use facts::{AuditFacts, JourneyFacts, MessageFacts};
+pub use facts::{AuditFacts, XmipJourneyFacts, XmipMessageFacts};
 pub use failed::{Failed, FailedQueue, Failure};
 pub use hand_on::{HandOn, Wait};
 pub use hold::{Head, Held, HeldQueue, Hold, named};
@@ -118,11 +120,11 @@ pub use publication::Publication;
 pub use query::{Ask, Query, Span};
 #[cfg(any(test, feature = "test-support"))]
 pub use queue::gap::across_a_gap;
-pub use record::{Claim, JourneyRecord, MessageRecord, StreamChunk};
+pub use record::{Claim, XmipJourneyRecord, XmipMessageRecord, XmipStreamChunk};
 pub use secret::{SecretEntry, SecretRecord, StoredSecrets};
 pub use server::{ALPN, HOLD, LISTENER, Peer, StorageServer};
 pub use standby::{Standing, StorageNode};
-pub use stream::{ChunkReader, Chunked, DIGEST, StreamDigest, StreamRecord};
+pub use stream::{ChunkReader, Chunked, DIGEST, XmipStreamDigest, XmipStreamRecord};
 pub use taken::{ReadWork, ReadWorkError, Taken};
 pub use turn_read::TurnRead;
 pub use watch::{Moved, Position, UNWAITED, Waiter, Watched};
@@ -130,7 +132,7 @@ pub use watch::{Moved, Position, UNWAITED, Waiter, Watched};
 use std::sync::Arc;
 use std::time::Duration;
 
-use xcore::{AuditId, JourneyId, MessageId, StreamId};
+use xcore::{AuditId, XmipJourneyId, XmipMessageId, XmipStreamId};
 
 use crate::PersistError;
 
@@ -165,7 +167,7 @@ pub trait XmipStorage: AdministrationStorage {
     /// # Errors
     ///
     /// When it cannot be written.
-    fn write_chunk(&self, chunk: &StreamChunk) -> Result<(), PersistError>;
+    fn write_chunk(&self, chunk: &XmipStreamChunk) -> Result<(), PersistError>;
 
     /// Stage a Receive or discard one page of its private chunks.
     /// True means another discard page remains.
@@ -182,8 +184,8 @@ pub trait XmipStorage: AdministrationStorage {
     /// Unsupported Storage, a conflicting or expired write, or a failed append.
     fn prepare_chunk(
         &self,
-        _piece: StreamChunk,
-        _end: Option<StreamRecord>,
+        _piece: XmipStreamChunk,
+        _end: Option<XmipStreamRecord>,
     ) -> Result<(), PersistError> {
         Err(PersistError::Failed {
             reason: "tracked preparation output unsupported".into(),
@@ -195,8 +197,11 @@ pub trait XmipStorage: AdministrationStorage {
     /// # Errors
     ///
     /// When it cannot be read, or fails its tag.
-    fn read_chunk(&self, stream: StreamId, index: u32)
-    -> Result<Option<StreamChunk>, PersistError>;
+    fn read_chunk(
+        &self,
+        stream: XmipStreamId,
+        index: u32,
+    ) -> Result<Option<XmipStreamChunk>, PersistError>;
 
     /// Write a Stream's last chunk and the Stream's own record as one write
     /// — durable with the next durable write, as every chunk is
@@ -209,42 +214,52 @@ pub trait XmipStorage: AdministrationStorage {
     /// # Errors
     ///
     /// When it cannot be written.
-    fn write_stream(&self, last: &StreamChunk, stream: &StreamRecord) -> Result<(), PersistError>;
+    fn write_stream(
+        &self,
+        last: &XmipStreamChunk,
+        stream: &XmipStreamRecord,
+    ) -> Result<(), PersistError>;
 
     /// A Stream's own record — its length and its chunks — or `None`.
     ///
     /// # Errors
     ///
     /// When it cannot be read, or fails its tag.
-    fn read_stream(&self, stream: StreamId) -> Result<Option<StreamRecord>, PersistError>;
+    fn read_stream(&self, stream: XmipStreamId) -> Result<Option<XmipStreamRecord>, PersistError>;
 
     /// Write a Message, replacing the last written under its identifier.
     ///
     /// # Errors
     ///
     /// When it cannot be written.
-    fn write_message(&self, message: &MessageRecord) -> Result<(), PersistError>;
+    fn write_message(&self, message: &XmipMessageRecord) -> Result<(), PersistError>;
 
     /// A Message as last written, or `None`.
     ///
     /// # Errors
     ///
     /// When it cannot be read, or fails its tag.
-    fn read_message(&self, message: MessageId) -> Result<Option<MessageRecord>, PersistError>;
+    fn read_message(
+        &self,
+        message: XmipMessageId,
+    ) -> Result<Option<XmipMessageRecord>, PersistError>;
 
     /// Write a Journey, replacing the last written under its identifier.
     ///
     /// # Errors
     ///
     /// When it cannot be written.
-    fn write_journey(&self, journey: &JourneyRecord) -> Result<(), PersistError>;
+    fn write_journey(&self, journey: &XmipJourneyRecord) -> Result<(), PersistError>;
 
     /// A Journey as last written, or `None`.
     ///
     /// # Errors
     ///
     /// When it cannot be read, or fails its tag.
-    fn read_journey(&self, journey: JourneyId) -> Result<Option<JourneyRecord>, PersistError>;
+    fn read_journey(
+        &self,
+        journey: XmipJourneyId,
+    ) -> Result<Option<XmipJourneyRecord>, PersistError>;
 
     /// Write a Publication as one atomic write: its Message, its Journeys,
     /// the ones held, the claims its node takes on them and its audit
@@ -269,7 +284,7 @@ pub trait XmipStorage: AdministrationStorage {
         &self,
         _source: Option<Receipt>,
         _digest: [u8; 32],
-        _input: Option<ReceiveStreams>,
+        _input: Option<XmipReceiveStreams>,
         _publication: SourceWrite,
     ) -> Result<(Option<Vec<Claim>>, Durable), PersistError> {
         Err(PersistError::Failed {
@@ -303,7 +318,7 @@ pub trait XmipStorage: AdministrationStorage {
     /// Never fall back to a sequence of independent writes.
     fn publish_batch(
         &self,
-        _parent: MessageId,
+        _parent: XmipMessageId,
         _children: Vec<Publication>,
     ) -> Result<(Vec<Claim>, Durable), PersistError> {
         Err(PersistError::Failed {
@@ -314,7 +329,11 @@ pub trait XmipStorage: AdministrationStorage {
     /// Stage one child under its parent before publication.
     /// # Errors
     /// Unsupported Storage or a failed write.
-    fn stage_record(&self, _parent: MessageId, _chunk: StreamChunk) -> Result<(), PersistError> {
+    fn stage_record(
+        &self,
+        _parent: XmipMessageId,
+        _chunk: XmipStreamChunk,
+    ) -> Result<(), PersistError> {
         Err(PersistError::Failed {
             reason: "this Storage cannot stage children".into(),
         })
@@ -325,9 +344,9 @@ pub trait XmipStorage: AdministrationStorage {
     /// Unsupported Storage or a rejected publication.
     fn publish_inline(
         &self,
-        _parent: MessageId,
+        _parent: XmipMessageId,
         _children: Vec<Publication>,
-        _records: Vec<StreamChunk>,
+        _records: Vec<XmipStreamChunk>,
     ) -> Result<(Vec<Claim>, Durable), PersistError> {
         Err(PersistError::Failed {
             reason: "inline publication unsupported".into(),
@@ -337,7 +356,11 @@ pub trait XmipStorage: AdministrationStorage {
     /// Commit in-memory children in the same decision as the Work Process turn.
     /// # Errors
     /// Unsupported Storage or a failed turn.
-    fn turn_inline(&self, _turn: &Turn, _records: Vec<StreamChunk>) -> Result<bool, PersistError> {
+    fn turn_inline(
+        &self,
+        _turn: &Turn,
+        _records: Vec<XmipStreamChunk>,
+    ) -> Result<bool, PersistError> {
         Err(PersistError::Failed {
             reason: "inline turn unsupported".into(),
         })
@@ -348,10 +371,10 @@ pub trait XmipStorage: AdministrationStorage {
     /// Unsupported Storage, a conflict or a failed write.
     fn prepare_child(
         &self,
-        _parent: MessageId,
+        _parent: XmipMessageId,
         _index: u64,
         _child: Publication,
-        _chunk: StreamChunk,
+        _chunk: XmipStreamChunk,
     ) -> Result<(), PersistError> {
         Err(PersistError::Failed {
             reason: "child preparation unsupported".into(),
@@ -360,7 +383,7 @@ pub trait XmipStorage: AdministrationStorage {
     /// Make a complete sequence eligible for ordered delivery in one durable write.
     /// # Errors
     /// Unsupported Storage, missing children or a failed write.
-    fn seal_children(&self, _parent: MessageId, _count: u64) -> Result<(), PersistError> {
+    fn seal_children(&self, _parent: XmipMessageId, _count: u64) -> Result<(), PersistError> {
         Err(PersistError::Failed {
             reason: "batch completion unsupported".into(),
         })
@@ -377,7 +400,7 @@ pub trait XmipStorage: AdministrationStorage {
     /// Advance one FIFO page and report whether this parent still waits.
     /// # Errors
     /// Unsupported Storage or a failed page release.
-    fn release_through(&self, _parent: MessageId) -> Result<bool, PersistError> {
+    fn release_through(&self, _parent: XmipMessageId) -> Result<bool, PersistError> {
         self.release_children()
     }
 
@@ -385,7 +408,7 @@ pub trait XmipStorage: AdministrationStorage {
     ///
     /// # Errors
     /// An unavailable decision must leave the input claimed for a later retry.
-    fn has_publication(&self, _message: MessageId) -> Result<bool, PersistError> {
+    fn has_publication(&self, _message: XmipMessageId) -> Result<bool, PersistError> {
         Err(PersistError::Failed {
             reason: "publication lookup unsupported".into(),
         })
@@ -394,7 +417,7 @@ pub trait XmipStorage: AdministrationStorage {
     /// Keep a private batch alive during validation and routing.
     /// # Errors
     /// Unsupported Storage, an expired batch or a failed write.
-    fn renew_records(&self, _parent: MessageId) -> Result<(), PersistError> {
+    fn renew_records(&self, _parent: XmipMessageId) -> Result<(), PersistError> {
         Err(PersistError::Failed {
             reason: "this Storage cannot renew staged children".into(),
         })
@@ -403,7 +426,11 @@ pub trait XmipStorage: AdministrationStorage {
     /// Discard a private child. Published children are protected.
     /// # Errors
     /// Unsupported Storage or a failed write.
-    fn discard_record(&self, _parent: MessageId, _stream: StreamId) -> Result<(), PersistError> {
+    fn discard_record(
+        &self,
+        _parent: XmipMessageId,
+        _stream: XmipStreamId,
+    ) -> Result<(), PersistError> {
         Err(PersistError::Failed {
             reason: "this Storage cannot stage children".into(),
         })
@@ -415,7 +442,7 @@ pub trait XmipStorage: AdministrationStorage {
     /// Unsupported Storage, invalid input or a failed atomic write.
     fn publish_records(
         &self,
-        _parent: MessageId,
+        _parent: XmipMessageId,
         _children: Vec<Publication>,
         _streams: Vec<u128>,
     ) -> Result<(Vec<Claim>, Durable), PersistError> {
@@ -544,8 +571,11 @@ pub trait XmipStorage: AdministrationStorage {
     /// # Errors
     ///
     /// When it cannot be read, or fails its tag.
-    fn read_dead_message(&self, queue: u128, message: MessageId)
-    -> Result<DeadEntry, PersistError>;
+    fn read_dead_message(
+        &self,
+        queue: u128,
+        message: XmipMessageId,
+    ) -> Result<DeadEntry, PersistError>;
 
     /// Replay an entry as one atomic write: the Journeys its Message opened
     /// against the Subscriptions of now, the ones held, and its audit
@@ -574,7 +604,7 @@ pub trait XmipStorage: AdministrationStorage {
         &self,
         queue: u128,
         at: u64,
-        journey: JourneyId,
+        journey: XmipJourneyId,
     ) -> Result<Claimed, PersistError> {
         claimed::read(self, (queue, at), journey)
     }
@@ -591,7 +621,7 @@ pub trait XmipStorage: AdministrationStorage {
     /// When it cannot be read or written.
     fn claim(
         &self,
-        journey: JourneyId,
+        journey: XmipJourneyId,
         holder: &str,
         token: u128,
         lease: Duration,
@@ -617,7 +647,7 @@ pub trait XmipStorage: AdministrationStorage {
         &self,
         queue: u128,
         at: u64,
-        claim: (JourneyId, &str, u128),
+        claim: (XmipJourneyId, &str, u128),
         lease: Duration,
         instance: Option<u128>,
     ) -> Result<Option<Box<Taken>>, PersistError> {
@@ -637,7 +667,7 @@ pub trait XmipStorage: AdministrationStorage {
     /// As [`XmipStorage::claim`].
     fn claim_ahead(
         &self,
-        journey: JourneyId,
+        journey: XmipJourneyId,
         holder: &str,
         token: u128,
         lease: Duration,
@@ -729,7 +759,7 @@ pub trait XmipStorage: AdministrationStorage {
     fn commit_turn(
         &self,
         turn: Box<Turn>,
-        inline: Option<Vec<StreamChunk>>,
+        inline: Option<Vec<XmipStreamChunk>>,
     ) -> Result<bool, PersistError> {
         match inline {
             Some(records) => self.turn_inline(&turn, records),
@@ -876,8 +906,8 @@ pub trait XmipStorage: AdministrationStorage {
     fn read_kept_audit_stream(
         &self,
         id: AuditId,
-        stream: StreamId,
-    ) -> Result<Option<StreamRecord>, PersistError>;
+        stream: XmipStreamId,
+    ) -> Result<Option<XmipStreamRecord>, PersistError>;
 
     /// A chunk of what the keeper kept beside a record in chunks — its body
     /// where `stream` is `None`, else the Stream it carries — by its number,
@@ -891,7 +921,7 @@ pub trait XmipStorage: AdministrationStorage {
     fn read_kept_audit_chunk(
         &self,
         id: AuditId,
-        stream: Option<StreamId>,
+        stream: Option<XmipStreamId>,
         index: u32,
     ) -> Result<Option<Vec<u8>>, PersistError>;
 

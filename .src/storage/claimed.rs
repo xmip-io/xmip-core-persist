@@ -10,12 +10,12 @@
 use codec::cursor::Cursor;
 use codec::form::Form;
 use codec::writer::ByteWriter;
-use xcore::{JourneyId, MessageId, StreamId};
+use xcore::{XmipJourneyId, XmipMessageId, XmipStreamId};
 
 use super::XmipStorage;
 use super::hold::HeldQueue;
-use super::record::{JourneyRecord, MessageRecord};
-use super::stream::StreamRecord;
+use super::record::{XmipJourneyRecord, XmipMessageRecord};
+use super::stream::XmipStreamRecord;
 use crate::PersistError;
 
 /// What `read` found, each `None` where none is kept.
@@ -23,11 +23,11 @@ use crate::PersistError;
 pub struct Claimed {
     /// The queue as read from the place asked, one entry at most.
     pub place: HeldQueue,
-    pub journey: Option<JourneyRecord>,
+    pub journey: Option<XmipJourneyRecord>,
     /// The Message the Journey holds last, as its columns say.
-    pub message: Option<MessageRecord>,
+    pub message: Option<XmipMessageRecord>,
     /// The Stream the Message's first Section is over, as its columns say.
-    pub stream: Option<StreamRecord>,
+    pub stream: Option<XmipStreamRecord>,
 }
 
 /// The place `at` in `queue` read from `storage`, one entry at most, and
@@ -40,16 +40,16 @@ pub struct Claimed {
 pub(super) fn read<S: XmipStorage + ?Sized>(
     storage: &S,
     (queue, at): (u128, u64),
-    journey: JourneyId,
+    journey: XmipJourneyId,
 ) -> Result<Claimed, PersistError> {
     let place = storage.read_held(queue, at, 1)?;
     let journey = storage.read_journey(journey)?;
     let message = match journey.as_ref().and_then(|kept| kept.facts.message) {
-        Some(message) => storage.read_message(MessageId::new(message))?,
+        Some(message) => storage.read_message(XmipMessageId::new(message))?,
         None => None,
     };
     let stream = match message.as_ref().and_then(|kept| kept.facts.stream) {
-        Some(stream) => storage.read_stream(StreamId::new(stream))?,
+        Some(stream) => storage.read_stream(XmipStreamId::new(stream))?,
         None => None,
     };
     Ok(Claimed {
@@ -103,20 +103,25 @@ mod tests {
     use super::*;
     use crate::fixture::crowd::{QUEUE, node};
     use crate::storage::{
-        AuditEntry, AuditFacts, Hold, JourneyFacts, MessageFacts, Publication, StreamChunk,
+        AuditEntry, AuditFacts, Hold, Publication, XmipJourneyFacts, XmipMessageFacts,
+        XmipStreamChunk,
     };
     use xcore::AuditId;
 
     #[test]
     fn a_journey_its_last_message_and_that_message_s_stream_are_read_with_its_place() {
         let (node, _) = node();
-        let (journey, message, stream) = (JourneyId::new(5), MessageId::new(6), StreamId::new(7));
-        let last = StreamChunk {
+        let (journey, message, stream) = (
+            XmipJourneyId::new(5),
+            XmipMessageId::new(6),
+            XmipStreamId::new(7),
+        );
+        let last = XmipStreamChunk {
             stream,
             index: 0,
             bytes: b"order".to_vec(),
         };
-        let record = StreamRecord {
+        let record = XmipStreamRecord {
             stream,
             length: 5,
             chunks: 1,
@@ -125,20 +130,20 @@ mod tests {
         };
         node.write_stream(&last, &record).expect("written");
         let publication = Publication {
-            message: MessageRecord {
+            message: XmipMessageRecord {
                 message,
                 body: b"its Sections".to_vec(),
-                facts: MessageFacts {
+                facts: XmipMessageFacts {
                     stream: Some(stream.value()),
-                    ..MessageFacts::default()
+                    ..XmipMessageFacts::default()
                 },
             },
-            journeys: vec![JourneyRecord {
+            journeys: vec![XmipJourneyRecord {
                 journey,
                 body: b"to send".to_vec(),
-                facts: JourneyFacts {
+                facts: XmipJourneyFacts {
                     message: Some(message.value()),
-                    ..JourneyFacts::default()
+                    ..XmipJourneyFacts::default()
                 },
             }],
             held: vec![Hold {
@@ -164,7 +169,7 @@ mod tests {
         assert_eq!(claimed.message.map(|kept| kept.message), Some(message));
         assert_eq!(claimed.stream.map(|kept| kept.length), Some(5));
         let nothing = node
-            .read_claimed(QUEUE, 1, JourneyId::new(9))
+            .read_claimed(QUEUE, 1, XmipJourneyId::new(9))
             .expect("read");
         assert!(nothing.place.held.is_empty(), "nothing at that place");
         assert_eq!(

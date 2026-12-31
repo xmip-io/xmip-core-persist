@@ -35,11 +35,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 use xcore::latency::{PlainWake, spin, spread, woke_beside_a_plain_wake};
 use xmip_core_persist::storage::standby::Bootstrap;
 use xmip_core_persist::storage::{
-    JourneyFacts, JourneyRecord, Position, StorageClient, StorageNode, Waiter, XmipStorage,
+    Position, StorageClient, StorageNode, Waiter, XmipJourneyFacts, XmipJourneyRecord, XmipStorage,
 };
 
 use super::authority::Authority;
@@ -114,11 +114,11 @@ fn client(listed: &[String], authority: &Authority) -> Arc<StorageClient> {
 }
 
 /// Journey `number`, a small one.
-fn journey(number: u128) -> JourneyRecord {
-    JourneyRecord {
-        journey: JourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_0000 + number),
+fn journey(number: u128) -> XmipJourneyRecord {
+    XmipJourneyRecord {
+        journey: XmipJourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_0000 + number),
         body: vec![b'x'; 64],
-        facts: JourneyFacts::default(),
+        facts: XmipJourneyFacts::default(),
     }
 }
 

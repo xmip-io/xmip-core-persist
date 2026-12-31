@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use secret::{Held, KekName};
-use xcore::{AuditId, StreamId, SystemClock};
+use xcore::{AuditId, SystemClock, XmipStreamId};
 
 use super::*;
 use crate::EncryptedStore;
@@ -40,7 +40,7 @@ fn entry(id: u128, streams: &[u128]) -> AuditEntry {
         body: format!("[[record]]\naudit_id = \"{id}\"\n\n").into_bytes(),
         audited: (!streams.is_empty()).then(|| Audited {
             message: b"the Message".to_vec(),
-            streams: streams.iter().map(|id| StreamId::new(*id)).collect(),
+            streams: streams.iter().map(|id| XmipStreamId::new(*id)).collect(),
         }),
         facts: AuditFacts::default(),
     }

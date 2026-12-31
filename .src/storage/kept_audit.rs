@@ -10,7 +10,7 @@
 use codec::cursor::Cursor;
 use codec::form::Form;
 use codec::writer::ByteWriter;
-use xcore::{AuditId, StreamId};
+use xcore::{AuditId, XmipStreamId};
 
 use super::facts::AuditFacts;
 
@@ -24,7 +24,7 @@ pub struct KeptAudit {
     pub id: AuditId,
     /// The Streams it carries, in its order, each once: each a row of the
     /// `audit_stream` table beside it.
-    pub streams: Vec<StreamId>,
+    pub streams: Vec<XmipStreamId>,
     pub facts: AuditFacts,
 }
 
@@ -41,7 +41,7 @@ impl Form for KeptAudit {
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         let id = AuditId::new(cursor.u128_be()?);
         let streams = (0..cursor.how_many()?)
-            .map(|_| cursor.u128_be().map(StreamId::new))
+            .map(|_| cursor.u128_be().map(XmipStreamId::new))
             .collect::<Result<_, _>>()?;
         Ok(Self {
             id,

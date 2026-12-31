@@ -6,7 +6,7 @@ use codec::cursor::Cursor;
 use codec::field;
 use codec::form::Form;
 use codec::writer::ByteWriter;
-use xcore::JourneyId;
+use xcore::XmipJourneyId;
 
 use super::{Held, HeldQueue, Hold};
 
@@ -37,9 +37,9 @@ impl Hold {
     fn fields<'a, B>(
         cursor: &mut Cursor<'a>,
         body: impl FnOnce(&'a [u8]) -> B,
-    ) -> codec::Result<(u128, JourneyId, B)> {
+    ) -> codec::Result<(u128, XmipJourneyId, B)> {
         let queue = cursor.u128_be()?;
-        let journey = JourneyId::new(cursor.u128_be()?);
+        let journey = XmipJourneyId::new(cursor.u128_be()?);
         Ok((queue, journey, body(field::read_counted(cursor)?)))
     }
 }
@@ -75,7 +75,7 @@ impl Form for Held {
 impl Held {
     /// The Journey of the Message held in `bytes`, read without copying its
     /// body: whose claim holds it (`super::watch`; 2026-11-17).
-    pub(crate) fn journey_of(bytes: &[u8]) -> codec::Result<JourneyId> {
+    pub(crate) fn journey_of(bytes: &[u8]) -> codec::Result<XmipJourneyId> {
         let mut cursor = Cursor::new(bytes);
         cursor.u64_be()?;
         let (_, journey, ()) = Hold::fields(&mut cursor, drop)?;

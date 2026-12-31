@@ -1,7 +1,7 @@
 //! A Publication as Xmip Storage keeps it: the Message a receive made, the
 //! Journeys it opened — one per matched Subscription — the ones a paused
 //! Subscription holds ([`super::Hold`]), its Dead Message Queue entry where
-//! nothing matched ([`super::DeadMessage`]), and the audit record that says
+//! nothing matched ([`super::XmipDeadMessage`]), and the audit record that says
 //! so, written as one (`runtime-model.md` section 5: *Publication — the
 //! Message record in the Ledger, audited*).
 //!
@@ -42,26 +42,26 @@ use super::audit_entry::AuditEntry;
 use super::claim;
 use super::claimed::{read_optional, write_optional};
 use super::commit::{Batch, CLAIM, DEAD_MESSAGE, HELD_JOURNEY, JOURNEY, MESSAGE, PUBLICATION};
-use super::dead::{self, DeadMessage};
+use super::dead::{self, XmipDeadMessage};
 use super::hold::{self, Hold};
 use super::hop::{self, HOP, Hop, hop_id};
 use super::origin::ORIGIN;
 use super::queue::by_key;
-use super::record::{Claim, JourneyRecord, MessageRecord};
+use super::record::{Claim, XmipJourneyRecord, XmipMessageRecord};
 use crate::{EncryptedStore, Engine, PersistError};
 
 /// A Message, the Journeys it opened, the ones held, its Dead Message Queue
 /// entry, and the audit record of its Publication.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Publication {
-    pub message: MessageRecord,
+    pub message: XmipMessageRecord,
     /// One per matched Subscription; none where nothing matched.
-    pub journeys: Vec<JourneyRecord>,
+    pub journeys: Vec<XmipJourneyRecord>,
     /// Those of `journeys` a paused Subscription holds, each kept at the
     /// end of its queue.
     pub held: Vec<Hold>,
     /// Where nothing matched: the entry its node's Dead Message Queue keeps.
-    pub dead: Option<DeadMessage>,
+    pub dead: Option<XmipDeadMessage>,
     pub audit: AuditEntry,
     /// Those of `journeys` the publishing node claims in the same write, to
     /// carry on itself on its own Send pool, each for `lease_nanos` from
@@ -250,12 +250,12 @@ impl Form for Publication {
 
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         Ok(Self {
-            message: MessageRecord::read(cursor)?,
+            message: XmipMessageRecord::read(cursor)?,
             journeys: Vec::read(cursor)?,
             held: Vec::read(cursor)?,
             dead: match cursor.byte()? {
                 0 => None,
-                _ => Some(DeadMessage::read_numbered(cursor)?),
+                _ => Some(XmipDeadMessage::read_numbered(cursor)?),
             },
             audit: AuditEntry::read(cursor)?,
             claims: Vec::read(cursor)?,
@@ -268,40 +268,40 @@ impl Form for Publication {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::{AuditFacts, JourneyFacts, MessageFacts};
+    use crate::storage::{AuditFacts, XmipJourneyFacts, XmipMessageFacts};
     use std::assert_matches;
-    use xcore::{AuditId, JourneyId, MessageId};
+    use xcore::{AuditId, XmipJourneyId, XmipMessageId};
 
     #[test]
     fn a_publication_comes_back_from_its_bytes_as_it_was() {
         let publication = Publication {
-            message: MessageRecord {
-                message: MessageId::new(1),
+            message: XmipMessageRecord {
+                message: XmipMessageId::new(1),
                 body: b"message".to_vec(),
-                facts: MessageFacts::default(),
+                facts: XmipMessageFacts::default(),
             },
             journeys: vec![
-                JourneyRecord {
-                    journey: JourneyId::new(2),
+                XmipJourneyRecord {
+                    journey: XmipJourneyId::new(2),
                     body: b"to billing".to_vec(),
-                    facts: JourneyFacts::default(),
+                    facts: XmipJourneyFacts::default(),
                 },
-                JourneyRecord {
-                    journey: JourneyId::new(3),
+                XmipJourneyRecord {
+                    journey: XmipJourneyId::new(3),
                     body: b"to archive".to_vec(),
-                    facts: JourneyFacts::default(),
+                    facts: XmipJourneyFacts::default(),
                 },
             ],
             held: vec![Hold {
                 queue: 5,
-                journey: JourneyId::new(3),
+                journey: XmipJourneyId::new(3),
                 body: b"held".to_vec(),
             }],
-            dead: Some(DeadMessage {
+            dead: Some(XmipDeadMessage {
                 queue: 6,
-                message: MessageId::new(1),
+                message: XmipMessageId::new(1),
                 node: "a node".to_string(),
-                ..DeadMessage::default()
+                ..XmipDeadMessage::default()
             }),
             audit: AuditEntry {
                 id: AuditId::new(4),
@@ -310,7 +310,7 @@ mod tests {
                 facts: AuditFacts::default(),
             },
             claims: vec![Claim {
-                journey: JourneyId::new(2),
+                journey: XmipJourneyId::new(2),
                 holder: configure::fixture::test_cluster().node_scope(0),
                 token: 11,
                 until_unix_nanos: 0,
@@ -336,7 +336,7 @@ mod tests {
     fn claiming() -> Publication {
         Publication {
             claims: vec![Claim {
-                journey: JourneyId::new(1),
+                journey: XmipJourneyId::new(1),
                 holder: configure::fixture::test_cluster().node_scope(0),
                 token: 11,
                 until_unix_nanos: 0,

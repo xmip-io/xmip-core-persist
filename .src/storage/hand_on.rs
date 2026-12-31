@@ -11,7 +11,7 @@ use super::claimed::{read_optional, write_optional};
 use super::failed::Failure;
 use super::hold::Hold;
 use super::hop::Hop;
-use super::record::{Claim, JourneyRecord, MessageRecord};
+use super::record::{Claim, XmipJourneyRecord, XmipMessageRecord};
 
 /// One step handed on: its result, what it made and the Journeys of the
 /// Messages that go on from it, written with the claim released, as one
@@ -22,11 +22,11 @@ use super::record::{Claim, JourneyRecord, MessageRecord};
 pub struct HandOn {
     pub claim: Claim,
     /// The claimed Message's Journey as the step left it.
-    pub result: JourneyRecord,
+    pub result: XmipJourneyRecord,
     /// The Messages the step made.
-    pub messages: Vec<MessageRecord>,
+    pub messages: Vec<XmipMessageRecord>,
     /// The Journeys of the Messages that go on from it.
-    pub next: Vec<JourneyRecord>,
+    pub next: Vec<XmipJourneyRecord>,
     /// The queues the claimed Message leaves: its place in each let go of
     /// — a send that is done, or a held Message moved on.
     pub leaves: Vec<u128>,
@@ -107,7 +107,7 @@ impl Form for HandOn {
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         Ok(Self {
             claim: Claim::read(cursor)?,
-            result: JourneyRecord::read(cursor)?,
+            result: XmipJourneyRecord::read(cursor)?,
             messages: Vec::read(cursor)?,
             next: Vec::read(cursor)?,
             leaves: read_queues(cursor)?,
@@ -149,13 +149,13 @@ fn read_queues(cursor: &mut Cursor<'_>) -> codec::Result<Vec<u128>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::{JourneyFacts, MessageFacts};
-    use xcore::{JourneyId, MessageId};
+    use crate::storage::{XmipJourneyFacts, XmipMessageFacts};
+    use xcore::{XmipJourneyId, XmipMessageId};
 
     #[test]
     fn a_hand_on_comes_back_from_its_bytes_as_it_was() {
         let claim = Claim {
-            journey: JourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_0007),
+            journey: XmipJourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_0007),
             holder: configure::fixture::test_cluster().node_scope(0),
             token: 42,
             until_unix_nanos: -5,
@@ -163,15 +163,15 @@ mod tests {
         };
         let hand_on = HandOn {
             claim: claim.clone(),
-            result: JourneyRecord {
+            result: XmipJourneyRecord {
                 journey: claim.journey,
                 body: b"done".to_vec(),
-                facts: JourneyFacts::default(),
+                facts: XmipJourneyFacts::default(),
             },
-            messages: vec![MessageRecord {
-                message: MessageId::new(8),
+            messages: vec![XmipMessageRecord {
+                message: XmipMessageId::new(8),
                 body: vec![0, 1, 2],
-                facts: MessageFacts::default(),
+                facts: XmipMessageFacts::default(),
             }],
             next: Vec::new(),
             leaves: vec![7, 8],

@@ -13,9 +13,9 @@ use codec::cursor::Cursor;
 use codec::field;
 use codec::form::Form;
 use codec::writer::ByteWriter;
-use xcore::{JourneyId, MessageId, StreamId};
+use xcore::{XmipJourneyId, XmipMessageId, XmipStreamId};
 
-use super::facts::{JourneyFacts, MessageFacts};
+use super::facts::{XmipJourneyFacts, XmipMessageFacts};
 use crate::PersistError;
 
 /// A piece of a Stream: a Stream is written in chunks, never whole in
@@ -23,8 +23,8 @@ use crate::PersistError;
 /// Stream ends where it has no further chunk; its Message keeps its length,
 /// which a reader holds what it read to (the owner, 2026-10-09).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StreamChunk {
-    pub stream: StreamId,
+pub struct XmipStreamChunk {
+    pub stream: XmipStreamId,
     /// Its number in the Stream, from zero.
     pub index: u32,
     pub bytes: Vec<u8>,
@@ -32,20 +32,20 @@ pub struct StreamChunk {
 
 /// A Message as a step wrote it to the Ledger.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MessageRecord {
-    pub message: MessageId,
+pub struct XmipMessageRecord {
+    pub message: XmipMessageId,
     pub body: Vec<u8>,
     /// What its table keeps of it in columns of their own (`super::facts`).
-    pub facts: MessageFacts,
+    pub facts: XmipMessageFacts,
 }
 
 /// A Journey as a step wrote it to the Ledger.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct JourneyRecord {
-    pub journey: JourneyId,
+pub struct XmipJourneyRecord {
+    pub journey: XmipJourneyId,
     pub body: Vec<u8>,
     /// What its table keeps of it in columns of their own (`super::facts`).
-    pub facts: JourneyFacts,
+    pub facts: XmipJourneyFacts,
 }
 
 /// A claim on a Message, by its Journey: who holds it, by which token, until when
@@ -53,7 +53,7 @@ pub struct JourneyRecord {
 /// Storage node's, so no two claimants' clocks are compared.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Claim {
-    pub journey: JourneyId,
+    pub journey: XmipJourneyId,
     /// The node holding it: `xmip:///<cluster>/node/<name>`.
     pub holder: String,
     /// The claimant's own `UUIDv7` for this claim: a renewal, a release or a
@@ -72,7 +72,7 @@ pub struct Claim {
 impl Claim {
     /// The claim on `journey` that `holder` asks for under `token`: its
     /// lapse and its fence are Xmip Storage's to set as it takes it.
-    pub(crate) fn asked(journey: JourneyId, holder: &str, token: u128) -> Self {
+    pub(crate) fn asked(journey: XmipJourneyId, holder: &str, token: u128) -> Self {
         Self {
             journey,
             holder: holder.to_string(),
@@ -92,7 +92,7 @@ pub(crate) fn malformed(reason: impl Into<String>) -> PersistError {
     }
 }
 
-impl Form for StreamChunk {
+impl Form for XmipStreamChunk {
     fn capacity(&self) -> usize {
         self.bytes.len() + 32
     }
@@ -104,14 +104,14 @@ impl Form for StreamChunk {
 
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         Ok(Self {
-            stream: StreamId::new(cursor.u128_be()?),
+            stream: XmipStreamId::new(cursor.u128_be()?),
             index: cursor.u32_be()?,
             bytes: field::read_counted(cursor)?.to_vec(),
         })
     }
 }
 
-impl Form for MessageRecord {
+impl Form for XmipMessageRecord {
     /// Its identifier, its body counted and its facts at their longest
     /// (2026-11-20; until then 64 bytes for the facts, so it grew).
     fn capacity(&self) -> usize {
@@ -126,14 +126,14 @@ impl Form for MessageRecord {
 
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         Ok(Self {
-            message: MessageId::new(cursor.u128_be()?),
+            message: XmipMessageId::new(cursor.u128_be()?),
             body: field::read_counted(cursor)?.to_vec(),
-            facts: MessageFacts::read(cursor)?,
+            facts: XmipMessageFacts::read(cursor)?,
         })
     }
 }
 
-impl Form for JourneyRecord {
+impl Form for XmipJourneyRecord {
     /// As a Message's record's (2026-11-20).
     fn capacity(&self) -> usize {
         16 + codec::varint::MAX_LENGTH + self.body.len() + self.facts.capacity()
@@ -147,9 +147,9 @@ impl Form for JourneyRecord {
 
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         Ok(Self {
-            journey: JourneyId::new(cursor.u128_be()?),
+            journey: XmipJourneyId::new(cursor.u128_be()?),
             body: field::read_counted(cursor)?.to_vec(),
-            facts: JourneyFacts::read(cursor)?,
+            facts: XmipJourneyFacts::read(cursor)?,
         })
     }
 }
@@ -171,7 +171,7 @@ impl Form for Claim {
 
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         Ok(Self {
-            journey: JourneyId::new(cursor.u128_be()?),
+            journey: XmipJourneyId::new(cursor.u128_be()?),
             holder: field::read_text(cursor)?,
             token: cursor.u128_be()?,
             until_unix_nanos: cursor.i128_be()?,
@@ -194,7 +194,7 @@ mod tests {
 
     fn claim() -> Claim {
         Claim {
-            journey: JourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_0007),
+            journey: XmipJourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_0007),
             holder: configure::fixture::test_cluster().node_scope(0),
             token: 42,
             until_unix_nanos: -5,
@@ -204,13 +204,13 @@ mod tests {
 
     #[test]
     fn every_record_comes_back_from_its_bytes_as_it_was() {
-        let chunk = StreamChunk {
-            stream: StreamId::new(9),
+        let chunk = XmipStreamChunk {
+            stream: XmipStreamId::new(9),
             index: 3,
             bytes: b"<Order/>".to_vec(),
         };
         assert_eq!(
-            StreamChunk::from_bytes(&chunk.bytes()).expect("chunk"),
+            XmipStreamChunk::from_bytes(&chunk.bytes()).expect("chunk"),
             chunk
         );
     }
@@ -228,29 +228,29 @@ mod tests {
         use super::super::facts::AuditFacts;
         use xcore::AuditId;
         let words = |word: &str| word.repeat(3);
-        let message = MessageRecord {
-            message: MessageId::new(1),
+        let message = XmipMessageRecord {
+            message: XmipMessageId::new(1),
             body: vec![7; 300],
-            facts: MessageFacts {
+            facts: XmipMessageFacts {
                 created_by: words("Receive"),
                 priority: words("Normal"),
                 execution_profile: words("Business"),
                 durability: words("Recoverable"),
                 party: Some(words("partner-x")),
                 stream: Some(4),
-                ..MessageFacts::default()
+                ..XmipMessageFacts::default()
             },
         };
-        let journey = JourneyRecord {
-            journey: JourneyId::new(2),
+        let journey = XmipJourneyRecord {
+            journey: XmipJourneyId::new(2),
             body: vec![8; 200],
-            facts: JourneyFacts {
+            facts: XmipJourneyFacts {
                 state: words("Queued"),
                 subscription: Some(words("billing")),
                 send_port: Some(words("Billing")),
                 message: Some(1),
                 origin: Some(3),
-                ..JourneyFacts::default()
+                ..XmipJourneyFacts::default()
             },
         };
         let audit = Box::new(AuditEntry {
@@ -258,7 +258,7 @@ mod tests {
             body: vec![9; 400],
             audited: Some(Audited {
                 message: vec![1; 600],
-                streams: vec![StreamId::new(4), StreamId::new(6)],
+                streams: vec![XmipStreamId::new(4), XmipStreamId::new(6)],
             }),
             facts: AuditFacts {
                 action: words("publish"),

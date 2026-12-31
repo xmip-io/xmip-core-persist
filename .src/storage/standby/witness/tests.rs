@@ -28,7 +28,7 @@ fn witnessed() -> Arc<Copies> {
     let until = clock
         .monotonic_nanos()
         .saturating_add(nanos(Duration::from_secs(600)));
-    let grant = Claim::asked(JourneyId::new(1), "storage/1", 1);
+    let grant = Claim::asked(XmipJourneyId::new(1), "storage/1", 1);
     let copies = Arc::new(Copies::new(5, [1; DATABASES], 1 << 20));
     let witness = Witness {
         client,

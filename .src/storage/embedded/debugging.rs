@@ -6,7 +6,9 @@
 
 use codec::form::Form;
 use debugger::Which;
-use debugger::{Activation, Breakpoint, Change, MOST_BREAKPOINTS, PausedJourney, Read, Standing};
+use debugger::{
+    Activation, Breakpoint, Change, MOST_BREAKPOINTS, Read, Standing, XmipPausedJourney,
+};
 use xcore::lock::Locked;
 
 use super::super::debugging::{
@@ -77,7 +79,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
                 if self.paused_journey(*journey)?.is_none() {
                     return Ok(false);
                 }
-                record(PAUSED_JOURNEY, *journey, None::<&PausedJourney>)
+                record(PAUSED_JOURNEY, *journey, None::<&XmipPausedJourney>)
             }
         };
         self.debugger_written(now, written)?;
@@ -152,7 +154,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
 
     /// Whether `asked` pauses at its breakpoint, its hit counted, and the
     /// records that say so.
-    fn paused(&self, now: &Activation, asked: &PausedJourney) -> Result<Pauses, PersistError> {
+    fn paused(&self, now: &Activation, asked: &XmipPausedJourney) -> Result<Pauses, PersistError> {
         if self.paused_journey(asked.journey)?.is_some() {
             // Asked again after a lost answer.
             return Ok(Pauses::Already);
@@ -181,7 +183,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
             self.indexed(tables, records)?;
             return Ok(Pauses::Passes);
         }
-        let paused = PausedJourney {
+        let paused = XmipPausedJourney {
             place: now.revision.saturating_add(1),
             resumed_by: None,
             ..asked.clone()
@@ -215,7 +217,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
         index: (&str, &str),
         from: (u64, u64),
         most: u32,
-        paused: &mut Vec<PausedJourney>,
+        paused: &mut Vec<XmipPausedJourney>,
     ) -> Result<(), PersistError> {
         let found = self.administration_columns.find(
             &self.administration,
@@ -244,7 +246,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
         self.administration_record(BREAKPOINT, id)
     }
 
-    fn paused_journey(&self, journey: u128) -> Result<Option<PausedJourney>, PersistError> {
+    fn paused_journey(&self, journey: u128) -> Result<Option<XmipPausedJourney>, PersistError> {
         self.administration_record(PAUSED_JOURNEY, journey)
     }
 }

@@ -6,7 +6,7 @@ use xcore::clock::Stepped;
 /// `source` publishing the Message `id`, its receipt kept for `kept`.
 fn ask(source: u8, id: u128, kept: Duration) -> Op {
     let mut publication = crate::fixture::crowd::publication(1..2);
-    publication.message.message = xcore::MessageId::new(id);
+    publication.message.message = xcore::XmipMessageId::new(id);
     let source = [source; 32];
     Op::PublishSource(
         Some(Receipt { source, kept }),
@@ -107,7 +107,7 @@ fn each_publication_retires_more_than_it_adds() {
 #[test]
 fn an_incomplete_seal_leaves_no_receipt() {
     let (writer, _) = writer(&Arc::default(), &Arc::default(), &keys());
-    let incomplete = crate::storage::SourceWrite::Seal(xcore::MessageId::new(1), 2);
+    let incomplete = crate::storage::SourceWrite::Seal(xcore::XmipMessageId::new(1), 2);
     let receipt = Receipt {
         source: [1; 32],
         kept: MINUTE,
@@ -123,23 +123,23 @@ fn an_incomplete_seal_leaves_no_receipt() {
 #[test]
 fn legacy_private_children_reenter_cleanup_only_with_matching_evidence() {
     use super::super::{CHUNK, PUBLICATION, STREAM, debatch};
-    use crate::storage::{ReceiveInput, StreamChunk, StreamDigest, StreamRecord};
+    use crate::storage::{ReceiveInput, XmipStreamChunk, XmipStreamDigest, XmipStreamRecord};
     use codec::form::Form;
-    use xcore::{MessageId, StreamId};
+    use xcore::{XmipMessageId, XmipStreamId};
     let (memory, hooks, keys) = (Arc::default(), Arc::default(), keys());
     let clock = Arc::new(Stepped::at(1_000));
     let (writer, store) = writer_at(&memory, &hooks, &keys, Arc::clone(&clock) as Arc<dyn Clock>);
-    let parent = MessageId::new(73);
+    let parent = XmipMessageId::new(73);
     for id in 1..=4 {
-        let stream = StreamId::new(id);
-        let chunk = StreamChunk {
+        let stream = XmipStreamId::new(id);
+        let chunk = XmipStreamChunk {
             stream,
             index: 0,
             bytes: vec![7],
         };
-        let mut digest = StreamDigest::default();
+        let mut digest = XmipStreamDigest::default();
         digest.update(&chunk.bytes);
-        let record = StreamRecord {
+        let record = XmipStreamRecord {
             stream,
             length: 1,
             chunks: 1,
@@ -177,7 +177,7 @@ fn legacy_private_children_reenter_cleanup_only_with_matching_evidence() {
     let (again, store) = writer_at(&memory, &hooks, &keys, clock);
     again.submit(Op::Maintenance).expect("sweep after restart");
     for id in 1_u128..=4 {
-        let at = crate::storage::stream::chunk_key(StreamId::new(id), 0);
+        let at = crate::storage::stream::chunk_key(XmipStreamId::new(id), 0);
         assert_eq!(
             store
                 .get(STREAM, &id.to_be_bytes())

@@ -2,10 +2,10 @@
 //! record in which database is one, and its row read from it, or stamped as
 //! it is written.
 
-use debugger::{Activation, Breakpoint, PausedJourney};
+use debugger::{Activation, Breakpoint, XmipPausedJourney};
 
 use super::super::act::{ACT, ActRecord};
-use super::super::audited::{KEPT_AUDIT_STREAMS, KeptStream};
+use super::super::audited::{KEPT_AUDIT_STREAMS, XmipKeptStream};
 use super::super::commit::{DEAD, HELD, JOURNEY, MESSAGE};
 use super::super::crossing::{CROSSING, CrossingRecord};
 use super::super::dead::Dead;
@@ -17,7 +17,7 @@ use super::super::instance::{INSTANCE, InstanceRecord};
 use super::super::kept_audit::KeptAudit;
 use super::super::membership::{MEMBERSHIP, MemberRecord};
 use super::super::operator_state::{SCOPE_PAUSE, ScopePauseRecord};
-use super::super::record::{JourneyRecord, MessageRecord};
+use super::super::record::{XmipJourneyRecord, XmipMessageRecord};
 use super::super::row::{Columned, Row};
 use super::super::schema::Database;
 use super::super::secret::{KeptSecret, SECRET};
@@ -97,13 +97,13 @@ impl Searched {
     /// kept.
     pub(super) fn row(self, bytes: &[u8]) -> Result<(Row, u128), PersistError> {
         match self {
-            Self::Journey => row::<JourneyRecord>(bytes),
-            Self::Message => row::<MessageRecord>(bytes),
+            Self::Journey => row::<XmipJourneyRecord>(bytes),
+            Self::Message => row::<XmipMessageRecord>(bytes),
             Self::Held => row::<Held>(bytes),
             Self::Dead => row::<Dead>(bytes),
             Self::Failed => row::<Failed>(bytes),
             Self::Audit => row::<KeptAudit>(bytes),
-            Self::AuditStream => row::<KeptStream>(bytes),
+            Self::AuditStream => row::<XmipKeptStream>(bytes),
             Self::ScopePause => row::<ScopePauseRecord>(bytes),
             Self::Secret => row::<KeptSecret>(bytes),
             Self::Membership => row::<MemberRecord>(bytes),
@@ -113,7 +113,7 @@ impl Searched {
             Self::Crossing => row::<CrossingRecord>(bytes),
             Self::Debugger => row::<Activation>(bytes),
             Self::Breakpoint => row::<Breakpoint>(bytes),
-            Self::PausedJourney => row::<PausedJourney>(bytes),
+            Self::PausedJourney => row::<XmipPausedJourney>(bytes),
         }
     }
 
@@ -126,13 +126,13 @@ impl Searched {
         now: u64,
     ) -> Result<(Vec<u8>, Row, u128), PersistError> {
         match self {
-            Self::Journey => stamp::<JourneyRecord>(bytes, before, now),
-            Self::Message => stamp::<MessageRecord>(bytes, before, now),
+            Self::Journey => stamp::<XmipJourneyRecord>(bytes, before, now),
+            Self::Message => stamp::<XmipMessageRecord>(bytes, before, now),
             Self::Held => stamp::<Held>(bytes, before, now),
             Self::Dead => stamp::<Dead>(bytes, before, now),
             Self::Failed => stamp::<Failed>(bytes, before, now),
             Self::Audit => stamp::<KeptAudit>(bytes, before, now),
-            Self::AuditStream => stamp::<KeptStream>(bytes, before, now),
+            Self::AuditStream => stamp::<XmipKeptStream>(bytes, before, now),
             Self::ScopePause => stamp::<ScopePauseRecord>(bytes, before, now),
             Self::Secret => stamp::<KeptSecret>(bytes, before, now),
             Self::Membership => stamp::<MemberRecord>(bytes, before, now),
@@ -142,7 +142,7 @@ impl Searched {
             Self::Crossing => stamp::<CrossingRecord>(bytes, before, now),
             Self::Debugger => stamp::<Activation>(bytes, before, now),
             Self::Breakpoint => stamp::<Breakpoint>(bytes, before, now),
-            Self::PausedJourney => stamp::<PausedJourney>(bytes, before, now),
+            Self::PausedJourney => stamp::<XmipPausedJourney>(bytes, before, now),
         }
     }
 }

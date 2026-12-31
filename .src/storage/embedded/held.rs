@@ -33,7 +33,7 @@ mod tests {
     use std::time::Duration;
 
     use secret::{Held, KekName};
-    use xcore::JourneyId;
+    use xcore::XmipJourneyId;
 
     use crate::fixture::crowd::{LEASE, QUEUE, hand_on, publication};
     use crate::fixture::{Hooked, Hooks, Memory};
@@ -52,7 +52,7 @@ mod tests {
         let head = node.read_head(QUEUE, 1).expect("read");
         assert!(head.moving.is_none(), "no write under way moved it");
         let holder = configure::fixture::test_cluster().node_scope(0);
-        let claim = node.claim(JourneyId::new(1), &holder, 1, LEASE);
+        let claim = node.claim(XmipJourneyId::new(1), &holder, 1, LEASE);
         let mut first = hand_on(claim.expect("asked").expect("claimed"));
         first.leaves = vec![QUEUE];
         hooks.hold_syncs();
@@ -64,7 +64,7 @@ mod tests {
         let head = node.read_head(QUEUE, 1).expect("read");
         assert_eq!(
             head.held.held[0].hold.journey,
-            JourneyId::new(2),
+            XmipJourneyId::new(2),
             "the next heads it: the hand-on is readable"
         );
         let moving = head.moving.expect("the hand-on, not yet durable");

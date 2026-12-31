@@ -10,7 +10,7 @@ impl StorageClient {
         &self,
         queue: u128,
         at: u64,
-        claim: (xcore::JourneyId, &str, u128),
+        claim: (xcore::XmipJourneyId, &str, u128),
         lease: Duration,
         instance: Option<u128>,
     ) -> Result<Option<Box<Taken>>, PersistError> {
@@ -32,7 +32,7 @@ mod tests {
     use crate::fixture::crowd::{LEASE, QUEUE, publication};
     use crate::storage::XmipStorage;
     use std::sync::Arc;
-    use xcore::JourneyId;
+    use xcore::XmipJourneyId;
 
     #[test]
     fn a_claim_read_packet_waits_for_the_claim_to_be_durable() {
@@ -44,7 +44,13 @@ mod tests {
             let client = Arc::clone(&client);
             std::thread::spawn(move || {
                 let holder = configure::fixture::test_cluster().node_scope(0);
-                client.claim_read(QUEUE, 0, (JourneyId::new(1), &holder, 1), LEASE, Some(1))
+                client.claim_read(
+                    QUEUE,
+                    0,
+                    (XmipJourneyId::new(1), &holder, 1),
+                    LEASE,
+                    Some(1),
+                )
             })
         };
         let held = hooks.wait_held(Duration::from_secs(10));

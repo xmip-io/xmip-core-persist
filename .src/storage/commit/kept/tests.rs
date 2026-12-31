@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize};
 
 use secret::{Held, KekName};
-use xcore::{Clock, JourneyId, SystemClock};
+use xcore::{Clock, SystemClock, XmipJourneyId};
 
 use super::super::waiting::Decides;
 use super::super::{Op, Recorded, Writer};
@@ -119,7 +119,7 @@ fn writer(hooks: &Arc<Hooks>) -> Writer<Hooked<Memory>> {
 fn claim(number: u128) -> Op {
     Op::Claim {
         claim: Claim {
-            journey: JourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_0000 + number),
+            journey: XmipJourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_0000 + number),
             holder: configure::fixture::test_cluster().node_scope(0),
             token: number,
             until_unix_nanos: 0,
@@ -169,7 +169,7 @@ fn a_hand_on_of_a_message_just_published_reads_none_of_its_records_from_the_stor
     let (node, _) = node();
     published(&node, 1..2);
     let holder = configure::fixture::test_cluster().node_scope(0);
-    let claim = node.claim(JourneyId::new(1), &holder, 1, LEASE);
+    let claim = node.claim(XmipJourneyId::new(1), &holder, 1, LEASE);
     let mut sent = hand_on(claim.expect("asked").expect("claimed"));
     sent.leaves = vec![QUEUE];
     let counted = node.runtime().engine();

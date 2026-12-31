@@ -13,7 +13,7 @@ use super::super::wire::{Answer, Request};
 use super::StorageClient;
 use crate::PersistError;
 use crate::storage::Durable;
-use crate::storage::{DeadEntry, JourneyRecord, KeptAudit, SecretRecord};
+use crate::storage::{DeadEntry, KeptAudit, SecretRecord, XmipJourneyRecord};
 
 /// A replay's result, kept by the Storage node.
 pub(super) fn replayed(answer: Answer) -> Result<super::super::Replayed, Answer> {
@@ -24,7 +24,7 @@ pub(super) fn replayed(answer: Answer) -> Result<super::super::Replayed, Answer>
 }
 
 /// A stream's descriptor, including a kept audit stream.
-pub(super) fn stream(answer: Answer) -> Result<Option<super::super::StreamRecord>, Answer> {
+pub(super) fn stream(answer: Answer) -> Result<Option<super::super::XmipStreamRecord>, Answer> {
     match answer {
         Answer::Stream(stream) => Ok(stream),
         other => Err(other),
@@ -223,7 +223,7 @@ pub(super) fn dead_entry(answer: Answer) -> Result<DeadEntry, Answer> {
     }
 }
 
-pub(super) fn journey(answer: Answer) -> Result<Option<JourneyRecord>, Answer> {
+pub(super) fn journey(answer: Answer) -> Result<Option<XmipJourneyRecord>, Answer> {
     match answer {
         Answer::Journey(record) => Ok(record.map(|record| *record)),
         other => Err(other),

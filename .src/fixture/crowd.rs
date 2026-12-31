@@ -7,13 +7,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use xcore::clock::Stepped;
-use xcore::{AuditId, Clock, JourneyId, MessageId};
+use xcore::{AuditId, Clock, XmipJourneyId, XmipMessageId};
 
 use super::{Counted, Memory};
 use crate::EncryptedStore;
 use crate::storage::{
-    AuditEntry, AuditFacts, Claim, Embedded, Failure, HandOn, Hold, JourneyFacts, JourneyRecord,
-    MessageFacts, MessageRecord, Publication, Wait, XmipStorage,
+    AuditEntry, AuditFacts, Claim, Embedded, Failure, HandOn, Hold, Publication, Wait,
+    XmipJourneyFacts, XmipJourneyRecord, XmipMessageFacts, XmipMessageRecord, XmipStorage,
 };
 
 /// The queue every Message here is held in.
@@ -61,21 +61,21 @@ pub fn published(node: &Node, ids: std::ops::Range<u128>) {
 /// [`QUEUE`], as [`published`] writes it.
 #[must_use]
 pub fn publication(ids: std::ops::Range<u128>) -> Publication {
-    let journey = |id| JourneyRecord {
-        journey: JourneyId::new(id),
+    let journey = |id| XmipJourneyRecord {
+        journey: XmipJourneyId::new(id),
         body: b"to send".to_vec(),
-        facts: JourneyFacts::default(),
+        facts: XmipJourneyFacts::default(),
     };
     let hold = |id| Hold {
         queue: QUEUE,
-        journey: JourneyId::new(id),
+        journey: XmipJourneyId::new(id),
         body: Vec::new(),
     };
     Publication {
-        message: MessageRecord {
-            message: MessageId::new(ids.start),
+        message: XmipMessageRecord {
+            message: XmipMessageId::new(ids.start),
             body: Vec::new(),
-            facts: MessageFacts::default(),
+            facts: XmipMessageFacts::default(),
         },
         journeys: ids.clone().map(journey).collect(),
         held: ids.clone().map(hold).collect(),
@@ -99,7 +99,7 @@ pub fn publication(ids: std::ops::Range<u128>) -> Publication {
 ///
 /// Where the claim or the hand-on is refused.
 pub fn handed_by(node: &Node, holder: &str, id: u128, how: impl FnOnce(&mut HandOn)) {
-    let claim = node.claim(JourneyId::new(id), holder, id, LEASE);
+    let claim = node.claim(XmipJourneyId::new(id), holder, id, LEASE);
     let mut hand_on = hand_on(claim.expect("asked").expect("claimed"));
     how(&mut hand_on);
     assert!(node.hand_on(hand_on).expect("handed on").0);
@@ -110,10 +110,10 @@ pub fn handed_by(node: &Node, holder: &str, id: u128, how: impl FnOnce(&mut Hand
 #[must_use]
 pub fn hand_on(claim: Claim) -> HandOn {
     HandOn {
-        result: JourneyRecord {
+        result: XmipJourneyRecord {
             journey: claim.journey,
             body: b"tried".to_vec(),
-            facts: JourneyFacts::default(),
+            facts: XmipJourneyFacts::default(),
         },
         claim,
         messages: Vec::new(),

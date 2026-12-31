@@ -1,12 +1,12 @@
 //! The final decision a Receive source receipt must accompany.
-use super::{Publication, StreamChunk};
-use xcore::MessageId;
+use super::{Publication, XmipStreamChunk};
+use xcore::XmipMessageId;
 pub(super) fn checkpoint_key(source: &[u8; 32]) -> Vec<u8> {
     [b"receive/position/v1/".as_slice(), source].concat()
 }
 
 /// That the Message a claim named was published, as another.
-pub(super) fn received_key(received: MessageId) -> Vec<u8> {
+pub(super) fn received_key(received: XmipMessageId) -> Vec<u8> {
     let id = received.value().to_be_bytes();
     [b"receive/message/".as_slice(), &id].concat()
 }
@@ -14,30 +14,30 @@ pub(super) fn received_key(received: MessageId) -> Vec<u8> {
 /// The original belongs to retention. Only the final conversion, if any,
 /// belongs to the published Message. The receipt always hashes the original.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReceiveStreams {
+pub struct XmipReceiveStreams {
     /// Last accepted position of an ordered source scoped to this Location.
     pub checkpoint: Option<Box<([u8; 32], String)>>,
-    pub original: xcore::StreamId,
-    pub converted: Option<(xcore::StreamId, [u8; 32])>,
+    pub original: xcore::XmipStreamId,
+    pub converted: Option<(xcore::XmipStreamId, [u8; 32])>,
     /// The Message its source's claim named, where the claim names one: what a
     /// recovering source asks for, however many steps made the published
     /// Message out of it.
-    pub received: Option<MessageId>,
+    pub received: Option<XmipMessageId>,
 }
 
 /// One bounded step in the lifetime of a Receive Stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReceiveInput {
     /// Append a chunk, and with the last one the Stream's record.
-    Append(StreamChunk, Option<super::StreamRecord>),
+    Append(XmipStreamChunk, Option<super::XmipStreamRecord>),
     /// Remove one page of an unpublished attempt. Published Streams are protected.
-    Discard(xcore::StreamId),
+    Discard(xcore::XmipStreamId),
     /// Refresh the private originals and prepared input on processing progress.
-    Renew(xcore::StreamId, Option<xcore::StreamId>),
+    Renew(xcore::XmipStreamId, Option<xcore::XmipStreamId>),
     /// Recover a known legacy private child. Never infer ownership from age.
-    Reindex(MessageId, xcore::StreamId),
+    Reindex(XmipMessageId, xcore::XmipStreamId),
     /// Keep a complete, authorized but refused original for correction (ADR-0013).
-    Retain(xcore::StreamId, [u8; 32]),
+    Retain(xcore::XmipStreamId, [u8; 32]),
 }
 
 /// Shared idle allowance for abandoned private Ledger data.
@@ -57,15 +57,15 @@ pub enum SourceWrite {
     /// One routed or unmatched Message.
     One(Box<Publication>),
     /// Small Debatch held in memory.
-    Inline(MessageId, Vec<Publication>, Vec<StreamChunk>),
+    Inline(XmipMessageId, Vec<Publication>, Vec<XmipStreamChunk>),
     /// Debatch whose private Streams have already been written.
-    Records(MessageId, Vec<Publication>, Vec<u128>),
+    Records(XmipMessageId, Vec<Publication>, Vec<u128>),
     /// The final decision for incrementally prepared children.
-    Seal(MessageId, u64),
+    Seal(XmipMessageId, u64),
 }
 
 impl SourceWrite {
-    pub(super) fn message(&self) -> MessageId {
+    pub(super) fn message(&self) -> XmipMessageId {
         match self {
             Self::One(one) => one.message.message,
             Self::Inline(parent, ..) | Self::Records(parent, ..) | Self::Seal(parent, _) => *parent,
@@ -80,7 +80,7 @@ impl SourceWrite {
 pub struct BatchInput {
     /// Of the original.
     pub digest: [u8; 32],
-    pub streams: ReceiveStreams,
+    pub streams: XmipReceiveStreams,
     pub write: SourceWrite,
 }
 
