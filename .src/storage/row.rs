@@ -9,8 +9,9 @@ use super::audited::XmipKeptStream;
 use super::dead::Dead;
 use super::failed::Failed;
 use super::hold::Held;
+use super::journey::XmipJourneyStandingRecord;
 use super::kept_audit::KeptAudit;
-use super::record::{XmipJourneyRecord, XmipMessageRecord};
+use super::record::{XmipJourneyEntryRecord, XmipJourneyRecord, XmipMessageRecord};
 
 /// A value of a column: a time, a count, a flag, words, an identifier or
 /// bytes, each as it is.
@@ -72,15 +73,12 @@ impl Columned for XmipJourneyRecord {
 
     fn stamp(&mut self, now: u64, before: Option<&Self>) {
         self.facts.created_unix_nanos = before.map_or(now, |b| b.facts.created_unix_nanos);
-        self.facts.updated_unix_nanos = now;
     }
 
     fn row(&self) -> Row {
         let facts = &self.facts;
         vec![
             ("created_at", Some(time(facts.created_unix_nanos))),
-            ("updated_at", Some(time(facts.updated_unix_nanos))),
-            ("state", Some(text(&facts.state))),
             ("previous_journey", id(facts.previous_journey)),
             ("subscription", text_maybe(facts.subscription.as_ref())),
             (
@@ -88,15 +86,60 @@ impl Columned for XmipJourneyRecord {
                 text_maybe(facts.cause_work_process.as_ref()),
             ),
             ("depth", Some(count(facts.depth))),
-            ("work_process", text_maybe(facts.work_process.as_ref())),
             ("send_port", text_maybe(facts.send_port.as_ref())),
+            ("message", id(facts.message)),
+            ("origin", id(facts.origin)),
+            ("group_delivery", id(facts.group_delivery)),
+        ]
+    }
+}
+
+impl Columned for XmipJourneyEntryRecord {
+    /// Its Xmip Journey's: an entry is found by it and its number.
+    fn id(&self) -> u128 {
+        self.journey.value()
+    }
+
+    fn stamp(&mut self, now: u64, _: Option<&Self>) {
+        self.facts.written_unix_nanos = now;
+    }
+
+    fn row(&self) -> Row {
+        let facts = &self.facts;
+        vec![
+            ("number", Some(count(self.number))),
+            ("written_at", Some(time(facts.written_unix_nanos))),
+            ("state", Some(text(&facts.state))),
+            ("work_process", text_maybe(facts.work_process.as_ref())),
             ("send_location", Some(count(facts.send_location))),
             ("attempts", Some(count(facts.attempts))),
             ("message", id(facts.message)),
-            ("origin", id(facts.origin)),
             ("open", Some(Value::Flag(facts.open))),
-            ("group_delivery", id(facts.group_delivery)),
             ("group_open", Some(Value::Flag(facts.group_open))),
+        ]
+    }
+}
+
+impl Columned for XmipJourneyStandingRecord {
+    fn id(&self) -> u128 {
+        self.journey.value()
+    }
+
+    fn stamp(&mut self, now: u64, _: Option<&Self>) {
+        self.updated_unix_nanos = now;
+    }
+
+    fn row(&self) -> Row {
+        vec![
+            ("entries", Some(count(self.entries))),
+            ("updated_at", Some(time(self.updated_unix_nanos))),
+            ("state", Some(text(&self.state))),
+            ("send_port", text_maybe(self.send_port.as_ref())),
+            ("message", id(self.message)),
+            ("origin", id(self.origin)),
+            ("open", Some(Value::Flag(self.open))),
+            ("group_delivery", id(self.group_delivery)),
+            ("group_open", Some(Value::Flag(self.group_open))),
         ]
     }
 }

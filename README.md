@@ -90,8 +90,19 @@ A read error or panic returns the successful claim beside that outcome, so its
 caller can release it or fail its Journey through the existing handling. A refused
 claim performs no reads. Update Storage servers before clients using this packet.
 
+- **Written once.** A `XmipStream`'s chunks and its end, a `XmipMessage`, a
+  `XmipJourney` and each entry of one are written once and never over (the
+  owner, 2026-12-31). The same write asked again, after an answer that was
+  lost, writes nothing; another under the same identifier is refused, by a
+  Publication and a hand-on too. A Journey does not grow: each entry is a
+  record of its own under the next number (`XmipJourneyEntryRecord`), and an
+  entry of another number, or of a Journey that is not written, is refused.
+  Where a Journey stands (`journey_standing`) is a lookup a search is answered
+  from, made here from its entries in the same write. It is the one record of
+  them that changes, no writer sends it, and it is not evidence.
 - **`XmipStorage`** — the operations, once: write and read a Stream chunk, a
-  Message, a Journey; `publish` a receive's Publication — its Message, the
+  Message, a Journey; read where a Journey stands and any entry of it
+  (`read_journey_standing`, `read_journey_entry`); `publish` a receive's Publication — its Message, the
   Journeys it opened, the ones a paused Subscription holds and the rest in
   the queue of the Send Port each leads to, the claims its node takes on
   those it sends itself (`Publication::claims`, for `lease_nanos`), its
@@ -327,10 +338,10 @@ claim performs no reads. Update Storage servers before clients using this packet
   records one index of one table finds (`Query`, `Ask`, `Span`), which the
   caller reads as it reads any record.
 - **Laid-out columns** (the owner, 2026-10-09: *Store it in the clear*,
-  *All columns shall be laid out*) — the Journey, Message,
+  *All columns shall be laid out*) — the Journey, Journey entry, Journey standing, Message,
   held, Dead Message Queue, crossing, audit, scope pause and Subscription state tables keep every
   single value of their records in columns of their own, in the clear,
-  beside the sealed body; a list — entries, Sections, context, properties,
+  beside the sealed body; a list — Sections, context, properties,
   declines — stays in the body alone, never a table of its own. An audit
   record holds no reference but its Journey, Message and execution: its
   artifact spelled out — kind, name, version — and its node and cluster by
@@ -355,8 +366,8 @@ claim performs no reads. Update Storage servers before clients using this packet
   and Definition, newest first (`Ask::HopsAt`; ADR-0066, amendment
   2026-12-09).
   The writer
-  says the values, typed, beside the body (`XmipJourneyFacts`, `XmipMessageFacts`,
-  `AuditFacts`; the runtime fills them in one place from its objects); the
+  says the values, typed, beside the body (`XmipJourneyFacts`, `XmipJourneyEntryFacts`,
+  `XmipMessageFacts`, `AuditFacts`; the runtime fills them in one place from its objects); the
   times are Xmip Storage's, on its clock. A database server keeps them as
   columns and indexes; the embedded engines, which have no columns, keep
   each index as entries of its own, their values in the clear as the

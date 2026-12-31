@@ -6,21 +6,26 @@ use std::time::Duration;
 
 use xcore::{AuditId, XmipJourneyId, XmipMessageId, XmipStreamId};
 
-use super::super::wire::Request;
+use super::super::wire::{Answer, Request};
 use super::StorageClient;
 use super::expected::{
     audit, bytes, claimed, count, crossings, dead_entry, dead_queue, done, due_queue, failed_queue,
-    held, kept_hop, kept_instance, population, records, replayed, yes,
+    held, journey, journey_entry, journey_standing, kept_hop, kept_instance, population, records,
+    replayed, reserved, turn_read, yes,
 };
 use crate::PersistError;
 use crate::storage::{
-    AuditEntry, Claim, Claimed, CrossingRecord, DeadEntry, DeadQueue, DuePart, DueQueue, Durable,
-    FailedQueue, HandOn, Head, HeldQueue, HopRecord, InstanceRecord, KeptAudit, LifeIndex, Moved,
-    Position, ProcessPopulation, Publication, Query, Replay, Replayed, Taken, Turn, Waiter,
-    XmipJourneyRecord, XmipMessageRecord, XmipStorage, XmipStreamChunk, XmipStreamRecord,
+    AuditEntry, BatchInput, Claim, Claimed, CrossingRecord, DeadEntry, DeadQueue, DuePart,
+    DueQueue, Durable, FailedQueue, HandOn, Head, HeldQueue, HopRecord, InstanceRecord, KeptAudit,
+    LifeIndex, Moved, Position, ProcessPopulation, Publication, Query, Replay, Replayed, Taken,
+    Turn, Waiter, XmipJourneyEntryRecord, XmipJourneyRecord, XmipKeptJourney, XmipMessageRecord,
+    XmipStorage, XmipStreamChunk, XmipStreamRecord,
 };
 
 type Result<T> = std::result::Result<T, PersistError>;
+
+/// This node's claims on what was published, and when it is durable.
+type Published = Result<(Vec<Claim>, Durable)>;
 
 impl XmipStorage for StorageClient {
     fn claim_read(
@@ -76,7 +81,7 @@ impl XmipStorage for StorageClient {
     }
 
     /// Answered by the Storage node once durable there.
-    fn publish(&self, publication: Publication) -> Result<(Vec<Claim>, Durable)> {
+    fn publish(&self, publication: Publication) -> Published {
         self.published(&Request::Publish(Box::new(publication)))
     }
 
@@ -87,7 +92,6 @@ impl XmipStorage for StorageClient {
         input: Option<crate::storage::XmipReceiveStreams>,
         publication: crate::storage::SourceWrite,
     ) -> Result<(Option<Vec<Claim>>, Durable)> {
-        use super::super::wire::Answer;
         let request = Request::PublishSource(source, digest, input, Box::new(publication));
         let answer = self.request(&request, |a| match a {
             Answer::Done => Ok(None),
@@ -97,18 +101,11 @@ impl XmipStorage for StorageClient {
         Ok((answer, Durable::kept()))
     }
 
-    fn publish_inputs(
-        &self,
-        inputs: Vec<crate::storage::BatchInput>,
-    ) -> Result<(Vec<Claim>, Durable)> {
+    fn publish_inputs(&self, inputs: Vec<BatchInput>) -> Published {
         self.published(&Request::PublishInputs(inputs))
     }
 
-    fn publish_batch(
-        &self,
-        parent: XmipMessageId,
-        children: Vec<Publication>,
-    ) -> Result<(Vec<Claim>, Durable)> {
+    fn publish_batch(&self, parent: XmipMessageId, children: Vec<Publication>) -> Published {
         self.published(&Request::PublishBatch(parent, children))
     }
 
@@ -121,7 +118,7 @@ impl XmipStorage for StorageClient {
         parent: XmipMessageId,
         children: Vec<Publication>,
         records: Vec<XmipStreamChunk>,
-    ) -> Result<(Vec<Claim>, Durable)> {
+    ) -> Published {
         self.published(&Request::PublishInline(parent, children, records))
     }
 
@@ -136,10 +133,8 @@ impl XmipStorage for StorageClient {
         child: Publication,
         chunk: XmipStreamChunk,
     ) -> Result<()> {
-        self.request(
-            &Request::Prepare(parent, index, Box::new(child), chunk),
-            done,
-        )
+        let request = Request::Prepare(parent, index, Box::new(child), chunk);
+        self.request(&request, done)
     }
     fn seal_children(&self, parent: XmipMessageId, count: u64) -> Result<()> {
         self.request(&Request::Seal(parent, count), done)
@@ -170,9 +165,8 @@ impl XmipStorage for StorageClient {
         parent: XmipMessageId,
         children: Vec<Publication>,
         streams: Vec<u128>,
-    ) -> Result<(Vec<Claim>, Durable)> {
-        let request = Request::PublishRecords(parent, children, streams);
-        self.published(&request)
+    ) -> Published {
+        self.published(&Request::PublishRecords(parent, children, streams))
     }
 
     fn read_held(&self, queue: u128, from: u64, most: u32) -> Result<HeldQueue> {
@@ -224,13 +218,25 @@ impl XmipStorage for StorageClient {
         self.request(&Request::Replay(Box::new(replay.clone())), replayed)
     }
 
-    fn read_journey(&self, journey: XmipJourneyId) -> Result<Option<XmipJourneyRecord>> {
-        self.request(&Request::ReadJourney(journey), super::expected::journey)
+    fn read_journey(&self, id: XmipJourneyId) -> Result<Option<XmipJourneyRecord>> {
+        self.request(&Request::ReadJourney(id), journey)
+    }
+
+    fn read_journey_standing(&self, id: XmipJourneyId) -> Result<Option<XmipKeptJourney>> {
+        self.request(&Request::ReadJourneyStanding(id), journey_standing)
+    }
+
+    fn read_journey_entry(
+        &self,
+        id: XmipJourneyId,
+        number: u32,
+    ) -> Result<Option<XmipJourneyEntryRecord>> {
+        self.request(&Request::ReadJourneyEntry(id, number), journey_entry)
     }
 
     fn reserve(&self, claim: Claim, lease: Duration) -> Result<crate::storage::Reservation> {
         let nanos = xcore::clock::nanos_u64(lease);
-        self.request(&Request::Reserve(claim, nanos), super::expected::reserved)
+        self.request(&Request::Reserve(claim, nanos), reserved)
     }
 
     fn claim(
@@ -317,13 +323,7 @@ impl XmipStorage for StorageClient {
     }
 
     fn read_turn(&self, keys: &[u128], journey: u128) -> Result<crate::storage::TurnRead> {
-        super::expected::expected(
-            self.ask(&Request::ReadTurn(keys.to_vec(), journey))?,
-            |answer| match answer {
-                super::Answer::TurnRead(turn) => Ok(*turn),
-                other => Err(other),
-            },
-        )
+        self.request(&Request::ReadTurn(keys.to_vec(), journey), turn_read)
     }
 
     fn read_instance_for(

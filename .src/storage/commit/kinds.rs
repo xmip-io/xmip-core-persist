@@ -6,6 +6,10 @@ pub(crate) const CHUNK: &str = "chunk";
 pub(crate) const STREAM: &str = "stream";
 pub(crate) const MESSAGE: &str = "message";
 pub(crate) const JOURNEY: &str = "journey";
+/// A Xmip Journey's entries, each under its number, and where it stands
+/// (`super::super::journey`).
+pub(crate) const JOURNEY_ENTRY: &str = "journey-entry";
+pub(crate) const JOURNEY_STANDING: &str = "journey-standing";
 pub(crate) const CLAIM: &str = "claim";
 pub(crate) const AUDIT: &str = "audit";
 pub(crate) const HELD: &str = "held";

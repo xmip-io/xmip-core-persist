@@ -12,7 +12,7 @@ use xcore::{Clock, XmipJourneyId};
 
 use super::super::{DUE_PLACES, DuePlaces, NO_RETRY, places_key, said};
 use crate::EncryptedStore;
-use crate::fixture::crowd::{HOUR, LEASE, QUEUE, hand_on, publication};
+use crate::fixture::crowd::{HOUR, LEASE, QUEUE, hand_on, next, publication};
 use crate::fixture::{Hooked, Hooks, Memory};
 use crate::storage::commit::HELD;
 use crate::storage::queue::entry_key;
@@ -62,7 +62,7 @@ impl Opened {
 fn handed(node: &Node, id: u128, how: impl FnOnce(&mut HandOn)) -> bool {
     let holder = configure::fixture::test_cluster().node_scope(0);
     let claim = node.claim(XmipJourneyId::new(id), &holder, id, LEASE);
-    let mut handing = hand_on(claim.expect("asked").expect("claimed"));
+    let mut handing = next(node, hand_on(claim.expect("asked").expect("claimed")));
     how(&mut handing);
     node.hand_on(handing).is_ok_and(|(taken, _)| taken)
 }

@@ -9,14 +9,15 @@
 //! Ledger, its places held in the order written; a Stream's place in one
 //! is held by its origin — the Message it was received as — from its
 //! Publication on, and the Journeys born from it count whether it still
-//! needs it: each says, in its own record, its origin and whether it is
-//! open (`XmipJourneyFacts::origin` and `open`).
+//! needs it: each says its origin (`XmipJourneyFacts::origin`), and each of
+//! its entries whether it is open (`XmipJourneyEntryFacts::open`).
 //!
 //! And, 2026-10-27, of a Send Port Group: *The result is a set of ports
 //! that succeeded or failed … one has to accumulate the results.* A
 //! delivery by a Group naming a Correlation holds its key until every
 //! member has succeeded or failed: each member says its delivery and
-//! whether it is open (`XmipJourneyFacts::group_delivery` and `group_open`).
+//! whether it is open (`XmipJourneyFacts::group_delivery`,
+//! `XmipJourneyEntryFacts::group_open`).
 //!
 //! Xmip Storage counts them in the write that writes them, here, so no
 //! step can count them wrong: the last that closes lets the holder's places
@@ -27,9 +28,9 @@ use codec::form::Form;
 use codec::writer::ByteWriter;
 use xcore::XmipJourneyId;
 
-use super::commit::{Batch, JOURNEY};
+use super::commit::Batch;
 use super::hold::{self, Hold};
-use super::record::XmipJourneyRecord;
+use super::journey::XmipJourneyStandingRecord;
 use crate::{EncryptedStore, Engine, PersistError};
 
 /// Where a holder's count of open Journeys and its places are kept.
@@ -61,35 +62,31 @@ impl Form for Origin {
     }
 }
 
-/// The holders `record` counts toward, each with whether it keeps it
+/// The holders `standing` counts toward, each with whether it keeps it
 /// open: its origin, and its Send Port Group delivery.
-fn holders(record: &XmipJourneyRecord) -> [(Option<u128>, bool); 2] {
-    let facts = &record.facts;
+const fn holders(standing: &XmipJourneyStandingRecord) -> [(Option<u128>, bool); 2] {
     [
-        (facts.origin, facts.open),
-        (facts.group_delivery, facts.group_open),
+        (standing.origin, standing.open),
+        (standing.group_delivery, standing.group_open),
     ]
 }
 
-/// `record`, about to be written in `batch`, counted for each holder it
-/// names: each Journey that opens or closes moves the holder's count, the
+/// A Xmip Journey about to stand as `after`, where it stood as `before` — none
+/// where it is opened — counted in `batch` for each holder it names: each Journey that opens or closes moves the holder's count, the
 /// queues `places` holds it a place in are kept beside it, and the last to
 /// close lets every place go and the count with it. Nothing for a holder
-/// whose openness did not change and that takes no place. The Journey it
-/// replaces, as the batch read it: what it is written over
-/// (`Batch::replaced`), decoded once.
+/// whose openness did not change and that takes no place.
 pub(crate) fn counted<R: Engine>(
     store: &EncryptedStore<R>,
     batch: &mut Batch<'_>,
-    record: &XmipJourneyRecord,
+    (before, after): (
+        Option<&XmipJourneyStandingRecord>,
+        &XmipJourneyStandingRecord,
+    ),
     places: &[Hold],
-) -> Result<Option<XmipJourneyRecord>, PersistError> {
-    let before = batch
-        .read(store, JOURNEY, &record.journey.value().to_be_bytes())?
-        .map(|bytes| XmipJourneyRecord::from_bytes(&bytes))
-        .transpose()?;
-    let kept = before.as_ref().map(holders);
-    for (at, (holder, open)) in holders(record).into_iter().enumerate() {
+) -> Result<(), PersistError> {
+    let kept = before.map(holders);
+    for (at, (holder, open)) in holders(after).into_iter().enumerate() {
         let Some(holder) = holder else {
             continue;
         };
@@ -104,7 +101,7 @@ pub(crate) fn counted<R: Engine>(
             )?;
         }
     }
-    Ok(before)
+    Ok(())
 }
 
 /// One Journey of `holder` opened or closed, `moved` saying which where

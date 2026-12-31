@@ -16,10 +16,13 @@ use super::super::failed::FailedQueue;
 use super::super::hold::HeldQueue;
 use super::super::hop::HopRecord;
 use super::super::instance::InstanceRecord;
+use super::super::journey::XmipKeptJourney;
 use super::super::kept_audit::KeptAudit;
 use super::super::membership::MemberRecord;
 use super::super::operator_state::{ScopePauseRecord, SubscriptionStateRecord};
-use super::super::record::{Claim, XmipJourneyRecord, XmipMessageRecord, XmipStreamChunk};
+use super::super::record::{
+    Claim, XmipJourneyEntryRecord, XmipJourneyRecord, XmipMessageRecord, XmipStreamChunk,
+};
 use super::super::secret::{SecretEntry, SecretRecord};
 use super::super::standby::{Follower, Standing};
 use super::super::stream::XmipStreamRecord;
@@ -32,6 +35,8 @@ pub(crate) enum Answer {
     Chunk(Option<XmipStreamChunk>),
     Message(Option<Box<XmipMessageRecord>>),
     Journey(Option<Box<XmipJourneyRecord>>),
+    JourneyStanding(Option<Box<XmipKeptJourney>>),
+    JourneyEntry(Option<Box<XmipJourneyEntryRecord>>),
     Claim(Option<Claim>),
     Remaining(u64),
     /// The claims a Publication's node holds.
@@ -232,6 +237,14 @@ impl Form for Answer {
                 out.byte(3);
                 write_optional(out, record.as_ref());
             }
+            Self::JourneyStanding(record) => {
+                out.byte(44);
+                write_optional(out, record.as_ref());
+            }
+            Self::JourneyEntry(record) => {
+                out.byte(45);
+                write_optional(out, record.as_ref());
+            }
             Self::Remaining(nanos) => {
                 out.byte(40);
                 out.u64_be(*nanos);
@@ -326,6 +339,8 @@ impl Form for Answer {
             1 => Self::Chunk(read_optional(cursor)?),
             2 => Self::Message(read_optional(cursor)?),
             3 => Self::Journey(read_optional(cursor)?),
+            44 => Self::JourneyStanding(read_optional(cursor)?),
+            45 => Self::JourneyEntry(read_optional(cursor)?),
             4 => Self::Claim(read_optional(cursor)?),
             40 => Self::Remaining(cursor.u64_be()?),
             5 => Self::Yes(cursor.byte()? != 0),

@@ -13,7 +13,10 @@ use super::super::wire::{Answer, Request};
 use super::StorageClient;
 use crate::PersistError;
 use crate::storage::Durable;
-use crate::storage::{DeadEntry, KeptAudit, SecretRecord, XmipJourneyRecord};
+use crate::storage::TurnRead;
+use crate::storage::{
+    DeadEntry, KeptAudit, SecretRecord, XmipJourneyEntryRecord, XmipJourneyRecord, XmipKeptJourney,
+};
 
 /// A replay's result, kept by the Storage node.
 pub(super) fn replayed(answer: Answer) -> Result<super::super::Replayed, Answer> {
@@ -230,6 +233,20 @@ pub(super) fn journey(answer: Answer) -> Result<Option<XmipJourneyRecord>, Answe
     }
 }
 
+pub(super) fn journey_standing(answer: Answer) -> Result<Option<XmipKeptJourney>, Answer> {
+    match answer {
+        Answer::JourneyStanding(record) => Ok(record.map(|record| *record)),
+        other => Err(other),
+    }
+}
+
+pub(super) fn journey_entry(answer: Answer) -> Result<Option<XmipJourneyEntryRecord>, Answer> {
+    match answer {
+        Answer::JourneyEntry(record) => Ok(record.map(|record| *record)),
+        other => Err(other),
+    }
+}
+
 pub(super) fn count(answer: Answer) -> Result<u32, Answer> {
     match answer {
         Answer::Count(count) => Ok(count),
@@ -247,6 +264,13 @@ pub(super) fn audit(answer: Answer) -> Result<Option<KeptAudit>, Answer> {
 pub(super) fn secret(answer: Answer) -> Result<Option<SecretRecord>, Answer> {
     match answer {
         Answer::Secret(record) => Ok(record.map(|record| *record)),
+        other => Err(other),
+    }
+}
+
+pub(super) fn turn_read(answer: Answer) -> Result<TurnRead, Answer> {
+    match answer {
+        Answer::TurnRead(turn) => Ok(*turn),
         other => Err(other),
     }
 }

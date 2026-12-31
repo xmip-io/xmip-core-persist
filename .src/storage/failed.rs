@@ -286,12 +286,13 @@ mod tests {
         let lease = Duration::from_secs(30);
         let claim = node.claim(XmipJourneyId::new(id), &holder, id ^ 0x5eed, lease);
         let claim = claim.expect("asked").expect("claimed");
-        assert!(node.hand_on(step(claim)).expect("handed on").0);
+        let handing = crate::fixture::crowd::next(node, step(claim));
+        assert!(node.hand_on(handing).expect("handed on").0);
     }
 
     fn hand_on(claim: Claim, body: &[u8]) -> HandOn {
         HandOn {
-            result: record(claim.journey.value(), body),
+            result: crate::fixture::crowd::entry(claim.journey, 1, body),
             claim,
             messages: Vec::new(),
             next: Vec::new(),

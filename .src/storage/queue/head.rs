@@ -11,7 +11,9 @@ use super::super::hold::KINDS;
 use super::{Places, page, places_key, scanned};
 use crate::EncryptedStore;
 use crate::fixture::Counted;
-use crate::fixture::crowd::{HOUR, LEASE, Node, QUEUE, fails, hand_on, node, published, waits};
+use crate::fixture::crowd::{
+    HOUR, LEASE, Node, QUEUE, fails, hand_on, next, node, published, waits,
+};
 use crate::storage::{HandOn, XmipStorage};
 
 /// The page of one from `from`, as one ordered range of the index reads
@@ -47,7 +49,7 @@ fn alike(node: &Node, past: u64) -> bool {
 /// `how` says.
 fn handed(node: &Node, (holder, token): (&str, u128), id: u128, how: impl FnOnce(&mut HandOn)) {
     let claim = node.claim(XmipJourneyId::new(id), holder, token, LEASE);
-    let mut handing = hand_on(claim.expect("asked").expect("claimed"));
+    let mut handing = next(node, hand_on(claim.expect("asked").expect("claimed")));
     how(&mut handing);
     assert!(
         node.hand_on(handing).expect("handed on").0,

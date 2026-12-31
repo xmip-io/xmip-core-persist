@@ -13,7 +13,8 @@ use super::{Counted, Memory};
 use crate::EncryptedStore;
 use crate::storage::{
     AuditEntry, AuditFacts, Claim, Embedded, Failure, HandOn, Hold, Publication, Wait,
-    XmipJourneyFacts, XmipJourneyRecord, XmipMessageFacts, XmipMessageRecord, XmipStorage,
+    XmipJourneyEntryFacts, XmipJourneyEntryRecord, XmipJourneyFacts, XmipJourneyRecord,
+    XmipMessageFacts, XmipMessageRecord, XmipStorage,
 };
 
 /// The queue every Message here is held in.
@@ -100,9 +101,33 @@ pub fn publication(ids: std::ops::Range<u128>) -> Publication {
 /// Where the claim or the hand-on is refused.
 pub fn handed_by(node: &Node, holder: &str, id: u128, how: impl FnOnce(&mut HandOn)) {
     let claim = node.claim(XmipJourneyId::new(id), holder, id, LEASE);
-    let mut hand_on = hand_on(claim.expect("asked").expect("claimed"));
+    let mut hand_on = next(node, hand_on(claim.expect("asked").expect("claimed")));
     how(&mut hand_on);
     assert!(node.hand_on(hand_on).expect("handed on").0);
+}
+
+/// `hand_on`, its entry the next of its Xmip Journey as `node` keeps it.
+///
+/// # Panics
+///
+/// Where the Xmip Journey cannot be read.
+#[must_use]
+pub fn next(node: &dyn XmipStorage, mut hand_on: HandOn) -> HandOn {
+    let kept = node.read_journey_standing(hand_on.result.journey);
+    let last = kept.expect("read").and_then(|kept| kept.last);
+    hand_on.result.number = last.map_or(1, |last| last.number + 1);
+    hand_on
+}
+
+/// The entry `number` of the Xmip Journey `journey`, saying `body`.
+#[must_use]
+pub fn entry(journey: XmipJourneyId, number: u32, body: &[u8]) -> XmipJourneyEntryRecord {
+    XmipJourneyEntryRecord {
+        journey,
+        number,
+        body: body.to_vec(),
+        facts: XmipJourneyEntryFacts::default(),
+    }
 }
 
 /// The hand-on of the Message `claim` holds, its Journey tried and nothing
@@ -110,11 +135,7 @@ pub fn handed_by(node: &Node, holder: &str, id: u128, how: impl FnOnce(&mut Hand
 #[must_use]
 pub fn hand_on(claim: Claim) -> HandOn {
     HandOn {
-        result: XmipJourneyRecord {
-            journey: claim.journey,
-            body: b"tried".to_vec(),
-            facts: XmipJourneyFacts::default(),
-        },
+        result: entry(claim.journey, 1, b"tried"),
         claim,
         messages: Vec::new(),
         next: Vec::new(),

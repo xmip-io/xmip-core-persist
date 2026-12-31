@@ -65,6 +65,7 @@ mod hand_on;
 mod hold;
 mod hop;
 mod instance;
+mod journey;
 mod kept_audit;
 mod lifecycle;
 mod membership;
@@ -106,12 +107,13 @@ pub use dead::{
 pub use due::{DuePart, DueQueue};
 pub use durable::Durable;
 pub use embedded::{AuditKeeper, Embedded, WRITER_KEPT};
-pub use facts::{AuditFacts, XmipJourneyFacts, XmipMessageFacts};
+pub use facts::{AuditFacts, XmipJourneyEntryFacts, XmipJourneyFacts, XmipMessageFacts};
 pub use failed::{Failed, FailedQueue, Failure};
 pub use hand_on::{HandOn, Wait};
 pub use hold::{Head, Held, HeldQueue, Hold, named};
 pub use hop::{Hop, HopRecord, Step, hop_id};
 pub use instance::{InstanceKey, InstanceRecord, InstanceWrite, Turn};
+pub use journey::XmipKeptJourney;
 pub use kept_audit::KeptAudit;
 pub use lifecycle::{Completions, DAY, InstanceLife, LifeIndex, LifeState, ProcessPopulation};
 pub use membership::MemberRecord;
@@ -120,7 +122,9 @@ pub use publication::Publication;
 pub use query::{Ask, Query, Span};
 #[cfg(any(test, feature = "test-support"))]
 pub use queue::gap::across_a_gap;
-pub use record::{Claim, XmipJourneyRecord, XmipMessageRecord, XmipStreamChunk};
+pub use record::{
+    Claim, XmipJourneyEntryRecord, XmipJourneyRecord, XmipMessageRecord, XmipStreamChunk,
+};
 pub use secret::{SecretEntry, SecretRecord, StoredSecrets};
 pub use server::{ALPN, HOLD, LISTENER, Peer, StorageServer};
 pub use standby::{Standing, StorageNode};
@@ -244,14 +248,15 @@ pub trait XmipStorage: AdministrationStorage {
         message: XmipMessageId,
     ) -> Result<Option<XmipMessageRecord>, PersistError>;
 
-    /// Write a Journey, replacing the last written under its identifier.
+    /// Write a Xmip Journey: once. The same asked again writes nothing.
     ///
     /// # Errors
     ///
-    /// When it cannot be written.
+    /// When it cannot be written, or another is written under its identifier:
+    /// a Xmip Journey is never written over.
     fn write_journey(&self, journey: &XmipJourneyRecord) -> Result<(), PersistError>;
 
-    /// A Journey as last written, or `None`.
+    /// A Xmip Journey as it was made, or `None`.
     ///
     /// # Errors
     ///
@@ -260,6 +265,28 @@ pub trait XmipStorage: AdministrationStorage {
         &self,
         journey: XmipJourneyId,
     ) -> Result<Option<XmipJourneyRecord>, PersistError>;
+
+    /// A Xmip Journey as it was made and its last entry: where it stands. Or
+    /// `None`.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be read, or fails its tag.
+    fn read_journey_standing(
+        &self,
+        journey: XmipJourneyId,
+    ) -> Result<Option<XmipKeptJourney>, PersistError>;
+
+    /// The entry `number` of a Xmip Journey, from one, or `None` past its last.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be read, or fails its tag.
+    fn read_journey_entry(
+        &self,
+        journey: XmipJourneyId,
+        number: u32,
+    ) -> Result<Option<XmipJourneyEntryRecord>, PersistError>;
 
     /// Write a Publication as one atomic write: its Message, its Journeys,
     /// the ones held, the claims its node takes on them and its audit

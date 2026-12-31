@@ -32,6 +32,7 @@
 //! as a batch that panics once in the engine does: nothing is read or
 //! written again until the node is opened anew over its log (fail-stop).
 
+mod again;
 mod batch;
 mod debatch;
 mod handed;
@@ -50,11 +51,11 @@ mod syncer;
 pub(super) mod turn;
 mod waiting;
 
-use batch::again;
+use again::again;
 pub(crate) use batch::{Batch, sequence};
 pub(crate) use kinds::{
     AUDIT, CHUNK, CLAIM, DEAD, DEAD_MESSAGE, DEAD_PLACES, DUE_PLACES, HELD, HELD_JOURNEY, JOURNEY,
-    KEPT, MESSAGE, NEXT, PLACES, PUBLICATION, SEQUENCE, STREAM,
+    JOURNEY_ENTRY, JOURNEY_STANDING, KEPT, MESSAGE, NEXT, PLACES, PUBLICATION, SEQUENCE, STREAM,
 };
 pub(crate) use op::{Done, Op};
 pub(crate) use recorded::Recorded;
@@ -415,9 +416,12 @@ impl<R: Engine> Writer<R> {
 
     fn decide(&mut self, op: Op, now: i128, batch: &mut Batch<'_>) -> Result<Done, PersistError> {
         match op {
-            Op::Put(kind, key, value) => {
-                batch.put(kind, key, Some(value));
+            Op::Make(kind, key, value) => {
+                batch.made(&self.store, kind, key, value)?;
                 Ok(Done::Written)
+            }
+            Op::Open(journey) => {
+                super::journey::open(&self.store, batch, *journey, &[]).map(|()| Done::Written)
             }
             Op::Claim { claim, lease_nanos } => {
                 let epoch = self.epoch.load(Ordering::Acquire);

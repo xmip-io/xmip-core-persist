@@ -24,6 +24,7 @@ use super::database::Server;
 mod crossing;
 mod debugging;
 mod dialect;
+mod journey;
 mod journey_hop;
 mod lifecycle;
 mod process_instance;

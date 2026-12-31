@@ -5,7 +5,8 @@
 //! Every record is keyed by a `UUIDv7` (`deployment-model.md` section 7,
 //! *Record identifiers are `UUIDv7`*): a Stream chunk by its Stream and its
 //! number in it, a Message, a Journey and an audit record by their
-//! own identifiers, a claim by the Journey of the Message it is on. What a
+//! own identifiers, an entry of a Xmip Journey by its Xmip Journey and its
+//! number, a claim by the Journey of the Message it is on. What a
 //! Message's or a Journey's body holds is the step's serialization, which the
 //! Ledger path decides; Xmip Storage keeps it as it is given, byte for byte.
 
@@ -15,7 +16,7 @@ use codec::form::Form;
 use codec::writer::ByteWriter;
 use xcore::{XmipJourneyId, XmipMessageId, XmipStreamId};
 
-use super::facts::{XmipJourneyFacts, XmipMessageFacts};
+use super::facts::{XmipJourneyEntryFacts, XmipJourneyFacts, XmipMessageFacts};
 use crate::PersistError;
 
 /// A piece of a Stream: a Stream is written in chunks, never whole in
@@ -39,13 +40,26 @@ pub struct XmipMessageRecord {
     pub facts: XmipMessageFacts,
 }
 
-/// A Journey as a step wrote it to the Ledger.
+/// A Xmip Journey as the Xmip Subscription that matched made it: written once
+/// ([`super::journey`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct XmipJourneyRecord {
     pub journey: XmipJourneyId,
     pub body: Vec<u8>,
     /// What its table keeps of it in columns of their own (`super::facts`).
     pub facts: XmipJourneyFacts,
+}
+
+/// One entry of a Xmip Journey: written once, under its number
+/// ([`super::journey`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct XmipJourneyEntryRecord {
+    pub journey: XmipJourneyId,
+    /// Its place among the entries of its Xmip Journey, from one.
+    pub number: u32,
+    pub body: Vec<u8>,
+    /// What its table keeps of it in columns of their own (`super::facts`).
+    pub facts: XmipJourneyEntryFacts,
 }
 
 /// A claim on a Message, by its Journey: who holds it, by which token, until when
@@ -154,6 +168,28 @@ impl Form for XmipJourneyRecord {
     }
 }
 
+impl Form for XmipJourneyEntryRecord {
+    /// As a Xmip Journey's record's.
+    fn capacity(&self) -> usize {
+        16 + 4 + codec::varint::MAX_LENGTH + self.body.len() + self.facts.capacity()
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        out.u128_be(self.journey.value()).u32_be(self.number);
+        field::counted(out, &self.body);
+        self.facts.write(out);
+    }
+
+    fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
+        Ok(Self {
+            journey: XmipJourneyId::new(cursor.u128_be()?),
+            number: cursor.u32_be()?,
+            body: field::read_counted(cursor)?.to_vec(),
+            facts: XmipJourneyEntryFacts::read(cursor)?,
+        })
+    }
+}
+
 impl Form for Claim {
     /// Its Journey, its holder, its token, its lease and its fence
     /// (2026-11-20).
@@ -245,12 +281,22 @@ mod tests {
             journey: XmipJourneyId::new(2),
             body: vec![8; 200],
             facts: XmipJourneyFacts {
-                state: words("Queued"),
                 subscription: Some(words("billing")),
                 send_port: Some(words("Billing")),
                 message: Some(1),
                 origin: Some(3),
                 ..XmipJourneyFacts::default()
+            },
+        };
+        let entry = XmipJourneyEntryRecord {
+            journey: XmipJourneyId::new(2),
+            number: 1,
+            body: vec![8; 200],
+            facts: XmipJourneyEntryFacts {
+                state: words("Completed"),
+                work_process: Some(words("Approval")),
+                message: Some(1),
+                ..XmipJourneyEntryFacts::default()
             },
         };
         let audit = Box::new(AuditEntry {
@@ -276,6 +322,7 @@ mod tests {
         let written = [
             (message.bytes(), message.capacity()),
             (journey.bytes(), journey.capacity()),
+            (entry.bytes(), entry.capacity()),
             (audit.bytes(), Form::capacity(&audit)),
             (stored.bytes(), 1 + claim().capacity()),
         ];

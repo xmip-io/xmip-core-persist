@@ -378,8 +378,8 @@ mod tests {
     use crate::storage::{
         AdministrationStorage, AuditEntry, Claim, DeadEntry, DeadQueue, Durable, Embedded,
         FailedQueue, HandOn, Head, HeldQueue, Hold, Publication, Replay, Replayed,
-        ScopePauseRecord, StorageServer, SubscriptionStateRecord, XmipJourneyRecord,
-        XmipMessageRecord, XmipStorage, XmipStreamChunk,
+        ScopePauseRecord, StorageServer, SubscriptionStateRecord, XmipJourneyEntryRecord,
+        XmipJourneyRecord, XmipKeptJourney, XmipMessageRecord, XmipStorage, XmipStreamChunk,
     };
 
     use crate::storage::authority::{Authority, nodes};
@@ -400,6 +400,15 @@ mod tests {
     fn serve(storage: &Arc<dyn XmipStorage>, identity: &tls::Identity) -> StorageServer {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         StorageServer::start(Arc::clone(storage), listener, identity, &nodes()).expect("served")
+    }
+
+    /// The Xmip Journey a `round` writes: another each time, since none is
+    /// written over.
+    fn round_of(round: u8) -> XmipJourneyRecord {
+        XmipJourneyRecord {
+            journey: XmipJourneyId::new(journey(b"").journey.value() + 1 + u128::from(round)),
+            ..journey(&[b'r', round])
+        }
     }
 
     fn journey(body: &[u8]) -> XmipJourneyRecord {
@@ -488,15 +497,10 @@ mod tests {
 
         first.stop();
         for round in 0..4u8 {
-            let body = [b'r', round];
-            client.write_journey(&journey(&body)).expect("carried on");
-            assert_eq!(
-                client
-                    .read_journey(journey(b"").journey)
-                    .expect("read")
-                    .map(|r| r.body),
-                Some(body.to_vec())
-            );
+            let written = round_of(round);
+            client.write_journey(&written).expect("carried on");
+            let read = client.read_journey(written.journey).expect("read");
+            assert_eq!(read.map(|r| r.body), Some(written.body));
         }
         assert!(client.release(&claim).expect("released"));
         second.stop();
@@ -517,7 +521,7 @@ mod tests {
         let claim = client.claim(journey(b"").journey, &holder, 7, TIMEOUT);
         let hand_on = HandOn {
             claim: claim.expect("asked").expect("taken"),
-            result: journey(b"completed"),
+            result: crate::fixture::crowd::entry(journey(b"").journey, 1, b"completed"),
             messages: Vec::new(),
             next: Vec::new(),
             leaves: Vec::new(),
@@ -553,23 +557,21 @@ mod tests {
 
         let statement = statement(&client);
         for round in 0..4u8 {
-            statement
-                .write_journey(&journey(&[b'r', round]))
-                .expect("written");
+            statement.write_journey(&round_of(round)).expect("written");
             assert_eq!(
                 statement
-                    .read_journey(journey(b"").journey)
+                    .read_journey(round_of(round).journey)
                     .expect("read")
                     .map(|r| r.body),
                 Some(vec![b'r', round])
             );
         }
         let wrote_first = one
-            .read_journey(journey(b"").journey)
+            .read_journey(round_of(0).journey)
             .expect("read")
             .is_some();
         let wrote_second = other
-            .read_journey(journey(b"").journey)
+            .read_journey(round_of(0).journey)
             .expect("read")
             .is_some();
         assert!(wrote_first != wrote_second, "one node took every write");
@@ -582,7 +584,7 @@ mod tests {
         let gone = statement.read_journey(journey(b"").journey);
         assert_matches!(gone, Err(PersistError::Unreachable { .. }), "{gone:?}");
         client
-            .write_journey(&journey(b"carried on"))
+            .write_journey(&round_of(9))
             .expect("the next statement asks the node left");
     }
 
@@ -673,6 +675,21 @@ mod tests {
             id: XmipJourneyId,
         ) -> Result<Option<XmipJourneyRecord>, PersistError> {
             self.beneath.read_journey(id)
+        }
+
+        fn read_journey_standing(
+            &self,
+            id: XmipJourneyId,
+        ) -> Result<Option<XmipKeptJourney>, PersistError> {
+            self.beneath.read_journey_standing(id)
+        }
+
+        fn read_journey_entry(
+            &self,
+            id: XmipJourneyId,
+            number: u32,
+        ) -> Result<Option<XmipJourneyEntryRecord>, PersistError> {
+            self.beneath.read_journey_entry(id, number)
         }
 
         fn read_held(&self, queue: u128, from: u64, most: u32) -> Result<HeldQueue, PersistError> {
@@ -958,7 +975,7 @@ mod tests {
             let claim = storage.claim(id, &other, 2, TIMEOUT).expect("asked");
             let hand_on = HandOn {
                 claim: claim.expect("free: the Publication claimed nothing"),
-                result: journey(b"completed"),
+                result: crate::fixture::crowd::entry(journey(b"").journey, 1, b"completed"),
                 messages: Vec::new(),
                 next: Vec::new(),
                 leaves: vec![queue],
@@ -1017,7 +1034,10 @@ mod tests {
             "durable once answered over the wire"
         );
         assert_eq!(
-            behind.read_journey(id).expect("read").map(|r| r.body),
+            behind
+                .read_journey_entry(id, 1)
+                .expect("read")
+                .map(|entry| entry.body),
             Some(b"completed".to_vec()),
             "what the other node did stands"
         );

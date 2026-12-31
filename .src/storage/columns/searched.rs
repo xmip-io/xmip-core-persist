@@ -6,7 +6,7 @@ use debugger::{Activation, Breakpoint, XmipPausedJourney};
 
 use super::super::act::{ACT, ActRecord};
 use super::super::audited::{KEPT_AUDIT_STREAMS, XmipKeptStream};
-use super::super::commit::{DEAD, HELD, JOURNEY, MESSAGE};
+use super::super::commit::{DEAD, HELD, JOURNEY, JOURNEY_ENTRY, JOURNEY_STANDING, MESSAGE};
 use super::super::crossing::{CROSSING, CrossingRecord};
 use super::super::dead::Dead;
 use super::super::debugging::{BREAKPOINT, DEBUGGER, PAUSED_JOURNEY};
@@ -14,10 +14,11 @@ use super::super::failed::{FAILED, Failed};
 use super::super::hold::Held;
 use super::super::hop::{HOP, HopRecord};
 use super::super::instance::{INSTANCE, InstanceRecord};
+use super::super::journey::XmipJourneyStandingRecord;
 use super::super::kept_audit::KeptAudit;
 use super::super::membership::{MEMBERSHIP, MemberRecord};
 use super::super::operator_state::{SCOPE_PAUSE, ScopePauseRecord};
-use super::super::record::{XmipJourneyRecord, XmipMessageRecord};
+use super::super::record::{XmipJourneyEntryRecord, XmipJourneyRecord, XmipMessageRecord};
 use super::super::row::{Columned, Row};
 use super::super::schema::Database;
 use super::super::secret::{KeptSecret, SECRET};
@@ -28,6 +29,8 @@ use crate::PersistError;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Searched {
     Journey,
+    JourneyEntry,
+    JourneyStanding,
     Message,
     Held,
     Dead,
@@ -53,6 +56,8 @@ impl Searched {
             (Database::Runtime, INSTANCE) => Self::Instance,
             (Database::Runtime, HOP) => Self::Hop,
             (Database::Runtime, JOURNEY) => Self::Journey,
+            (Database::Runtime, JOURNEY_ENTRY) => Self::JourneyEntry,
+            (Database::Runtime, JOURNEY_STANDING) => Self::JourneyStanding,
             (Database::Runtime, MESSAGE) => Self::Message,
             (Database::Runtime, HELD) => Self::Held,
             (Database::Runtime, DEAD) => Self::Dead,
@@ -74,6 +79,8 @@ impl Searched {
     pub(super) const fn table(self) -> &'static str {
         match self {
             Self::Journey => "journey",
+            Self::JourneyEntry => "journey_entry",
+            Self::JourneyStanding => "journey_standing",
             Self::Message => "message",
             Self::Held => "held",
             Self::Dead => "dead_message",
@@ -98,6 +105,8 @@ impl Searched {
     pub(super) fn row(self, bytes: &[u8]) -> Result<(Row, u128), PersistError> {
         match self {
             Self::Journey => row::<XmipJourneyRecord>(bytes),
+            Self::JourneyEntry => row::<XmipJourneyEntryRecord>(bytes),
+            Self::JourneyStanding => row::<XmipJourneyStandingRecord>(bytes),
             Self::Message => row::<XmipMessageRecord>(bytes),
             Self::Held => row::<Held>(bytes),
             Self::Dead => row::<Dead>(bytes),
@@ -127,6 +136,8 @@ impl Searched {
     ) -> Result<(Vec<u8>, Row, u128), PersistError> {
         match self {
             Self::Journey => stamp::<XmipJourneyRecord>(bytes, before, now),
+            Self::JourneyEntry => stamp::<XmipJourneyEntryRecord>(bytes, before, now),
+            Self::JourneyStanding => stamp::<XmipJourneyStandingRecord>(bytes, before, now),
             Self::Message => stamp::<XmipMessageRecord>(bytes, before, now),
             Self::Held => stamp::<Held>(bytes, before, now),
             Self::Dead => stamp::<Dead>(bytes, before, now),

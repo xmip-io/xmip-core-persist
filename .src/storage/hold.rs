@@ -404,11 +404,7 @@ mod tests {
         let claim = node.claim(first, &holder, 9, lease).expect("asked");
         let retried = HandOn {
             claim: claim.expect("claimed"),
-            result: XmipJourneyRecord {
-                journey: first,
-                body: b"retried".to_vec(),
-                facts: XmipJourneyFacts::default(),
-            },
+            result: crate::fixture::crowd::entry(first, 1, b"retried"),
             messages: Vec::new(),
             next: Vec::new(),
             leaves: Vec::new(),

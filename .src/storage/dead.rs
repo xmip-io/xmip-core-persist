@@ -24,7 +24,7 @@ use codec::form::Form;
 use xcore::{XmipMessageId, XmipStreamId};
 
 use super::audit_entry::AuditEntry;
-use super::commit::{Batch, DEAD, DEAD_MESSAGE, DEAD_PLACES, JOURNEY};
+use super::commit::{Batch, DEAD, DEAD_MESSAGE, DEAD_PLACES};
 use super::hold::{self, Hold};
 use super::queue::{self, Kinds, Placed};
 use super::record::XmipJourneyRecord;
@@ -203,8 +203,7 @@ pub(crate) fn replay<R: Engine>(
     queue::take_out(store, batch, KINDS, replay.queue, sequence)?;
     queue::remember(batch, KINDS, about);
     for journey in &replay.journeys {
-        super::origin::counted(store, batch, journey, &replay.held)?;
-        batch.record(JOURNEY, journey.journey.value(), journey);
+        super::journey::open(store, batch, journey.clone(), &replay.held)?;
     }
     for held in &replay.held {
         hold::keep(store, batch, held.clone())?;

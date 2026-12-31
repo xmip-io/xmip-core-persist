@@ -15,8 +15,6 @@
 //! Storage node per caller in flight, so many requests are in flight at
 //! once and the Storage node's writer shares their sync.
 
-use std::io::{self, Read, Write};
-
 use codec::cursor::Cursor;
 use codec::form::Form;
 use codec::writer::ByteWriter;
@@ -40,6 +38,7 @@ use super::watch::Position;
 
 mod answer;
 mod asked;
+mod frame;
 mod late;
 mod operation;
 mod pages;
@@ -47,6 +46,7 @@ mod source;
 pub(super) use pages::{Pages, WINDOW, ask, request, send_parts};
 
 pub(crate) use answer::Answer;
+pub(crate) use frame::{appended, receive, send, sent};
 
 /// One operation asked of Xmip Storage, with its fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +59,9 @@ pub(crate) enum Request {
     ReadMessage(XmipMessageId),
     WriteJourney(XmipJourneyRecord),
     ReadJourney(XmipJourneyId),
+    /// A Xmip Journey and its last entry.
+    ReadJourneyStanding(XmipJourneyId),
+    ReadJourneyEntry(XmipJourneyId, u32),
     Claim(Claim, u64),
     Reserve(Claim, u64),
     ClaimRead(u128, u64, Claim, u64, Option<u128>),
@@ -212,6 +215,14 @@ impl Form for Request {
                 out.byte(6);
                 out.u128_be(id.value());
             }
+            Self::ReadJourneyStanding(id) => {
+                out.byte(96);
+                out.u128_be(id.value());
+            }
+            Self::ReadJourneyEntry(id, number) => {
+                out.byte(97);
+                out.u128_be(id.value()).u32_be(*number);
+            }
             Self::Claim(claim, lease) | Self::Reserve(claim, lease) => {
                 out.byte(if matches!(self, Self::Reserve(..)) {
                     72
@@ -323,6 +334,8 @@ impl Form for Request {
             4 => Self::ReadMessage(XmipMessageId::new(cursor.u128_be()?)),
             5 => Self::WriteJourney(XmipJourneyRecord::read(cursor)?),
             6 => Self::ReadJourney(XmipJourneyId::new(cursor.u128_be()?)),
+            96 => Self::ReadJourneyStanding(XmipJourneyId::new(cursor.u128_be()?)),
+            97 => Self::ReadJourneyEntry(XmipJourneyId::new(cursor.u128_be()?), cursor.u32_be()?),
             7 => Self::Claim(Claim::read(cursor)?, cursor.u64_be()?),
             72 => Self::Reserve(Claim::read(cursor)?, cursor.u64_be()?),
             8 => Self::Renew(Vec::read(cursor)?, cursor.u64_be()?),
@@ -347,49 +360,6 @@ impl Form for Request {
     }
 }
 
-/// Keep the original frame for ordinary records. Large decisions use consecutive
-/// pages on the same connection. No operation runs until its last page arrives.
-pub(crate) fn send(connection: &mut impl Write, record: &impl Form) -> io::Result<()> {
-    sent(connection, record).map(|_| ())
-}
-
-/// Count logical bytes once, independent of how many frames carried them.
-pub(crate) fn sent(connection: &mut impl Write, record: &impl Form) -> io::Result<usize> {
-    let bytes = record.bytes();
-    pages::send(connection, &bytes, net::MAX_BODY)?;
-    Ok(bytes.len())
-}
-
-/// Keep small replica writes together. Flush before a large write rather than
-/// retaining the whole replication turn in a second buffer.
-pub(crate) fn appended(
-    connection: &mut impl Write,
-    out: &mut Vec<u8>,
-    bytes: &[u8],
-) -> io::Result<usize> {
-    if out.len().saturating_add(bytes.len()).saturating_add(4) > WINDOW && !out.is_empty() {
-        connection.write_all(out)?;
-        out.clear();
-    }
-    if bytes.len() > WINDOW {
-        send_parts(connection, &[bytes], net::MAX_BODY)?;
-    } else {
-        net::frame::append(out, bytes).map_err(failed)?;
-    }
-    Ok(bytes.len())
-}
-
-/// End of input between decisions is clean. End of input between pages is an error.
-pub(crate) fn receive<T: Form>(connection: &mut impl Read) -> io::Result<Option<T>> {
-    pages::receive(connection, net::MAX_BODY)
-}
-
-/// A frame's failure as the connection's error, its kind kept where it
-/// was the connection's.
-fn failed(error: net::NetError) -> io::Error {
-    io::Error::new(error.io.unwrap_or(io::ErrorKind::Other), error.message)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -402,11 +372,7 @@ mod tests {
     fn delivered(claim: &Claim) -> HandOn {
         HandOn {
             claim: claim.clone(),
-            result: XmipJourneyRecord {
-                journey: claim.journey,
-                body: b"delivered".to_vec(),
-                facts: XmipJourneyFacts::default(),
-            },
+            result: crate::fixture::crowd::entry(claim.journey, 1, b"delivered"),
             messages: Vec::new(),
             next: Vec::new(),
             leaves: vec![7],
@@ -442,6 +408,8 @@ mod tests {
             Request::Reserve(claim.clone(), u64::MAX),
             Request::renew(vec![claim.clone(), claim.clone()], Duration::from_secs(30)),
             Request::Release(claim.clone()),
+            Request::ReadJourneyStanding(claim.journey),
+            Request::ReadJourneyEntry(claim.journey, 3),
             Request::ReadChunk(XmipStreamId::new(1), 2),
             Request::ReadCheckpoint([9; 32]),
             Request::PublishSource(
@@ -548,6 +516,12 @@ mod tests {
                 read_unix_nanos: 5,
                 ..crate::storage::DueQueue::default()
             }),
+            Answer::JourneyStanding(None),
+            Answer::JourneyEntry(Some(Box::new(crate::fixture::crowd::entry(
+                claim.journey,
+                3,
+                b"tried",
+            )))),
             Answer::Dead(DeadEntry::Replayed),
             Answer::Replayed(Replayed::Before),
             Answer::Records(vec![1, 2, 3]),
@@ -562,7 +536,7 @@ mod tests {
     fn the_layout_is_the_one_recorded_for_the_protocols_number() {
         const RECORDED: (&[u8], &str) = (
             b"xmip-storage/1",
-            "cfc78dfcf1ec54735e0d11c9d0535977b07eea962fcec4b3133e34fc7b29f1ff",
+            "417187f2ea07b0593c4a4672177738f5bfe7edce31b131df7574cc0879867d1c",
         );
         let claim = claimed("holder".to_string());
         let mut out = Vec::new();
@@ -675,10 +649,17 @@ mod tests {
             request
         );
         let claimed = super::super::Claimed {
-            journey: Some(XmipJourneyRecord {
-                journey: XmipJourneyId::new(4),
-                body: b"to send".to_vec(),
-                facts: XmipJourneyFacts::default(),
+            journey: Some(super::super::XmipKeptJourney {
+                journey: XmipJourneyRecord {
+                    journey: XmipJourneyId::new(4),
+                    body: b"to send".to_vec(),
+                    facts: XmipJourneyFacts::default(),
+                },
+                last: Some(crate::fixture::crowd::entry(
+                    XmipJourneyId::new(4),
+                    1,
+                    b"tried",
+                )),
             }),
             ..super::super::Claimed::default()
         };

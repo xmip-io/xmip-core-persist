@@ -9,11 +9,10 @@ pub(super) use opening::Opening;
 use opening::Term;
 use std::time::Duration;
 
-use super::commit::{Batch, CLAIM, JOURNEY, MESSAGE};
+use super::commit::{Batch, CLAIM, MESSAGE};
 use super::hand_on::HandOn;
-use super::hold::Hold;
-use super::record::{Claim, XmipJourneyRecord, malformed};
-use super::{failed, hold, hop};
+use super::record::{Claim, malformed};
+use super::{failed, hold, hop, journey as journeys};
 use crate::{EncryptedStore, Engine, PersistError};
 
 /// A witness decision. Only a granted claim conveys authority.
@@ -217,8 +216,9 @@ pub(crate) enum Handed {
 /// follows written, the places it leaves let go of and the ones it takes
 /// kept, its Message entered in or taken out of a queue's index of failed
 /// Messages, and its claim ended handed on — or kept, where the step waits —
-/// where the claim is its holder's ([`Handed`]). Each Journey it writes is laid
-/// out once, over the one it replaces (`Batch::replaced`).
+/// where the claim is its holder's ([`Handed`]). Its result is a further
+/// entry of its Xmip Journey, and each Xmip Journey it opens is written once
+/// (`super::journey`).
 pub(crate) fn hand_on<R: Engine>(
     store: &EncryptedStore<R>,
     batch: &mut Batch<'_>,
@@ -241,7 +241,7 @@ pub(crate) fn hand_on<R: Engine>(
     if let Some(message) = hand_on.result.facts.message {
         hop::write(batch, hand_on.hop.as_ref(), message, Some(journey.value()));
     }
-    written(store, batch, hand_on.result, &hand_on.queued)?;
+    journeys::enter(store, batch, hand_on.result, &hand_on.queued)?;
     // Once staged, the encoded row owns what this turn needs. Drop the
     // input Message before encoding the next child.
     for message in hand_on.messages {
@@ -252,10 +252,11 @@ pub(crate) fn hand_on<R: Engine>(
             let marker = super::commit::private_child(xcore::XmipMessageId::new(parent), stream);
             super::commit::release_child(store, batch, marker)?;
         }
-        batch.record(MESSAGE, message.message.value(), &message);
+        let key = message.message.value().to_be_bytes().to_vec();
+        batch.made(store, MESSAGE, key, message.bytes())?;
     }
     for next in hand_on.next {
-        written(store, batch, next, &hand_on.queued)?;
+        journeys::open(store, batch, next, &hand_on.queued)?;
     }
     for queue in &hand_on.leaves {
         hold::let_go_of(store, batch, *queue, journey)?;
@@ -283,18 +284,4 @@ pub(crate) fn hand_on<R: Engine>(
         None => end(batch, stored.claim, Standing::HandedOn),
     }
     Ok(Handed::Now)
-}
-
-/// `record` counted for each holder it names (`super::origin::counted`)
-/// and written in `batch` over the Journey it replaces, `places` the places
-/// its hand-on takes.
-fn written<R: Engine>(
-    store: &EncryptedStore<R>,
-    batch: &mut Batch<'_>,
-    record: XmipJourneyRecord,
-    places: &[Hold],
-) -> Result<(), PersistError> {
-    let before = super::origin::counted(store, batch, &record, places)?;
-    let key = record.journey.value().to_be_bytes().to_vec();
-    batch.replaced(JOURNEY, key, record, before.as_ref())
 }

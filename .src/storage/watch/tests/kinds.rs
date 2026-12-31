@@ -51,11 +51,7 @@ pub(super) fn turned(
         audit: Vec::new(),
         hand_on: HandOn {
             claim: claim.expect("asked").expect("claimed"),
-            result: XmipJourneyRecord {
-                journey: XmipJourneyId::new(id),
-                body: b"turned".to_vec(),
-                facts: XmipJourneyFacts::default(),
-            },
+            result: crate::fixture::crowd::entry(XmipJourneyId::new(id), 1, b"turned"),
             messages: Vec::new(),
             next: Vec::new(),
             leaves: vec![QUEUE],

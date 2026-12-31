@@ -41,7 +41,9 @@ use codec::writer::ByteWriter;
 use super::audit_entry::AuditEntry;
 use super::claim;
 use super::claimed::{read_optional, write_optional};
-use super::commit::{Batch, CLAIM, DEAD_MESSAGE, HELD_JOURNEY, JOURNEY, MESSAGE, PUBLICATION};
+use super::commit::{
+    Batch, CLAIM, DEAD_MESSAGE, HELD_JOURNEY, JOURNEY_STANDING, MESSAGE, PUBLICATION,
+};
 use super::dead::{self, XmipDeadMessage};
 use super::hold::{self, Hold};
 use super::hop::{self, HOP, Hop, hop_id};
@@ -133,11 +135,15 @@ pub(crate) fn decide<R: Engine>(
         hop,
     } = publication;
     hop::write(batch, hop.as_ref(), message.message.value(), None);
-    batch.created(MESSAGE, key.to_vec(), message)?;
+    // Its identifier is drawn fresh, so nothing is there: found so, never
+    // taken for granted, since a Message is never written over.
+    if batch.read(store, MESSAGE, &key)?.is_some() {
+        batch.made(store, MESSAGE, key.to_vec(), message.bytes())?;
+    } else {
+        batch.created(MESSAGE, key.to_vec(), message)?;
+    }
     for journey in journeys {
-        super::origin::counted(store, batch, &journey, &holds)?;
-        let at = journey.journey.value().to_be_bytes().to_vec();
-        batch.created(JOURNEY, at, journey)?;
+        super::journey::open(store, batch, journey, &holds)?;
     }
     for kept in holds {
         hold::keep(store, batch, kept)?;
@@ -203,21 +209,21 @@ fn identity(publication: &Publication) -> [u8; codec::sha1::DIGEST_LENGTH] {
 }
 
 /// The places `publication` makes new, kept as found empty in `batch`
-/// (`Batch::absent`): its Message's record and the holder record of the
-/// Journeys it is the origin of; each of its Journeys' record and claim;
+/// (`Batch::absent`): the holder record of the Journeys its Message is the
+/// origin of; each of its Journeys' claim;
 /// each place it holds of one of them, or of its Message, in its queue; and
 /// its Dead Message Queue entry's. Its identifiers drawn fresh, none is
-/// written before it, so none is read.
+/// written before it, so none is read. Its Message and its Journeys are the
+/// exception: neither is ever written over, so each is looked for.
 fn made_new(batch: &Batch<'_>, publication: &Publication) {
     let message = publication.message.message.value();
     let journeys = || publication.journeys.iter().map(|j| j.journey.value());
-    batch.absent(MESSAGE, &message.to_be_bytes());
     batch.absent(ORIGIN, &message.to_be_bytes());
     if let Some(hop) = &publication.hop {
         batch.absent(HOP, &hop_id(message, hop.step).to_be_bytes());
     }
     for journey in journeys() {
-        batch.absent(JOURNEY, &journey.to_be_bytes());
+        batch.absent(JOURNEY_STANDING, &journey.to_be_bytes());
         batch.absent(CLAIM, &journey.to_be_bytes());
     }
     for kept in &publication.held {
@@ -382,18 +388,19 @@ mod tests {
     }
 
     #[test]
-    fn a_publication_reads_only_whether_it_was_written_and_where_its_queue_ends() {
+    fn a_publication_reads_only_what_was_written_and_where_its_queue_ends() {
         use crate::fixture::crowd::{node, published};
         let (node, _) = node();
         published(&node, 1..2);
         let counted = node.runtime().engine();
         counted.touched();
         published(&node, 2..3);
-        // Its Message, Journey, claim, place and holder record are new, and
-        // its queue's places, and by when each is due, kept by the writer as
-        // the Publication before left them: read is its own record, by its
-        // Message; and one range, for the first due since held, which finds
+        // Its claim, place and holder record are new, and its queue's places,
+        // and by when each is due, kept by the writer as the Publication
+        // before left them: read are its own record, by its Message, and
+        // whether its Message and its Journey are written already, since
+        // neither is ever written over; and one range, for the first due since held, which finds
         // the Message before it.
-        assert_eq!(counted.touched(), (1, 1, 1));
+        assert_eq!(counted.touched(), (3, 1, 1));
     }
 }

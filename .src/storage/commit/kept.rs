@@ -32,8 +32,8 @@ use std::collections::hash_map::Entry;
 
 use super::super::{failed, instance, origin};
 use super::{
-    CLAIM, DEAD, DEAD_MESSAGE, DEAD_PLACES, DUE_PLACES, HELD, HELD_JOURNEY, JOURNEY, PLACES,
-    SEQUENCE,
+    CLAIM, DEAD, DEAD_MESSAGE, DEAD_PLACES, DUE_PLACES, HELD, HELD_JOURNEY, JOURNEY_STANDING,
+    PLACES, SEQUENCE,
 };
 use crate::RecordChange;
 use crate::encrypted_store::place::{Place, PlaceMap, place};
@@ -128,7 +128,7 @@ pub(super) fn keeps(kind: &str) -> bool {
     let queue = |kinds: super::super::queue::Kinds| [kinds.entry, kinds.by, kinds.places];
     [
         CLAIM,
-        JOURNEY,
+        JOURNEY_STANDING,
         HELD,
         HELD_JOURNEY,
         PLACES,

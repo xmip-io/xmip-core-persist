@@ -111,6 +111,21 @@ impl Columns {
         Ok((bytes, entries))
     }
 
+    /// Whether `value`, a record of `kind`, is the one `kept` holds, whatever
+    /// time Xmip Storage stamped that with.
+    ///
+    /// # Errors
+    ///
+    /// Where either is no record of its kind.
+    pub(crate) fn same(&self, kind: &str, kept: &[u8], value: &[u8]) -> Result<bool, PersistError> {
+        let Some(searched) = Searched::of(self.database, kind) else {
+            return Ok(kept == value);
+        };
+        let (stamped, ..) = searched.stamped(value, None, 0)?;
+        let (kept, ..) = searched.stamped(kept, None, 0)?;
+        Ok(stamped == kept)
+    }
+
     /// `changes` as they are written at `now` — each searchable record
     /// with Xmip Storage's times set — and the index entries that go with
     /// them: those of each record written, and the removal of those of
@@ -344,6 +359,7 @@ fn value<'r>(row: &'r Row, column: &str) -> Option<&'r Value> {
 mod tests {
     use super::*;
     use crate::fixture::Memory;
+    use crate::storage::journey::XmipJourneyStandingRecord;
     use crate::storage::operator_state::tests::paused;
     use crate::storage::{
         Ask, AuditFacts, CrossingRecord, Dead, Embedded, Failed, Held, Hold, KeptAudit,
@@ -364,6 +380,19 @@ mod tests {
             body: Vec::new(),
             facts: XmipJourneyFacts::default(),
         };
+        let standing = XmipJourneyStandingRecord {
+            journey: XmipJourneyId::new(1),
+            entries: 1,
+            state: "Active".to_string(),
+            send_port: None,
+            message: None,
+            origin: None,
+            open: false,
+            group_delivery: None,
+            group_open: false,
+            updated_unix_nanos: 0,
+        };
+        let entry = crate::fixture::crowd::entry(XmipJourneyId::new(1), 1, b"");
         let message = XmipMessageRecord {
             message: XmipMessageId::new(2),
             body: Vec::new(),
@@ -409,6 +438,8 @@ mod tests {
         };
         vec![
             ("journey", journey.row()),
+            ("journey_entry", entry.row()),
+            ("journey_standing", standing.row()),
             ("message", message.row()),
             ("held", held.row()),
             ("dead_message", dead.row()),
@@ -474,10 +505,9 @@ mod tests {
     #[test]
     fn every_searchable_column_is_filled_from_its_record_and_every_index_from_its_row() {
         for (name, row) in rows() {
-            let table = TABLES
-                .iter()
-                .find(|t| t.name == name && !t.indexes.is_empty())
-                .expect("a searchable table");
+            // The searchable one, where two databases have a table of the name.
+            let tables = TABLES.iter().filter(|t| t.name == name);
+            let table = tables.max_by_key(|t| t.indexes.len()).expect("a table");
             let names: Vec<&str> = row.iter().map(|(column, _)| *column).collect();
             for column in table.columns {
                 let kept = table.key.contains(&column.name)
@@ -489,10 +519,10 @@ mod tests {
                     column.name
                 );
             }
-            for named in &names {
+            for column in &names {
                 assert!(
-                    table.columns.iter().any(|c| c.name == *named),
-                    "{name}.{named}"
+                    table.columns.iter().any(|c| c.name == *column),
+                    "{name}.{column}"
                 );
             }
             for index in table.indexes {
@@ -556,14 +586,12 @@ mod tests {
         }
     }
 
-    /// The Journey `id + 100` of the Message `id`, bound for `port` in
-    /// `state`.
-    fn journey(id: u128, port: &str, state: &str) -> XmipJourneyRecord {
+    /// The Xmip Journey `id + 100` of the Xmip Message `id`, bound for `port`.
+    fn journey(id: u128, port: &str) -> XmipJourneyRecord {
         XmipJourneyRecord {
             journey: XmipJourneyId::new(id + 100),
             body: b"to send".to_vec(),
             facts: XmipJourneyFacts {
-                state: state.to_string(),
                 send_port: Some(port.to_string()),
                 previous_journey: Some(8),
                 message: Some(id),
@@ -572,10 +600,22 @@ mod tests {
         }
     }
 
+    /// The first entry of the Xmip Journey `id + 100` written, which leaves it
+    /// Completed.
+    fn completed(node: &Embedded<Memory, Memory>, id: u128) {
+        let journey = XmipJourneyId::new(id + 100);
+        let claim = node.claim(journey, "a node", id, Duration::from_secs(30));
+        let claim = claim.expect("asked").expect("claimed");
+        let mut hand_on = crate::fixture::crowd::hand_on(claim);
+        hand_on.result.facts.state = "Completed".to_string();
+        hand_on.result.facts.message = Some(id);
+        assert!(node.hand_on(hand_on).expect("handed on").0);
+    }
+
     /// The Message `id` from `party`, with its Journey ([`journey`]), held in
     /// the queue nine, and its audit record `id + 200`, a failure for the
     /// Message two.
-    fn published(id: u128, party: &str, port: &str, state: &str) -> Publication {
+    fn published(id: u128, party: &str, port: &str) -> Publication {
         Publication {
             message: XmipMessageRecord {
                 message: XmipMessageId::new(id),
@@ -587,7 +627,7 @@ mod tests {
                     ..XmipMessageFacts::default()
                 },
             },
-            journeys: vec![journey(id, port, state)],
+            journeys: vec![journey(id, port)],
             held: vec![Hold {
                 queue: 9,
                 journey: XmipJourneyId::new(id + 100),
@@ -618,13 +658,14 @@ mod tests {
     fn three() -> (Embedded<Memory, Memory>, Arc<Stepped>) {
         let (node, clock) = node();
         clock.pass(Duration::from_nanos(10));
-        node.publish(published(1, "partner-x", "Billing", "Active"))
+        node.publish(published(1, "partner-x", "Billing"))
             .expect("published");
         clock.pass(Duration::from_nanos(10));
-        node.publish(published(2, "partner-x", "Archive", "Active"))
+        node.publish(published(2, "partner-x", "Archive"))
             .expect("published");
-        node.publish(published(3, "Fabrikam", "Billing", "Completed"))
+        node.publish(published(3, "Fabrikam", "Billing"))
             .expect("published");
+        completed(&node, 3);
         (node, clock)
     }
 
@@ -656,7 +697,7 @@ mod tests {
     }
 
     #[test]
-    fn messages_are_found_by_send_port_and_state_and_a_rewrite_moves_them() {
+    fn messages_are_found_by_send_port_and_state_and_an_entry_moves_them() {
         let (node, clock) = three();
         let billing = |state: &str| Ask::MessagesAtSendPort {
             send_port: "Billing".to_string(),
@@ -683,16 +724,16 @@ mod tests {
         assert_eq!(find(&node, crossed), [], "a Party is no Send Port");
 
         clock.pass(Duration::from_nanos(10));
-        node.write_journey(&journey(1, "Billing", "Completed"))
-            .expect("written again");
+        completed(&node, 1);
         assert_eq!(find(&node, waiting), [102], "its old entries gone");
         let mut moved = find(&node, billing("Completed"));
         moved.sort_unstable();
         assert_eq!(moved, [101, 103]);
         let facts = node.read_journey(XmipJourneyId::new(101)).expect("read");
-        let facts = facts.expect("there").facts;
-        let times = (facts.created_unix_nanos, facts.updated_unix_nanos);
-        assert_eq!(times, (10, 30), "created kept, updated now");
+        assert_eq!(facts.expect("there").facts.created_unix_nanos, 10);
+        let entry = node.read_journey_entry(XmipJourneyId::new(101), 1);
+        let entry = entry.expect("read").expect("there");
+        assert_eq!(entry.facts.written_unix_nanos, 30, "each its own time");
     }
 
     /// Every index entry `store` keeps, its key after the index mark and the
@@ -750,19 +791,30 @@ mod tests {
 
     #[test]
     fn a_record_laid_out_once_over_the_one_it_replaces_leaves_what_a_whole_rewrite_leaves() {
-        let first = journey(1, "Billing", "Active");
+        let first = XmipJourneyStandingRecord {
+            journey: XmipJourneyId::new(101),
+            entries: 0,
+            state: "Active".to_string(),
+            send_port: Some("Billing".to_string()),
+            message: Some(1),
+            origin: None,
+            open: false,
+            group_delivery: None,
+            group_open: false,
+            updated_unix_nanos: 0,
+        };
         laid_once_as_rewritten(
-            super::super::commit::JOURNEY,
+            super::super::commit::JOURNEY_STANDING,
             &first,
             &[
-                |after| after.facts.state = "Completed".to_string(),
-                |after| after.facts.send_port = Some("Archive".to_string()),
-                |after| after.facts.previous_journey = None,
+                |after| after.state = "Completed".to_string(),
+                |after| after.send_port = Some("Archive".to_string()),
+                |after| after.message = None,
                 |after| {
-                    after.facts.origin = Some(9);
-                    after.facts.open = true;
+                    after.origin = Some(9);
+                    after.open = true;
                 },
-                |after| after.body = b"sent".to_vec(),
+                |after| after.entries = 1,
             ],
         );
         let held = Held {
@@ -812,7 +864,7 @@ mod tests {
     #[test]
     fn dead_messages_are_found_by_time() {
         let (node, _) = node();
-        let mut unmatched = published(4, "partner-x", "Billing", "Active");
+        let mut unmatched = published(4, "partner-x", "Billing");
         unmatched.journeys.clear();
         unmatched.held.clear();
         unmatched.dead = Some(XmipDeadMessage {
@@ -837,10 +889,7 @@ mod tests {
         node.runtime()
             .put(PLACES, &places_key(9), b"torn")
             .expect("torn");
-        assert_matches!(
-            node.publish(published(1, "partner-x", "Billing", "Active")),
-            Err(_)
-        );
+        assert_matches!(node.publish(published(1, "partner-x", "Billing")), Err(_));
         let party = Ask::MessagesFromParty {
             party: "partner-x".to_string(),
             created: Span::ALL,

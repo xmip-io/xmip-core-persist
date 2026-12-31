@@ -8,15 +8,19 @@ use xcore::{AuditId, XmipJourneyId, XmipMessageId, XmipStreamId};
 
 use crate::PersistError;
 use crate::storage::{
-    AuditEntry, Claim, Claimed, CrossingRecord, DeadEntry, DeadQueue, DuePart, DueQueue, Durable,
-    FailedQueue, HandOn, Head, HeldQueue, InstanceRecord, KeptAudit, Moved, Position, Publication,
-    Query, Replay, Replayed, Turn, Waiter, XmipJourneyRecord, XmipMessageRecord, XmipStorage,
-    XmipStreamChunk, XmipStreamRecord,
+    AuditEntry, BatchInput, Claim, Claimed, CrossingRecord, DeadEntry, DeadQueue, DuePart,
+    DueQueue, Durable, FailedQueue, HandOn, Head, HeldQueue, InstanceRecord, KeptAudit, Moved,
+    Position, Publication, Query, Replay, Replayed, Turn, Waiter, XmipJourneyEntryRecord,
+    XmipJourneyRecord, XmipKeptJourney, XmipMessageRecord, XmipStorage, XmipStreamChunk,
+    XmipStreamRecord,
 };
 
 use super::Delegated;
 
 type Result<T> = std::result::Result<T, PersistError>;
+
+/// This node's claims on what was published, and when it is durable.
+type Published = Result<(Vec<Claim>, Durable)>;
 
 impl XmipStorage for Delegated {
     fn claim_read(
@@ -72,7 +76,19 @@ impl XmipStorage for Delegated {
         self.now()?.storage.read_journey(journey)
     }
 
-    fn publish(&self, publication: Publication) -> Result<(Vec<Claim>, Durable)> {
+    fn read_journey_standing(&self, journey: XmipJourneyId) -> Result<Option<XmipKeptJourney>> {
+        self.now()?.storage.read_journey_standing(journey)
+    }
+
+    fn read_journey_entry(
+        &self,
+        journey: XmipJourneyId,
+        number: u32,
+    ) -> Result<Option<XmipJourneyEntryRecord>> {
+        self.now()?.storage.read_journey_entry(journey, number)
+    }
+
+    fn publish(&self, publication: Publication) -> Published {
         self.now()?.storage.publish(publication)
     }
 
@@ -88,18 +104,11 @@ impl XmipStorage for Delegated {
             .publish_source(source, digest, input, publication)
     }
 
-    fn publish_inputs(
-        &self,
-        inputs: Vec<crate::storage::BatchInput>,
-    ) -> Result<(Vec<Claim>, Durable)> {
+    fn publish_inputs(&self, inputs: Vec<BatchInput>) -> Published {
         self.now()?.storage.publish_inputs(inputs)
     }
 
-    fn publish_batch(
-        &self,
-        parent: XmipMessageId,
-        children: Vec<Publication>,
-    ) -> Result<(Vec<Claim>, Durable)> {
+    fn publish_batch(&self, parent: XmipMessageId, children: Vec<Publication>) -> Published {
         self.now()?.storage.publish_batch(parent, children)
     }
 
@@ -111,11 +120,9 @@ impl XmipStorage for Delegated {
         &self,
         parent: XmipMessageId,
         children: Vec<Publication>,
-        records: Vec<XmipStreamChunk>,
-    ) -> Result<(Vec<Claim>, Durable)> {
-        self.now()?
-            .storage
-            .publish_inline(parent, children, records)
+        inline: Vec<XmipStreamChunk>,
+    ) -> Published {
+        self.now()?.storage.publish_inline(parent, children, inline)
     }
 
     fn turn_inline(&self, turn: &Turn, records: Vec<XmipStreamChunk>) -> Result<bool> {
@@ -125,13 +132,11 @@ impl XmipStorage for Delegated {
     fn prepare_child(
         &self,
         parent: XmipMessageId,
-        index: u64,
+        at: u64,
         child: Publication,
         chunk: XmipStreamChunk,
     ) -> Result<()> {
-        self.now()?
-            .storage
-            .prepare_child(parent, index, child, chunk)
+        self.now()?.storage.prepare_child(parent, at, child, chunk)
     }
     fn seal_children(&self, parent: XmipMessageId, count: u64) -> Result<()> {
         self.now()?.storage.seal_children(parent, count)
@@ -162,7 +167,7 @@ impl XmipStorage for Delegated {
         parent: XmipMessageId,
         children: Vec<Publication>,
         streams: Vec<u128>,
-    ) -> Result<(Vec<Claim>, Durable)> {
+    ) -> Published {
         self.now()?
             .storage
             .publish_records(parent, children, streams)
@@ -184,14 +189,8 @@ impl XmipStorage for Delegated {
         self.now()?.storage.read_failed(queue, from, most)
     }
 
-    fn read_due(
-        &self,
-        queue: u128,
-        part: DuePart,
-        from: (u64, u64),
-        most: u32,
-    ) -> Result<DueQueue> {
-        self.now()?.storage.read_due(queue, part, from, most)
+    fn read_due(&self, q: u128, p: DuePart, f: (u64, u64), m: u32) -> Result<DueQueue> {
+        self.now()?.storage.read_due(q, p, f, m)
     }
 
     fn read_claimed(&self, queue: u128, at: u64, journey: XmipJourneyId) -> Result<Claimed> {

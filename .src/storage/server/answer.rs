@@ -60,6 +60,12 @@ pub(crate) fn answer(storage: &dyn XmipStorage, request: Request, waiters: &Wait
         Request::ReadJourney(id) => storage
             .read_journey(id)
             .map(|record| Answer::Journey(record.map(Box::new))),
+        Request::ReadJourneyStanding(id) => storage
+            .read_journey_standing(id)
+            .map(|record| Answer::JourneyStanding(record.map(Box::new))),
+        Request::ReadJourneyEntry(id, number) => storage
+            .read_journey_entry(id, number)
+            .map(|record| Answer::JourneyEntry(record.map(Box::new))),
         Request::Reserve(claim, lease) => {
             storage
                 .reserve(claim, Duration::from_nanos(lease))

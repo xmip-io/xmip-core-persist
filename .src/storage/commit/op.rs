@@ -6,12 +6,14 @@ use super::super::dead::{Replay, Replayed};
 use super::super::hand_on::HandOn;
 use super::super::instance::Turn;
 use super::super::publication::Publication;
-use super::super::record::Claim;
+use super::super::record::{Claim, XmipJourneyRecord};
 
 /// One write the committer decides.
 pub(crate) enum Op {
-    /// A record as it is, replacing the last.
-    Put(&'static str, Vec<u8>, Vec<u8>),
+    /// A record made, once: never written over.
+    Make(&'static str, Vec<u8>, Vec<u8>),
+    /// A Xmip Journey made, held in no queue.
+    Open(Box<XmipJourneyRecord>),
     Claim {
         claim: Claim,
         lease_nanos: i128,

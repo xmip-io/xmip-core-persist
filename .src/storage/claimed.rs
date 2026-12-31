@@ -14,7 +14,8 @@ use xcore::{XmipJourneyId, XmipMessageId, XmipStreamId};
 
 use super::XmipStorage;
 use super::hold::HeldQueue;
-use super::record::{XmipJourneyRecord, XmipMessageRecord};
+use super::journey::XmipKeptJourney;
+use super::record::XmipMessageRecord;
 use super::stream::XmipStreamRecord;
 use crate::PersistError;
 
@@ -23,8 +24,9 @@ use crate::PersistError;
 pub struct Claimed {
     /// The queue as read from the place asked, one entry at most.
     pub place: HeldQueue,
-    pub journey: Option<XmipJourneyRecord>,
-    /// The Message the Journey holds last, as its columns say.
+    /// The Xmip Journey, and its last entry.
+    pub journey: Option<XmipKeptJourney>,
+    /// The Xmip Message the Xmip Journey stands at, as its columns say.
     pub message: Option<XmipMessageRecord>,
     /// The Stream the Message's first Section is over, as its columns say.
     pub stream: Option<XmipStreamRecord>,
@@ -43,8 +45,8 @@ pub(super) fn read<S: XmipStorage + ?Sized>(
     journey: XmipJourneyId,
 ) -> Result<Claimed, PersistError> {
     let place = storage.read_held(queue, at, 1)?;
-    let journey = storage.read_journey(journey)?;
-    let message = match journey.as_ref().and_then(|kept| kept.facts.message) {
+    let journey = storage.read_journey_standing(journey)?;
+    let message = match journey.as_ref().and_then(XmipKeptJourney::message) {
         Some(message) => storage.read_message(XmipMessageId::new(message))?,
         None => None,
     };
@@ -103,8 +105,8 @@ mod tests {
     use super::*;
     use crate::fixture::crowd::{QUEUE, node};
     use crate::storage::{
-        AuditEntry, AuditFacts, Hold, Publication, XmipJourneyFacts, XmipMessageFacts,
-        XmipStreamChunk,
+        AuditEntry, AuditFacts, Hold, Publication, XmipJourneyFacts, XmipJourneyRecord,
+        XmipMessageFacts, XmipStreamChunk,
     };
     use xcore::AuditId;
 
@@ -165,7 +167,10 @@ mod tests {
         node.publish(publication).expect("published");
         let claimed = node.read_claimed(QUEUE, 0, journey).expect("read");
         assert_eq!(claimed.place.held.len(), 1, "its place");
-        assert_eq!(claimed.journey.map(|kept| kept.journey), Some(journey));
+        assert_eq!(
+            claimed.journey.map(|kept| kept.journey.journey),
+            Some(journey)
+        );
         assert_eq!(claimed.message.map(|kept| kept.message), Some(message));
         assert_eq!(claimed.stream.map(|kept| kept.length), Some(5));
         let nothing = node

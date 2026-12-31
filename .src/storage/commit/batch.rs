@@ -338,6 +338,33 @@ impl Batch<'_> {
         self.laid.extend(laid);
     }
 
+    /// `value` made at `kind` `key`: once, never written over. The same asked
+    /// again — but for the time Xmip Storage stamped it with, which is why the
+    /// caller's form is compared as its table keeps it — writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Where another value is there, or it cannot be read.
+    pub(crate) fn made<R: Engine>(
+        &mut self,
+        store: &EncryptedStore<R>,
+        kind: &'static str,
+        key: Vec<u8>,
+        value: Vec<u8>,
+    ) -> Result<(), PersistError> {
+        let Some(kept) = self.read(store, kind, &key)? else {
+            self.put(kind, key, Some(value));
+            return Ok(());
+        };
+        if Columns::of(Database::Runtime).same(kind, &kept, &value)? {
+            return Ok(());
+        }
+        Err(super::super::record::malformed(format!(
+            "a {kind} is written under {}, and is never written over",
+            codec::hex::encode(&key)
+        )))
+    }
+
     /// `record` under its identifier `id`, replacing the last.
     pub(crate) fn record(&mut self, kind: &'static str, id: u128, record: &impl Form) {
         self.put(kind, id.to_be_bytes().to_vec(), Some(record.bytes()));
@@ -358,45 +385,10 @@ pub(crate) fn sequence<R: Engine>(
     Ok(u64::from_be_bytes(*array))
 }
 
-/// The failure of a batch, said again to each write that was in it.
-pub(super) fn again(error: &PersistError) -> PersistError {
-    match error {
-        PersistError::Unconfirmed { reason } => PersistError::Unconfirmed {
-            reason: reason.clone(),
-        },
-        PersistError::Refused { scope, reason } => PersistError::Refused {
-            scope: scope.clone(),
-            reason: reason.clone(),
-        },
-        PersistError::Engine { engine, reason } => PersistError::Engine {
-            engine,
-            reason: reason.clone(),
-        },
-        PersistError::Standby { reason } => PersistError::Standby {
-            reason: reason.clone(),
-        },
-        other => super::malformed(other.to_string()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::fixture::Memory;
-
-    /// One failure answers every operation of its batch. Until 2026-12-25 a
-    /// standby's refusal reached all but the first as a malformed record, so
-    /// their clients never asked the next node.
-    #[test]
-    fn a_standbys_refusal_told_again_is_a_standbys_refusal() {
-        let refused = PersistError::Standby {
-            reason: "another node writes".to_string(),
-        };
-        std::assert_matches!(
-            again(&refused),
-            PersistError::Standby { reason } if reason == "another node writes"
-        );
-    }
 
     #[test]
     fn a_record_is_read_from_the_store_once_a_batch_and_as_the_batch_left_it() {

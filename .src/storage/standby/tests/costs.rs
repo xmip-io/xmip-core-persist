@@ -81,7 +81,7 @@ fn the_end_of_a_shipping_turn_syncs_a_small_write_before_the_idle_beat() {
     let [(primary, _), (standby, _)] = &pair;
     let before = primary.copies.next();
     client(&listed, &authority)
-        .write_journey(&journey(1, b"one write"))
+        .write_journey(&journey(90, b"one write"))
         .expect("written");
     let after = primary.copies.next();
     assert_ne!(before, after);

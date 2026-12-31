@@ -8,7 +8,7 @@
 //! **What a column holds.** An identifier as the keys are kept, a name as
 //! text, an enumeration — a state, a phase, how a Message was made — as its
 //! word, as the enum names it, and a time, a count or a flag as it is. A
-//! list — a Journey's entries, a Message's Sections and context, an audit
+//! list — a Message's Sections and context, an audit
 //! record's properties — is not split into tables of its own; it stays in
 //! the body.
 //! A value a record may lack is a column that may hold nothing, and an
@@ -82,16 +82,38 @@ pub(super) const JOURNEY: &[Column] = &[
     column("journey", Kind::Identifier),
     column("body", Kind::Bytes),
     column("created_at", Kind::Time),
-    column("updated_at", Kind::Time),
-    column("state", Kind::Word),
     maybe("previous_journey", Kind::Identifier),
     maybe("subscription", Kind::Text),
     maybe("cause_work_process", Kind::Text),
     column("depth", Kind::Count),
-    maybe("work_process", Kind::Text),
     maybe("send_port", Kind::Text),
+    maybe("message", Kind::Identifier),
+    maybe("origin", Kind::Identifier),
+    maybe("group_delivery", Kind::Identifier),
+];
+
+pub(super) const JOURNEY_INDEXES: &[Index] = &[index(3, "journey_previous", &["previous_journey"])];
+
+pub(super) const JOURNEY_ENTRY: &[Column] = &[
+    column("journey", Kind::Identifier),
+    column("number", Kind::Count),
+    column("body", Kind::Bytes),
+    column("written_at", Kind::Time),
+    column("state", Kind::Word),
+    maybe("work_process", Kind::Text),
     column("send_location", Kind::Count),
     column("attempts", Kind::Count),
+    maybe("message", Kind::Identifier),
+    column("open", Kind::Flag),
+    column("group_open", Kind::Flag),
+];
+
+pub(super) const JOURNEY_STANDING: &[Column] = &[
+    column("journey", Kind::Identifier),
+    column("entries", Kind::Count),
+    column("updated_at", Kind::Time),
+    column("state", Kind::Word),
+    maybe("send_port", Kind::Text),
     maybe("message", Kind::Identifier),
     maybe("origin", Kind::Identifier),
     column("open", Kind::Flag),
@@ -99,11 +121,10 @@ pub(super) const JOURNEY: &[Column] = &[
     column("group_open", Kind::Flag),
 ];
 
-pub(super) const JOURNEY_INDEXES: &[Index] = &[
-    index(1, "journey_state", &["state", "updated_at"]),
-    index(2, "journey_send_port", &["send_port", "state"]),
-    index(3, "journey_previous", &["previous_journey"]),
-    index(4, "journey_message", &["message"]),
+pub(super) const JOURNEY_STANDING_INDEXES: &[Index] = &[
+    index(1, "journey_standing_state", &["state", "updated_at"]),
+    index(2, "journey_standing_send_port", &["send_port", "state"]),
+    index(4, "journey_standing_message", &["message"]),
 ];
 
 pub(super) const MESSAGE: &[Column] = &[

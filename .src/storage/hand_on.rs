@@ -11,7 +11,7 @@ use super::claimed::{read_optional, write_optional};
 use super::failed::Failure;
 use super::hold::Hold;
 use super::hop::Hop;
-use super::record::{Claim, XmipJourneyRecord, XmipMessageRecord};
+use super::record::{Claim, XmipJourneyEntryRecord, XmipJourneyRecord, XmipMessageRecord};
 
 /// One step handed on: its result, what it made and the Journeys of the
 /// Messages that go on from it, written with the claim released, as one
@@ -21,8 +21,9 @@ use super::record::{Claim, XmipJourneyRecord, XmipMessageRecord};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandOn {
     pub claim: Claim,
-    /// The claimed Message's Journey as the step left it.
-    pub result: XmipJourneyRecord,
+    /// What the step did, as the next entry of the claimed Xmip Message's
+    /// Xmip Journey.
+    pub result: XmipJourneyEntryRecord,
     /// The Messages the step made.
     pub messages: Vec<XmipMessageRecord>,
     /// The Journeys of the Messages that go on from it.
@@ -107,7 +108,7 @@ impl Form for HandOn {
     fn read(cursor: &mut Cursor<'_>) -> codec::Result<Self> {
         Ok(Self {
             claim: Claim::read(cursor)?,
-            result: XmipJourneyRecord::read(cursor)?,
+            result: XmipJourneyEntryRecord::read(cursor)?,
             messages: Vec::read(cursor)?,
             next: Vec::read(cursor)?,
             leaves: read_queues(cursor)?,
@@ -149,7 +150,7 @@ fn read_queues(cursor: &mut Cursor<'_>) -> codec::Result<Vec<u128>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::{XmipJourneyFacts, XmipMessageFacts};
+    use crate::storage::XmipMessageFacts;
     use xcore::{XmipJourneyId, XmipMessageId};
 
     #[test]
@@ -163,11 +164,7 @@ mod tests {
         };
         let hand_on = HandOn {
             claim: claim.clone(),
-            result: XmipJourneyRecord {
-                journey: claim.journey,
-                body: b"done".to_vec(),
-                facts: XmipJourneyFacts::default(),
-            },
+            result: crate::fixture::crowd::entry(claim.journey, 1, b"done"),
             messages: vec![XmipMessageRecord {
                 message: XmipMessageId::new(8),
                 body: vec![0, 1, 2],

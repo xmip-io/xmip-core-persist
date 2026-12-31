@@ -22,17 +22,22 @@ use xcore::{AuditId, Clock, XmipJourneyId, XmipMessageId, XmipStreamId};
 
 use super::audit_entry::AuditEntry;
 use super::columns::Columns;
-use super::commit::{CHUNK, Committer, Done, JOURNEY, MESSAGE, Op, STREAM};
+use super::commit::{
+    CHUNK, Committer, Done, JOURNEY, JOURNEY_ENTRY, JOURNEY_STANDING, MESSAGE, Op, STREAM,
+};
 use super::dead::{self, DeadEntry, DeadQueue, Replay, Replayed};
 use super::due::{self, DuePart, DueQueue};
 use super::durable::Durable;
 use super::hand_on::HandOn;
 use super::hold::{Head, HeldQueue};
 use super::instance::{InstanceRecord, Turn};
+use super::journey::{XmipJourneyStandingRecord, XmipKeptJourney, entry_key};
 use super::kept_audit::KeptAudit;
 use super::publication::Publication;
 use super::query::Query;
-use super::record::{Claim, XmipJourneyRecord, XmipMessageRecord, XmipStreamChunk, malformed};
+use super::record::{
+    Claim, XmipJourneyEntryRecord, XmipJourneyRecord, XmipMessageRecord, XmipStreamChunk, malformed,
+};
 use super::row;
 use super::schema::DatabaseVersion;
 use super::stream::{XmipStreamRecord, chunk_key};
@@ -147,6 +152,7 @@ mod tests {
     mod lifecycle;
     use super::*;
     use crate::fixture::Memory;
+    use crate::fixture::crowd::entry;
     use crate::storage::columns::KEPT_AUDIT;
     use crate::storage::commit::{AUDIT, KEPT, sequence};
     use crate::storage::operator_state::tests::paused;
@@ -219,6 +225,57 @@ mod tests {
         assert_eq!(short.next_chunk().expect("second"), Some(b"GS*IN".to_vec()));
         let refused = short.next_chunk().expect_err("13 kept, 12 there");
         assert_eq!(refused.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    /// The owner, 2026-12-31: what could have been changed proves nothing.
+    #[test]
+    fn a_stream_a_message_and_a_journey_are_written_once_and_never_over() {
+        let (node, _) = node();
+        let stream = XmipStreamId::new(4);
+        let chunk = |bytes: &[u8]| XmipStreamChunk {
+            stream,
+            index: 0,
+            bytes: bytes.to_vec(),
+        };
+        let ended = |length| XmipStreamRecord {
+            stream,
+            length,
+            chunks: 1,
+            digest: [1; super::super::DIGEST],
+            written_unix_nanos: 0,
+        };
+        let message = |body: &[u8]| XmipMessageRecord {
+            message: XmipMessageId::new(5),
+            body: body.to_vec(),
+            facts: XmipMessageFacts::default(),
+        };
+        // Asked again as it is, after an answer that was lost: taken.
+        for _ in 0..2 {
+            node.write_stream(&chunk(b"kept"), &ended(4)).expect("kept");
+            node.write_message(&message(b"kept")).expect("kept");
+            node.write_journey(&journey(JOURNEY_ID, b"kept"))
+                .expect("kept");
+        }
+        let refused = [
+            node.write_chunk(&chunk(b"over")),
+            node.write_stream(&chunk(b"over"), &ended(4)),
+            node.write_stream(&chunk(b"kept"), &ended(5)),
+            node.write_message(&message(b"over")),
+            node.write_journey(&journey(JOURNEY_ID, b"over")),
+        ];
+        for refused in refused {
+            let why = refused.expect_err("never written over").to_string();
+            assert!(why.contains("never written over"), "{why}");
+        }
+        assert_eq!(
+            node.read_chunk(stream, 0).expect("read"),
+            Some(chunk(b"kept"))
+        );
+        assert_eq!(node.read_stream(stream).expect("read"), Some(ended(4)));
+        let read = node.read_message(XmipMessageId::new(5)).expect("read");
+        assert_eq!(read, Some(message(b"kept")));
+        let read = node.read_journey(JOURNEY_ID).expect("read");
+        assert_eq!(read.map(|read| read.body), Some(b"kept".to_vec()));
     }
 
     #[test]
@@ -351,7 +408,7 @@ mod tests {
         );
         let late = HandOn {
             claim: old.clone(),
-            result: journey(JOURNEY_ID, b"by the old holder"),
+            result: entry(JOURNEY_ID, 1, b"by the old holder"),
             messages: Vec::new(),
             next: Vec::new(),
             leaves: Vec::new(),
@@ -404,6 +461,8 @@ mod tests {
     #[test]
     fn a_renewal_answered_after_a_retry_was_kept_never_shortens_its_backoff() {
         let (node, clock) = node();
+        node.write_journey(&journey(JOURNEY_ID, b"to send"))
+            .expect("written");
         let other = XmipJourneyId::new(2);
         let claims = [
             node.claim(JOURNEY_ID, &holder(0), 1, LEASE)
@@ -415,7 +474,7 @@ mod tests {
         ];
         let kept = HandOn {
             claim: claims[0].clone(),
-            result: journey(JOURNEY_ID, b"recovering"),
+            result: entry(JOURNEY_ID, 1, b"recovering"),
             messages: Vec::new(),
             next: Vec::new(),
             leaves: Vec::new(),
@@ -447,6 +506,8 @@ mod tests {
     #[test]
     fn a_hand_on_writes_its_result_what_it_made_and_what_follows_and_lets_go_together() {
         let (node, _) = node();
+        node.write_journey(&journey(JOURNEY_ID, b"to route"))
+            .expect("written");
         let claim = node
             .claim(JOURNEY_ID, &holder(0), 1, LEASE)
             .expect("claimed")
@@ -454,7 +515,7 @@ mod tests {
         let next = XmipJourneyId::new(0x0199_0000_0000_7000_8000_0000_0000_0002);
         let hand_on = HandOn {
             claim,
-            result: journey(JOURNEY_ID, b"routed"),
+            result: entry(JOURNEY_ID, 1, b"routed"),
             messages: vec![XmipMessageRecord {
                 message: XmipMessageId::new(9),
                 body: b"generation 2".to_vec(),
@@ -479,7 +540,7 @@ mod tests {
             "what its batch worked for it"
         );
         assert_eq!(
-            node.read_journey(JOURNEY_ID).expect("read"),
+            node.read_journey_entry(JOURNEY_ID, 1).expect("read"),
             Some(hand_on.result.clone())
         );
         assert_eq!(
@@ -816,7 +877,8 @@ mod tests {
         assert!(node.hand_on(delivered.clone()).expect("let go of").0);
         assert!(node.hand_on(delivered.clone()).expect("asked again").0);
         assert_eq!(
-            node.read_journey(XmipJourneyId::new(2)).expect("read"),
+            node.read_journey_entry(XmipJourneyId::new(2), 1)
+                .expect("read"),
             Some(delivered.result)
         );
         let read = node.read_held(7, 0, 10).expect("read");
@@ -873,6 +935,8 @@ mod tests {
         assert_matches!(node.hand_on(delivered), Err(_));
         let left = node.read_journey(XmipJourneyId::new(2)).expect("read");
         assert_eq!(left, Some(journey(XmipJourneyId::new(2), b"held")));
+        let entered = node.read_journey_entry(XmipJourneyId::new(2), 1);
+        assert_eq!(entered.expect("read"), None, "no entry of it");
         let still = node.runtime().get(HELD, &held_key(8, 0)).expect("read");
         assert_matches!(still, Some(_), "its place kept");
         let taken = node.claim(XmipJourneyId::new(2), &holder(1), 9, LEASE);
@@ -886,7 +950,6 @@ mod tests {
         let open = |id: u128, origin: u128| {
             let mut record = journey(XmipJourneyId::new(id), b"open");
             record.facts.origin = Some(origin);
-            record.facts.open = true;
             record
         };
         for (origin, journeys) in [(100, vec![1, 2]), (200, vec![3])] {
@@ -916,11 +979,7 @@ mod tests {
                 .map(|held| held.hold.journey.value())
         };
         assert_eq!(head(&node), Some(100));
-        let closing = |id: u128| {
-            let mut done = leaving(&node, 7, id, b"sent");
-            done.result.facts.origin = Some(if id == 3 { 200 } else { 100 });
-            done
-        };
+        let closing = |id: u128| leaving(&node, 7, id, b"sent");
         assert!(node.hand_on(closing(1)).expect("handed on").0);
         assert_eq!(head(&node), Some(100), "one of its Journeys is still open");
         assert!(node.hand_on(closing(2)).expect("handed on").0);
@@ -936,7 +995,6 @@ mod tests {
         let member = |id: u128, delivery: u128| {
             let mut record = journey(XmipJourneyId::new(id), b"member");
             record.facts.group_delivery = Some(delivery);
-            record.facts.group_open = true;
             record
         };
         let place = |queue: u128, holder: u128| super::super::Hold {
@@ -969,19 +1027,14 @@ mod tests {
         // kept with its delivery and let go with the rest.
         let mut placing = leaving(&node, 7, 1, b"placed");
         placing.leaves.clear();
-        placing.result.facts.group_delivery = Some(300);
         placing.result.facts.group_open = true;
         placing.queued = vec![place(late, 300)];
         assert!(node.hand_on(placing).expect("handed on").0);
         assert_eq!(head(late), Some(300));
-        let closing = |id: u128, delivery: u128| {
-            let mut done = leaving(&node, 7, id, b"sent");
-            done.result.facts.group_delivery = Some(delivery);
-            done
-        };
-        assert!(node.hand_on(closing(1, 300)).expect("handed on").0);
+        let closing = |id: u128| leaving(&node, 7, id, b"sent");
+        assert!(node.hand_on(closing(1)).expect("handed on").0);
         assert_eq!(head(sequence), Some(300), "one member is still open");
-        assert!(node.hand_on(closing(2, 300)).expect("handed on").0);
+        assert!(node.hand_on(closing(2)).expect("handed on").0);
         assert_eq!(head(sequence), Some(301), "the set is complete");
         assert_eq!(head(late), None, "its late place let go with it");
     }
@@ -1117,6 +1170,15 @@ mod tests {
         assert_eq!(node.read_instance_key(50).expect("read"), Some(41));
     }
 
+    /// The next entry of the Xmip Journey `id`, saying `body`.
+    fn next_entry(node: &Node, id: XmipJourneyId, body: &[u8]) -> XmipJourneyEntryRecord {
+        let kept = node.read_journey_standing(id).expect("read");
+        let last = kept
+            .and_then(|kept| kept.last)
+            .map_or(0, |last| last.number);
+        entry(id, last + 1, body)
+    }
+
     /// The Message of the Journey `id` claimed and handed on as `body`,
     /// leaving `queue`.
     fn leaving(node: &Node, queue: u128, id: u128, body: &[u8]) -> HandOn {
@@ -1126,7 +1188,7 @@ mod tests {
             .expect("taken");
         HandOn {
             claim,
-            result: journey(XmipJourneyId::new(id), body),
+            result: next_entry(node, XmipJourneyId::new(id), body),
             messages: Vec::new(),
             next: Vec::new(),
             leaves: vec![queue],
@@ -1254,8 +1316,9 @@ mod tests {
         let again = node.publish(publication).expect("asked again").0;
 
         assert_eq!(again, Vec::new(), "no claim taken again");
-        let read = node.read_journey(XmipJourneyId::new(1)).expect("read");
-        assert_eq!(read.map(|r| r.body), Some(b"completed".to_vec()));
+        let read = node.read_journey_standing(XmipJourneyId::new(1));
+        let last = read.expect("read").and_then(|kept| kept.last);
+        assert_eq!(last.map(|entry| entry.body), Some(b"completed".to_vec()));
         assert_eq!(
             node.read_held(7, 0, 10).expect("read").count,
             0,
@@ -1320,7 +1383,7 @@ mod tests {
         assert!(node.release(&claim).expect("released"));
         let hand_on = HandOn {
             claim,
-            result: journey(JOURNEY_ID, b"routed"),
+            result: entry(JOURNEY_ID, 1, b"routed"),
             messages: Vec::new(),
             next: Vec::new(),
             leaves: Vec::new(),

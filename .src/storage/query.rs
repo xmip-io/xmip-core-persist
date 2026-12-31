@@ -118,10 +118,14 @@ impl Ask {
     const fn index(&self) -> (Database, &'static str, &'static str) {
         use Database::{Audit, Runtime};
         match self {
-            Self::MessagesInState { .. } => (Runtime, "journey", "journey_state"),
-            Self::MessagesAtSendPort { .. } => (Runtime, "journey", "journey_send_port"),
+            Self::MessagesInState { .. } => (Runtime, "journey_standing", "journey_standing_state"),
+            Self::MessagesAtSendPort { .. } => {
+                (Runtime, "journey_standing", "journey_standing_send_port")
+            }
             Self::JourneysAfter { .. } => (Runtime, "journey", "journey_previous"),
-            Self::JourneysHolding { .. } => (Runtime, "journey", "journey_message"),
+            Self::JourneysHolding { .. } => {
+                (Runtime, "journey_standing", "journey_standing_message")
+            }
             Self::MessagesCreated { .. } => (Runtime, "message", "message_created"),
             Self::MessagesFromParty { .. } => (Runtime, "message", "message_party"),
             Self::MessagesOfContract { .. } => (Runtime, "message", "message_contract"),

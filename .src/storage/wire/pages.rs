@@ -2,7 +2,7 @@
 //! tag is outside every Storage record's discriminants. TLS orders the bytes
 //! and authenticates the peer. The offset and total also detect omitted,
 //! repeated, reordered or interleaved pages before the writer sees a request.
-use super::failed;
+use super::frame::failed;
 mod records;
 use codec::form::Form;
 pub(in crate::storage) use records::{ask, request};
