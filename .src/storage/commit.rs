@@ -353,16 +353,6 @@ impl<R: Engine> Writer<R> {
                 }
                 Ok(())
             }
-            Err(error @ PersistError::Unconfirmed { .. }) => {
-                // NEXT and the moved heads have already reached disk. Fence
-                // the writer before waking readers. Only recovery can decide
-                // which version survives, so never rewind or signal success.
-                self.store.stop(error.to_string());
-                self.kept.forget();
-                self.under_way = None;
-                durable.tell(Err(error.to_string()));
-                Err(error)
-            }
             Err(refused) => {
                 // Refused whole: nothing of it is in the engine, and no
                 // head it was to move waits for it.

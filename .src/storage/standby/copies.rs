@@ -251,20 +251,40 @@ impl Copies {
         if advanced {
             self.tell();
         }
-        self.confirm(epoch, Some((database, target)))
-            .map_err(|error| PersistError::Unconfirmed {
-                reason: error.to_string(),
-            })?;
+        // One durable with a later sync is confirmed with it.
+        if durable {
+            self.received(epoch, (database, target))?;
+        }
         Ok(true)
     }
 
+    /// The standby's receipt of every write of a database before the number
+    /// given with it waited for, where a witness governs the pair in `epoch`.
+    ///
+    /// # Errors
+    ///
+    /// [`PersistError::Unconfirmed`]: on this disk, and nobody knows whether
+    /// on the other.
+    pub(super) fn received(
+        &self,
+        epoch: Option<u64>,
+        before: (usize, u64),
+    ) -> Result<(), PersistError> {
+        self.confirm(epoch, Some(before))
+            .map_err(|error| PersistError::Unconfirmed {
+                reason: error.to_string(),
+            })
+    }
+
     /// `engine`, the database at `database`, synced: every write numbered
-    /// before the sync began may then be handed to a standby.
+    /// before the sync began may then be handed to a standby. The number the
+    /// next write took as it began, which the standby has not confirmed yet
+    /// ([`Copies::received`]).
     ///
     /// # Errors
     ///
     /// The sync's own; nothing more is handed on then.
-    pub(crate) fn sync(&self, database: usize, engine: &dyn Engine) -> Result<(), PersistError> {
+    pub(crate) fn sync(&self, database: usize, engine: &dyn Engine) -> Result<u64, PersistError> {
         let upto = self.kept(database).next;
         xcore::spent::on_sync(|| engine.sync())?;
         let mut kept = self.kept(database);
@@ -276,7 +296,7 @@ impl Copies {
         if advanced {
             self.tell();
         }
-        Ok(())
+        Ok(upto)
     }
 
     /// Whether every write of `database` numbered so far is synced, so may

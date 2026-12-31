@@ -344,3 +344,6 @@ impl Copies {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

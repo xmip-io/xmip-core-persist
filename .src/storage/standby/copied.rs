@@ -81,9 +81,6 @@ impl<E: Engine> Engine for Copied<E> {
     }
 
     fn apply_deferred(&self, batch: &[BorrowedChange<'_>]) -> Result<(), PersistError> {
-        if self.copies.witness.get().is_some() {
-            return self.apply(batch);
-        }
         let write = || self.engine.apply_deferred(batch).map(|()| true);
         self.written(false, write, || owned(batch)).map(drop)
     }
@@ -98,7 +95,6 @@ impl<E: Engine> Engine for Copied<E> {
         source: &mut crate::PageSource<'_>,
         durable: bool,
     ) -> Result<(), PersistError> {
-        let durable = durable || self.copies.witness.get().is_some();
         self.copies
             .commit(self.database, durable, |number| {
                 let database = u8::try_from(self.database)
@@ -112,7 +108,6 @@ impl<E: Engine> Engine for Copied<E> {
     }
 
     fn apply_sealed(&self, mut batch: crate::Sealed, durable: bool) -> Result<(), PersistError> {
-        let durable = durable || self.copies.witness.get().is_some();
         self.copies
             .commit(self.database, durable, |_| {
                 batch.apply_to(&self.engine, durable)?;
@@ -122,8 +117,15 @@ impl<E: Engine> Engine for Copied<E> {
             .map(drop)
     }
 
+    /// Its own disk's, and with a witness its standby's: a write is durable
+    /// once both have it. Whoever waits for that waits here, on the sync's
+    /// thread, and never the one writer: from 2026-12-22 to 2026-12-31 every
+    /// write waited both disks out before the next was decided (open problem
+    /// 742).
     fn sync(&self) -> Result<(), PersistError> {
-        self.copies.sync(self.database, &self.engine)
+        let epoch = self.copies.active_epoch();
+        let next = self.copies.sync(self.database, &self.engine)?;
+        self.copies.received(epoch, (self.database, next))
     }
 
     fn scan(

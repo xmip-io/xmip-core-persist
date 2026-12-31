@@ -243,10 +243,8 @@ fn losing_confirmation_stops_the_writer_until_reopened() {
     {
         let (committer, store) = writer(&memory, &hooks, &keys);
         hooks.lose_next_confirmation();
-        assert!(matches!(
-            committer.submit(claim(1, 7)),
-            Err(PersistError::Unconfirmed { .. })
-        ));
+        let lost = committer.submit(claim(1, 7));
+        assert!(lost.is_err_and(|why| why.to_string().contains("confirmation lost")));
         assert!(committer.submit(claim(2, 7)).is_err());
         assert!(store.get("claim", b"any").is_err());
     }

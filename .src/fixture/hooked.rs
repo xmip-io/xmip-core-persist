@@ -301,13 +301,6 @@ impl<E: Engine> Engine for Hooked<E> {
     fn apply_deferred(&self, batch: &[BorrowedChange<'_>]) -> Result<(), PersistError> {
         self.hooks.deferred(batch)?;
         self.engine.apply_deferred(batch)?;
-        #[cfg(test)]
-        if self.hooks.lose_confirmation.swap(false, Ordering::SeqCst) {
-            self.engine.sync()?;
-            return Err(PersistError::Unconfirmed {
-                reason: "confirmation lost".to_string(),
-            });
-        }
         assert!(
             !self.hooks.panicking.load(Ordering::SeqCst),
             "a panic once the write is in the engine, as told"
@@ -325,7 +318,14 @@ impl<E: Engine> Engine for Hooked<E> {
 
     fn sync(&self) -> Result<(), PersistError> {
         self.hooks.sync()?;
-        self.engine.sync()
+        self.engine.sync()?;
+        #[cfg(test)]
+        if self.hooks.lose_confirmation.swap(false, Ordering::SeqCst) {
+            return Err(PersistError::Unconfirmed {
+                reason: "confirmation lost".to_string(),
+            });
+        }
+        Ok(())
     }
 
     fn scan(
