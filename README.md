@@ -123,7 +123,7 @@ claim performs no reads. Update Storage servers before clients using this packet
   Send Port queue's index of failed Messages (`read_failed`, a page at a
   time, in the order they failed, its count one read of its places,
   `FailedQueue`; the `failed_message` and `failed_message_places` tables;
-  open problem 34, 2026-10-16); read a node's Dead Message Queue (`read_dead`, oldest first, a page at a
+  problem 34, 2026-10-16); read a node's Dead Message Queue (`read_dead`, oldest first, a page at a
   time; `read_dead_message`, one entry) and `replay` an entry — the
   Journeys a routing against the Subscriptions of now opened, the ones held,
   its audit record and the entry taken out, as one write, done once: asked
@@ -138,7 +138,7 @@ claim performs no reads. Update Storage servers before clients using this packet
   entry asked for, a sequence's head from the kept first or a Message at
   its own place, is read at that place and the range only where none is
   held there (`queue::page`; ADR-0018, amendments 2026-11-17 and
-  2026-12-06) (open problem 40;
+  2026-12-06) (problem 40;
   ADR-0013, amendment 2026-10-19; an
   embedded store made before it lacks the index, and nothing migrates it
   before the first release); read a Send Port's queue by when each is due
@@ -218,7 +218,7 @@ claim performs no reads. Update Storage servers before clients using this packet
   kept at its place there on the Storage node's clock (`HandOn::waits`,
   `Held::due_unix_nanos`; a read answers with that clock beside the
   entries, `HeldQueue::read_unix_nanos`, and `HeldQueue::due_in` says how
-  long one still waits, so no two clocks are compared; open problem 43),
+  long one still waits, so no two clocks are compared; problem 43),
   and the claim released, or kept for a holder that goes on at once
   (`HandOn::kept_for_nanos`, a held Message moved to a Port its node
   sends), as one atomic write; write an
@@ -546,7 +546,7 @@ claim performs no reads. Update Storage servers before clients using this packet
   (`Watched::Standbys`), and where that moved it reads the list once (wire
   operation 47), matched by the place the primary worked out for each
   standby from the certificate it proved, never by a name, so a standby stopped is shown so as soon as its primary
-  knows, never as what it said when last asked (open problem 95; ADR-0056,
+  knows, never as what it said when last asked (problem 95; ADR-0056,
   amendment 2026-11-22). A
   node that is itself the Storage node calls its `Embedded` in process
   instead: both are `XmipStorage`, so nothing above knows which it has.
@@ -580,7 +580,7 @@ claim performs no reads. Update Storage servers before clients using this packet
   it is keeping the epoch still (`Succeeding::Keeping`), the silence counted
   again from each, so a slow disk lengthens the stop rather than leaving the
   cluster without a primary, and only the successor's silence ends the wait
-  (open problem 161; the owner, 2026-12-05; amendment 2026-12-05;
+  (problem 161; the owner, 2026-12-05; amendment 2026-12-05;
   `standby/tests/handover.rs`). An operation
   asked of the stopping primary is held until it handed over, then refused
   naming its successor, and the successor holds what it is asked from its
@@ -593,7 +593,7 @@ claim performs no reads. Update Storage servers before clients using this packet
   node whose leaf none presented when last asked has each asked again, one
   round at a time and none within `[tuning] storage_silence` of the last,
   since a primary asks each that often anyway; a `follow` refused
-  meanwhile is refused as not listed, asking none (open problem 160;
+  meanwhile is refused as not listed, asking none (problem 160;
   ADR-0056, amendment 2026-12-02; `standby/tests/admitted.rs`). The former primary
   keeps its positions again, so it follows its successor on from where it
   stopped, never copied whole. A standby is following
@@ -625,7 +625,7 @@ claim performs no reads. Update Storage servers before clients using this packet
   node's own Xmip Storage, its databases while primary and the primary over
   the wire while not. A stop serves nothing more, waits for every operation
   under way, and hands on everything written before the standbys'
-  connections end, at once (open problem 94): it wakes the shipping that
+  connections end, at once (problem 94): it wakes the shipping that
   waits out a beat — which reads what it waits on before whether its node
   stops, so a stop between the two is never waited out a beat — and cuts a whole copy it hands on short before its next
   page, the standby copying still and never promoted. Each turn of the
@@ -681,7 +681,7 @@ claim performs no reads. Update Storage servers before clients using this packet
   the estate root's `cargo test --test database` holds to it. The backends themselves follow
   as technologies of this crate, `xmip-core-persist-postgresql` first.
 - **`schema::version`** and **`schema::upgrade`** — the schema version
-  each database holds (open problem 41; ADR-0015, amendment 2026-10-20).
+  each database holds (problem 41; ADR-0015, amendment 2026-10-20).
   Every database records it in a table of its own, `schema_version`, a
   row for each version it has held with when; it holds the highest. Every
   table, column and index says the version that added it (`since`), so
