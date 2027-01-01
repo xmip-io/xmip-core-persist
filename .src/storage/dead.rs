@@ -86,7 +86,7 @@ pub struct XmipDeadMessage {
     pub promoted: Vec<Named>,
     /// Every Subscription asked, and why it declined, in the order asked.
     pub declines: Vec<Named>,
-    /// What a Replay holds beside each Journey it opens, in the holder's own
+    /// What a Replay holds beside each Journey it creates, in the holder's own
     /// form ([`Hold::body`]).
     pub body: Vec<u8>,
 }

@@ -217,7 +217,7 @@ pub(crate) enum Handed {
 /// kept, its Message entered in or taken out of a queue's index of failed
 /// Messages, and its claim ended handed on — or kept, where the step waits —
 /// where the claim is its holder's ([`Handed`]). Its result is a further
-/// entry of its Xmip Journey, and each Xmip Journey it opens is written once
+/// entry of its Xmip Journey, and each Xmip Journey it creates is written once
 /// (`super::journey`).
 pub(crate) fn hand_on<R: Engine>(
     store: &EncryptedStore<R>,

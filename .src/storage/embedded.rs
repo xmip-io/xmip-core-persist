@@ -677,7 +677,7 @@ mod tests {
         }
     }
 
-    /// The Replay of the Message `id` in `queue`, opening one Journey, its
+    /// The Replay of the Message `id` in `queue`, creating one Journey, its
     /// Message held in the Subscription queue `held`.
     fn replaying(queue: u128, id: u128, held: u128) -> Replay {
         let opened = XmipJourneyId::new(id + 1000);

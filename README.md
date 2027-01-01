@@ -103,7 +103,7 @@ claim performs no reads. Update Storage servers before clients using this packet
 - **`XmipStorage`** — the operations, once: write and read a Stream chunk, a
   Message, a Journey; read where a Journey stands and any entry of it
   (`read_journey_standing`, `read_journey_entry`); `publish` a receive's Publication — its Message, the
-  Journeys it opened, the ones a paused Subscription holds and the rest in
+  Journeys it created, the ones a paused Subscription holds and the rest in
   the queue of the Send Port each leads to, the claims its node takes on
   those it sends itself (`Publication::claims`, for `lease_nanos`), its
   entry in the node's Dead Message Queue where nothing matched

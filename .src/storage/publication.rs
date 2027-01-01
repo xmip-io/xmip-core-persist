@@ -1,5 +1,5 @@
 //! A Publication as Xmip Storage keeps it: the Message a receive made, the
-//! Journeys it opened — one per matched Subscription — the ones a paused
+//! Journeys it created — one per matched Subscription — the ones a paused
 //! Subscription holds ([`super::Hold`]), its Dead Message Queue entry where
 //! nothing matched ([`super::XmipDeadMessage`]), and the audit record that says
 //! so, written as one (`runtime-model.md` section 5: *Publication — the
@@ -52,7 +52,7 @@ use super::queue::by_key;
 use super::record::{Claim, XmipJourneyRecord, XmipMessageRecord};
 use crate::{EncryptedStore, Engine, PersistError};
 
-/// A Message, the Journeys it opened, the ones held, its Dead Message Queue
+/// A Message, the Journeys it created, the ones held, its Dead Message Queue
 /// entry, and the audit record of its Publication.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Publication {
