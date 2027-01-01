@@ -75,7 +75,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
     }
 
     fn secret_id(&self, name: &SecretName) -> Result<Option<u128>, PersistError> {
-        let equal = [Value::Text(name.to_string())];
+        let equal = [Value::Text(name.as_str())];
         let found = self.administration_columns.find(
             &self.administration,
             BY_NAME,

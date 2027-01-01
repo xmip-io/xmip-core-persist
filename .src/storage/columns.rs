@@ -121,8 +121,8 @@ impl Columns {
         let Some(searched) = Searched::of(self.database, kind) else {
             return Ok(kept == value);
         };
-        let (stamped, ..) = searched.stamped(value, None, 0)?;
-        let (kept, ..) = searched.stamped(kept, None, 0)?;
+        let (stamped, ()) = searched.stamped(value, None, 0, |_, _| ())?;
+        let (kept, ()) = searched.stamped(kept, None, 0, |_, _| ())?;
         Ok(stamped == kept)
     }
 
@@ -180,6 +180,7 @@ impl Columns {
             let Some(searched) = Searched::of(self.database, kind) else {
                 continue;
             };
+            let table = searched.table();
             let at = place(kind, key);
             let made = laid.remove(&*at);
             let last = latest.insert(at, change);
@@ -194,14 +195,16 @@ impl Columns {
                 },
             };
             if let Some(before) = &before {
-                let (row, id) = searched.row(before)?;
-                let gone = self.entries(searched.table(), &row, id)?;
+                let gone = searched.row(before, |row, id| self.entries(table, row, id))??;
                 entries.extend(gone.into_iter().map(|key| (key, None)));
             }
             if let Some(bytes) = value {
-                let (bytes, row, id) = searched.stamped(bytes, before.as_deref(), now)?;
-                let kept = self.entries(searched.table(), &row, id)?;
-                entries.extend(kept.into_iter().map(|key| (key, Some(id))));
+                let (bytes, kept) =
+                    searched.stamped(bytes, before.as_deref(), now, |row, id| {
+                        self.entries(table, row, id).map(|keys| (keys, id))
+                    })?;
+                let (keys, id) = kept?;
+                entries.extend(keys.into_iter().map(|key| (key, Some(id))));
                 *value = Some(bytes);
             }
         }
@@ -210,7 +213,7 @@ impl Columns {
 
     /// The key of each entry of `table`'s indexes `row` belongs in: none
     /// for an index whose column it lacks, or whose flag it does not have.
-    fn entries(&self, table: &str, row: &Row, id: u128) -> Result<Vec<Vec<u8>>, PersistError> {
+    fn entries(&self, table: &str, row: &Row<'_>, id: u128) -> Result<Vec<Vec<u8>>, PersistError> {
         let table = self::table(self.database, table)
             .ok_or_else(|| super::record::malformed(format!("no table '{table}'")))?;
         let tag = id.to_be_bytes();
@@ -253,7 +256,7 @@ impl Columns {
         &self,
         store: &EncryptedStore<E>,
         at: (&str, &str),
-        equal: &[Value],
+        equal: &[Value<'_>],
         range: Option<(u64, u64)>,
         (most, reverse): (u32, bool),
     ) -> Result<Vec<u128>, PersistError> {
@@ -269,7 +272,7 @@ impl Columns {
     fn prefix(
         &self,
         (table, index): (&str, &str),
-        equal: &[Value],
+        equal: &[Value<'_>],
     ) -> Result<(&'static Index, Vec<u8>), PersistError> {
         let missing = || super::record::malformed(format!("no index {table}.{index}"));
         let table = self::table(self.database, table).ok_or_else(missing)?;
@@ -293,7 +296,7 @@ impl Columns {
     fn range(
         &self,
         at: (&str, &str),
-        equal: &[Value],
+        equal: &[Value<'_>],
         range: Option<(u64, u64)>,
     ) -> Result<(&'static Index, Option<Range>), PersistError> {
         let (index, prefix) = self.prefix(at, equal)?;
@@ -332,7 +335,7 @@ const MORE: usize = 8;
 /// an identifier as its sixteen bytes, words as their length and their
 /// UTF-8, bytes as their length and themselves, and a time, a count or a
 /// flag big-endian, so it sorts.
-fn encode(value: &Value, key: &mut Vec<u8>) {
+fn encode(value: &Value<'_>, key: &mut Vec<u8>) {
     match value {
         Value::Time(time) | Value::Count(time) => key.extend_from_slice(&time.to_be_bytes()),
         Value::Flag(flag) => key.push(u8::from(*flag)),
@@ -349,7 +352,7 @@ fn counted(bytes: &[u8], key: &mut Vec<u8>) {
 }
 
 /// The value `row` holds in `column`, where it holds one.
-fn value<'r>(row: &'r Row, column: &str) -> Option<&'r Value> {
+fn value<'r>(row: &'r Row<'r>, column: &str) -> Option<&'r Value<'r>> {
     row.iter()
         .find(|(name, _)| *name == column)
         .and_then(|(_, value)| value.as_ref())
@@ -373,8 +376,14 @@ mod tests {
     use xcore::clock::Stepped;
     use xcore::{AuditId, Clock, XmipJourneyId, XmipMessageId};
 
-    /// A record of each searchable table, as a row.
-    fn rows() -> Vec<(&'static str, Row)> {
+    /// The columns a row of `record` names.
+    fn named(record: &impl Columned) -> Vec<&'static str> {
+        record.row().into_iter().map(|(column, _)| column).collect()
+    }
+
+    /// Each searchable table, with the columns the row of a record of it
+    /// names.
+    fn rows() -> Vec<(&'static str, Vec<&'static str>)> {
         let journey = XmipJourneyRecord {
             journey: XmipJourneyId::new(1),
             body: Vec::new(),
@@ -437,19 +446,19 @@ mod tests {
             },
         };
         vec![
-            ("journey", journey.row()),
-            ("journey_entry", entry.row()),
-            ("journey_standing", standing.row()),
-            ("message", message.row()),
-            ("held", held.row()),
-            ("dead_message", dead.row()),
-            ("failed_message", failed.row()),
-            ("audit", audit.row()),
-            ("audit_stream", kept_stream.row()),
-            ("scope_pause", paused(5, "a node").row()),
-            ("membership", member().row()),
-            ("journey_hop", hop().row()),
-            ("crossing", crossing().row()),
+            ("journey", named(&journey)),
+            ("journey_entry", named(&entry)),
+            ("journey_standing", named(&standing)),
+            ("message", named(&message)),
+            ("held", named(&held)),
+            ("dead_message", named(&dead)),
+            ("failed_message", named(&failed)),
+            ("audit", named(&audit)),
+            ("audit_stream", named(&kept_stream)),
+            ("scope_pause", named(&paused(5, "a node"))),
+            ("membership", named(&member())),
+            ("journey_hop", named(&hop())),
+            ("crossing", named(&crossing())),
         ]
     }
 
@@ -504,11 +513,10 @@ mod tests {
 
     #[test]
     fn every_searchable_column_is_filled_from_its_record_and_every_index_from_its_row() {
-        for (name, row) in rows() {
+        for (name, names) in rows() {
             // The searchable one, where two databases have a table of the name.
             let tables = TABLES.iter().filter(|t| t.name == name);
             let table = tables.max_by_key(|t| t.indexes.len()).expect("a table");
-            let names: Vec<&str> = row.iter().map(|(column, _)| *column).collect();
             for column in table.columns {
                 let kept = table.key.contains(&column.name)
                     || table.unique.contains(&column.name)

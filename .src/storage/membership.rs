@@ -163,8 +163,8 @@ impl Columned for MemberRecord {
         }
     }
 
-    fn row(&self) -> Row {
-        let text = |text: &str| Some(Value::Text(text.to_string()));
+    fn row(&self) -> Row<'_> {
+        let text = |text| Some(Value::Text(text));
         vec![
             ("start", Some(Value::Count(self.start))),
             ("node", text(&self.node)),

@@ -18,6 +18,7 @@ use codec::cursor::Cursor;
 use codec::field;
 use codec::form::Form;
 use codec::writer::ByteWriter;
+use xcore::Word;
 
 mod audit;
 pub use audit::AuditFacts;
@@ -81,11 +82,11 @@ pub struct XmipMessageFacts {
     pub generation: u32,
     /// How it was made, and its treatment — priority, execution profile,
     /// durability — each by its word (`XmipMessageCreationSource::word` and its
-    /// siblings).
-    pub created_by: String,
-    pub priority: String,
-    pub execution_profile: String,
-    pub durability: String,
+    /// siblings): the program's own, which a record refers to and never copies.
+    pub created_by: Word,
+    pub priority: Word,
+    pub execution_profile: Word,
+    pub durability: Word,
     /// Its Sections' length together.
     pub size_bytes: u64,
     /// The Party it came from, as its context says.
@@ -253,10 +254,10 @@ impl Form for XmipMessageFacts {
         Ok(Self {
             previous_message: read_id_maybe(cursor)?,
             generation: cursor.u32_be()?,
-            created_by: field::read_text(cursor)?,
-            priority: field::read_text(cursor)?,
-            execution_profile: field::read_text(cursor)?,
-            durability: field::read_text(cursor)?,
+            created_by: field::read_text(cursor)?.into(),
+            priority: field::read_text(cursor)?.into(),
+            execution_profile: field::read_text(cursor)?.into(),
+            durability: field::read_text(cursor)?.into(),
             size_bytes: cursor.u64_be()?,
             party: read_text_maybe(cursor)?,
             contract: read_text_maybe(cursor)?,
@@ -305,10 +306,10 @@ mod tests {
         let message = XmipMessageFacts {
             previous_message: None,
             generation: 1,
-            created_by: "Receive".to_string(),
-            priority: "Normal".to_string(),
-            execution_profile: "Business".to_string(),
-            durability: "Recoverable".to_string(),
+            created_by: "Receive".into(),
+            priority: "Normal".into(),
+            execution_profile: "Business".into(),
+            durability: "Recoverable".into(),
             size_bytes: 3,
             party: Some("partner-x".to_string()),
             contract: Some("Order".to_string()),

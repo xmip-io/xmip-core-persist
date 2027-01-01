@@ -120,7 +120,7 @@ impl<E: Engine> EncryptedStore<E> {
         entries
             .into_iter()
             .map(|(mut key, stored)| {
-                let record = self.opened(&key, &stored, &|| "index entry".to_string())?;
+                let record = self.opened(&key, stored, &|| "index entry".to_string())?;
                 let record = *record.as_array::<16>().ok_or_else(|| {
                     let scope = format!("{} index entry", self.engine.engine());
                     self.refused(scope, "not a record's identifier".to_string())

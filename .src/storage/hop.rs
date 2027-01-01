@@ -208,16 +208,16 @@ impl Columned for HopRecord {
         self.at_unix_nanos = now;
     }
 
-    fn row(&self) -> Row {
+    fn row(&self) -> Row<'_> {
         vec![
             ("message", Some(Value::Id(self.message))),
             ("journey", self.journey.map(Value::Id)),
-            ("step", Some(Value::Text(self.step.word().to_string()))),
-            ("node", Some(Value::Text(self.node.clone()))),
-            ("definition", Some(Value::Text(self.definition.clone()))),
+            ("step", Some(Value::Text(self.step.word()))),
+            ("node", Some(Value::Text(&self.node))),
+            ("definition", Some(Value::Text(&self.definition))),
             (
                 "port",
-                (!self.port.is_empty()).then(|| Value::Text(self.port.clone())),
+                (!self.port.is_empty()).then(|| Value::Text(&self.port)),
             ),
             ("at", Some(Value::Time(self.at_unix_nanos))),
         ]

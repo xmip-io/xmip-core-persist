@@ -127,9 +127,9 @@ impl Columned for InstanceRecord {
         self.updated_unix_nanos = now;
     }
 
-    fn row(&self) -> Row {
+    fn row(&self) -> Row<'_> {
         vec![
-            ("work_process", Some(Value::Text(self.work_process.clone()))),
+            ("work_process", Some(Value::Text(&self.work_process))),
             ("turns", Some(Value::Count(self.turns))),
             ("ended", Some(Value::Flag(self.ended))),
             ("updated_at", Some(Value::Time(self.updated_unix_nanos))),

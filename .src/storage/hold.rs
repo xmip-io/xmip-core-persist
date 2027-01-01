@@ -159,8 +159,19 @@ pub fn named(uri: &str) -> u128 {
 
 /// The version 5 `UUID` of `name` in `namespace` (RFC 9562 section 5.5).
 fn version_five(namespace: u128, name: &[u8]) -> u128 {
-    let named = [namespace.to_be_bytes().as_slice(), name].concat();
-    let digest = codec::sha1::digest(&named);
+    // Every record of an arrival is named so: a name of a usual length is put
+    // after its namespace where nothing is allocated for it.
+    let namespace = namespace.to_be_bytes();
+    let mut short = [0u8; 128];
+    let digest = match short.get_mut(..namespace.len() + name.len()) {
+        Some(named) => {
+            let (front, rest) = named.split_at_mut(namespace.len());
+            front.copy_from_slice(&namespace);
+            rest.copy_from_slice(name);
+            codec::sha1::digest(named)
+        }
+        None => codec::sha1::digest(&[namespace.as_slice(), name].concat()),
+    };
     let mut bytes = [0u8; 16];
     bytes.copy_from_slice(&digest[..16]);
     bytes[6] = (bytes[6] & 0x0f) | 0x50;

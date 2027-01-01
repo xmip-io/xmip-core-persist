@@ -33,7 +33,7 @@ impl Columned for Activation {
     /// Its time is set where it changes: a revision alone changes none.
     fn stamp(&mut self, _: u64, _: Option<&Self>) {}
 
-    fn row(&self) -> Row {
+    fn row(&self) -> Row<'_> {
         vec![
             ("active", Some(Value::Flag(self.active))),
             ("changed_by", Some(text(&self.by))),
@@ -54,7 +54,7 @@ impl Columned for Breakpoint {
         self.set_unix_nanos = before.map_or(now, |before| before.set_unix_nanos);
     }
 
-    fn row(&self) -> Row {
+    fn row(&self) -> Row<'_> {
         vec![
             ("scope", Some(text(&self.scope))),
             ("expression", self.expression.as_deref().map(text)),
@@ -77,7 +77,7 @@ impl Columned for XmipPausedJourney {
         self.paused_unix_nanos = before.map_or(now, |before| before.paused_unix_nanos);
     }
 
-    fn row(&self) -> Row {
+    fn row(&self) -> Row<'_> {
         let waiting = self.resumed_by.is_none();
         vec![
             ("breakpoint", Some(Value::Id(self.breakpoint))),
@@ -87,7 +87,7 @@ impl Columned for XmipPausedJourney {
             ("place", Some(Value::Count(self.place))),
             ("paused_at", Some(Value::Time(self.paused_unix_nanos))),
             ("resumed_by", self.resumed_by.as_deref().map(text)),
-            ("kept", Some(Value::Bytes(self.kept.clone()))),
+            ("kept", Some(Value::Bytes(&self.kept))),
             ("waiting", Some(Value::Flag(waiting))),
             ("resumed", Some(Value::Flag(!waiting))),
         ]

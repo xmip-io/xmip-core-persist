@@ -48,7 +48,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
     /// The scopes paused on `node`, the first paused first:
     /// `read_scope_pauses`.
     pub(super) fn scope_pauses(&self, node: &str) -> Result<Vec<ScopePauseRecord>, PersistError> {
-        let on = [Value::Text(node.to_string())];
+        let on = [Value::Text(node)];
         let every = (u32::MAX, false);
         let columns = &self.administration_columns;
         let found = columns.find(&self.administration, PAUSED_ON, &on, None, every)?;

@@ -14,19 +14,20 @@ use super::kept_audit::KeptAudit;
 use super::record::{XmipJourneyEntryRecord, XmipJourneyRecord, XmipMessageRecord};
 
 /// A value of a column: a time, a count, a flag, words, an identifier or
-/// bytes, each as it is.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Value {
+/// bytes, each as it is, read where the record holds it: a row is made of every
+/// record written, and its keys are all that is kept of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Value<'a> {
     Time(u64),
     Count(u64),
     Flag(bool),
-    Text(String),
+    Text(&'a str),
     Id(u128),
-    Bytes(Vec<u8>),
+    Bytes(&'a [u8]),
 }
 
 /// A record's columns, by name: `None` where it holds nothing there.
-pub(crate) type Row = Vec<(&'static str, Option<Value>)>;
+pub(crate) type Row<'a> = Vec<(&'static str, Option<Value<'a>>)>;
 
 /// A record its table lays out in columns.
 pub(crate) trait Columned: Form {
@@ -37,7 +38,7 @@ pub(crate) trait Columned: Form {
     /// first write's, kept from `before`, the record it replaces.
     fn stamp(&mut self, now: u64, before: Option<&Self>);
 
-    fn row(&self) -> Row;
+    fn row(&self) -> Row<'_>;
 }
 
 /// A time in nanoseconds since the Unix epoch as a column keeps it: none
@@ -46,23 +47,23 @@ pub(crate) fn nanos(time: i128) -> u64 {
     u64::try_from(time.max(0)).unwrap_or(u64::MAX)
 }
 
-fn time(nanos: u64) -> Value {
+fn time(nanos: u64) -> Value<'static> {
     Value::Time(nanos)
 }
 
-fn count(number: impl Into<u64>) -> Value {
+fn count(number: impl Into<u64>) -> Value<'static> {
     Value::Count(number.into())
 }
 
-pub(super) fn text(text: &str) -> Value {
-    Value::Text(text.to_string())
+pub(super) const fn text(text: &str) -> Value<'_> {
+    Value::Text(text)
 }
 
-fn text_maybe(text: Option<&String>) -> Option<Value> {
-    text.map(|text| Value::Text(text.clone()))
+fn text_maybe(text: Option<&String>) -> Option<Value<'_>> {
+    text.map(|text| Value::Text(text))
 }
 
-fn id(id: Option<u128>) -> Option<Value> {
+fn id(id: Option<u128>) -> Option<Value<'static>> {
     id.map(Value::Id)
 }
 
@@ -75,7 +76,7 @@ impl Columned for XmipJourneyRecord {
         self.facts.created_unix_nanos = before.map_or(now, |b| b.facts.created_unix_nanos);
     }
 
-    fn row(&self) -> Row {
+    fn row(&self) -> Row<'_> {
         let facts = &self.facts;
         vec![
             ("created_at", Some(time(facts.created_unix_nanos))),
@@ -104,7 +105,7 @@ impl Columned for XmipJourneyEntryRecord {
         self.facts.written_unix_nanos = now;
     }
 
-    fn row(&self) -> Row {
+    fn row(&self) -> Row<'_> {
         let facts = &self.facts;
         vec![
             ("number", Some(count(self.number))),
@@ -129,7 +130,7 @@ impl Columned for XmipJourneyStandingRecord {
         self.updated_unix_nanos = now;
     }
 
-    fn row(&self) -> Row {
+    fn row(&self) -> Row<'_> {
         vec![
             ("entries", Some(count(self.entries))),
             ("updated_at", Some(time(self.updated_unix_nanos))),
@@ -153,7 +154,7 @@ impl Columned for XmipMessageRecord {
         self.facts.created_unix_nanos = before.map_or(now, |b| b.facts.created_unix_nanos);
     }
 
-    fn row(&self) -> Row {
+    fn row(&self) -> Row<'_> {
         let facts = &self.facts;
         vec![
             ("created_at", Some(time(facts.created_unix_nanos))),
@@ -180,7 +181,7 @@ impl Columned for Held {
         self.held_unix_nanos = before.map_or(now, |b| b.held_unix_nanos);
     }
 
-    fn row(&self) -> Row {
+    fn row(&self) -> Row<'_> {
         vec![
             ("queue", Some(Value::Id(self.hold.queue))),
             ("sequence", Some(count(self.sequence))),
@@ -199,7 +200,7 @@ impl Columned for Dead {
     /// Nothing: an entry's time is its Publication's, which it carries.
     fn stamp(&mut self, _: u64, _: Option<&Self>) {}
 
-    fn row(&self) -> Row {
+    fn row(&self) -> Row<'_> {
         let entry = &self.message;
         vec![
             ("queue", Some(Value::Id(entry.queue))),
@@ -220,7 +221,7 @@ impl Columned for Failed {
     /// Nothing: its time is set as it fails, in the hand-on's write.
     fn stamp(&mut self, _: u64, _: Option<&Self>) {}
 
-    fn row(&self) -> Row {
+    fn row(&self) -> Row<'_> {
         vec![
             ("queue", Some(Value::Id(self.queue))),
             ("sequence", Some(count(self.sequence))),
@@ -240,7 +241,7 @@ impl Columned for KeptAudit {
         self.facts.kept_unix_nanos = before.map_or(now, |b| b.facts.kept_unix_nanos);
     }
 
-    fn row(&self) -> Row {
+    fn row(&self) -> Row<'_> {
         let facts = &self.facts;
         vec![
             ("occurred_at", Some(time(facts.occurred_unix_nanos))),
@@ -267,17 +268,11 @@ impl Columned for KeptAudit {
             ("cluster", text_maybe(facts.cluster.as_ref())),
             ("writer", Some(text(&facts.writer))),
             ("position", Some(count(facts.position))),
-            (
-                "previous_digest",
-                Some(Value::Bytes(facts.previous.to_vec())),
-            ),
-            ("digest", Some(Value::Bytes(facts.digest.to_vec()))),
+            ("previous_digest", Some(Value::Bytes(&facts.previous))),
+            ("digest", Some(Value::Bytes(&facts.digest))),
             ("body_length", Some(count(facts.body_length))),
             ("body_chunks", Some(count(facts.body_chunks))),
-            (
-                "body_digest",
-                Some(Value::Bytes(facts.body_digest.to_vec())),
-            ),
+            ("body_digest", Some(Value::Bytes(&facts.body_digest))),
         ]
     }
 }
@@ -291,13 +286,13 @@ impl Columned for XmipKeptStream {
     /// Nothing: its times are the Stream's own record's.
     fn stamp(&mut self, _: u64, _: Option<&Self>) {}
 
-    fn row(&self) -> Row {
+    fn row(&self) -> Row<'_> {
         let stream = &self.stream;
         vec![
             ("stream", Some(Value::Id(stream.stream.value()))),
             ("length", Some(count(stream.length))),
             ("chunks", Some(count(stream.chunks))),
-            ("digest", Some(Value::Bytes(stream.digest.to_vec()))),
+            ("digest", Some(Value::Bytes(&stream.digest))),
             ("written_at", Some(time(stream.written_unix_nanos))),
         ]
     }

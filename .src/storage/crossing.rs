@@ -124,8 +124,8 @@ impl Columned for CrossingRecord {
     /// Nothing: every value is the node's, kept as written.
     fn stamp(&mut self, _: u64, _: Option<&Self>) {}
 
-    fn row(&self) -> Row {
-        let text = |text: &str| Some(Value::Text(text.to_string()));
+    fn row(&self) -> Row<'_> {
+        let text = |text| Some(Value::Text(text));
         vec![
             ("node", text(&self.node)),
             ("direction", text(&self.direction)),

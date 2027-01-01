@@ -138,12 +138,12 @@ impl Columned for KeptSecret {
 
     /// Its columns besides its key and its sealed value, which no index
     /// holds.
-    fn row(&self) -> Row {
+    fn row(&self) -> Row<'_> {
         vec![
-            ("name", Some(Value::Text(self.name.to_string()))),
-            ("kind", Some(Value::Text(self.kind.word().to_string()))),
+            ("name", Some(Value::Text(self.name.as_str()))),
+            ("kind", Some(Value::Text(self.kind.word()))),
             ("set_at", Some(Value::Time(self.set_unix_nanos))),
-            ("set_by", Some(Value::Text(self.set_by.clone()))),
+            ("set_by", Some(Value::Text(&self.set_by))),
         ]
     }
 }

@@ -215,7 +215,7 @@ impl<E: Engine> EncryptedStore<E> {
         let Some(stored) = reads.read(&self.lookup.keyed_hash(&place))? else {
             return Ok(None);
         };
-        self.opened(&place, &stored, &|| format!("record of kind '{kind}'"))
+        self.opened(&place, stored, &|| format!("record of kind '{kind}'"))
             .map(Some)
     }
 
@@ -224,15 +224,15 @@ impl<E: Engine> EncryptedStore<E> {
     fn opened(
         &self,
         place: &[u8],
-        stored: &[u8],
+        stored: Vec<u8>,
         what: &dyn Fn() -> String,
     ) -> Result<Vec<u8>, PersistError> {
         let refused =
             |reason: String| self.refused(format!("{} {}", self.engine.engine(), what()), reason);
-        let Some((&LAYOUT, sealed)) = stored.split_first() else {
+        if stored.first() != Some(&LAYOUT) {
             return Err(refused("not a record this store wrote".to_string()));
-        };
-        match self.record.open(place, sealed) {
+        }
+        match self.record.open_owned(place, stored, 1) {
             Ok(value) => Ok(value),
             Err(SecretError::Refused { reason }) => Err(refused(reason)),
             Err(other) => Err(other.into()),
@@ -441,7 +441,7 @@ mod tests {
         let (a1, a3) = ([INDEX, b"a1"].concat(), [INDEX, b"a3"].concat());
         assert_eq!(keys, [&journey[..], &claim, &a1, &a3]);
         let opened = |at: usize, place: &[u8]| {
-            let value = lent[at].1.expect("sealed");
+            let value = lent[at].1.expect("sealed").to_vec();
             store.opened(place, value, &String::new).expect("opened")
         };
         assert_eq!(opened(0, &place("journey", b"7")), vec![1; 300]);

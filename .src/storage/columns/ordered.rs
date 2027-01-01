@@ -24,7 +24,7 @@ impl Columns {
         &self,
         store: &S,
         at: (&str, &str),
-        equal: &[Value],
+        equal: &[Value<'_>],
         from: u64,
         most: usize,
     ) -> Result<Vec<(u64, u128)>, PersistError> {
@@ -47,7 +47,7 @@ impl Columns {
         &self,
         store: &S,
         at: (&str, &str),
-        equal: &[Value],
+        equal: &[Value<'_>],
     ) -> Result<Option<u64>, PersistError> {
         let (index, first) = self.prefix(at, equal)?;
         let last = [first.as_slice(), &[0xFF; 25]].concat();
@@ -75,7 +75,7 @@ impl Columns {
         &self,
         store: &S,
         at: (&str, &str),
-        equal: &[Value],
+        equal: &[Value<'_>],
         (from, to): (&[u64], u64),
         most: usize,
     ) -> Result<Vec<(Vec<u64>, u128)>, PersistError> {

@@ -94,8 +94,8 @@ impl Columned for ScopePauseRecord {
     /// Its time is its act's.
     fn stamp(&mut self, _: u64, _: Option<&Self>) {}
 
-    fn row(&self) -> Row {
-        let text = |text: &str| Some(Value::Text(text.to_string()));
+    fn row(&self) -> Row<'_> {
+        let text = |text| Some(Value::Text(text));
         vec![
             ("node", text(&self.node)),
             ("scope", text(&self.scope)),

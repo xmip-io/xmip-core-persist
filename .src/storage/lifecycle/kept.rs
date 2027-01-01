@@ -69,7 +69,7 @@ fn record_at<R: Engine>(
         let existing = Columns::of(Database::Runtime).find(
             store,
             ("process_instance", "process_instance_work_process"),
-            &[Value::Text(write.record.work_process.clone())],
+            &[Value::Text(&write.record.work_process)],
             None,
             (1, false),
         )?;

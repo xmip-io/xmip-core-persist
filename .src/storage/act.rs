@@ -222,8 +222,8 @@ impl Columned for ActRecord {
         };
     }
 
-    fn row(&self) -> Row {
-        let text = |text: &str| Some(Value::Text(text.to_string()));
+    fn row(&self) -> Row<'_> {
+        let text = |text| Some(Value::Text(text));
         let decided = (!self.is_asked()).then_some(Value::Time(self.decided_unix_nanos));
         vec![
             ("node", text(&self.node)),
@@ -236,7 +236,7 @@ impl Columned for ActRecord {
             ("expected", text(&self.expected)),
             ("who", text(&self.who)),
             ("proven", text(&self.proven)),
-            ("certificate", self.certificate.clone().map(Value::Bytes)),
+            ("certificate", self.certificate.as_deref().map(Value::Bytes)),
             ("role", text(&self.role)),
             ("through", self.through.as_deref().and_then(text)),
             ("door", text(&self.door)),

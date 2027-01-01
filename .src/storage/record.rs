@@ -268,10 +268,10 @@ mod tests {
             message: XmipMessageId::new(1),
             body: vec![7; 300],
             facts: XmipMessageFacts {
-                created_by: words("Receive"),
-                priority: words("Normal"),
-                execution_profile: words("Business"),
-                durability: words("Recoverable"),
+                created_by: words("Receive").into(),
+                priority: words("Normal").into(),
+                execution_profile: words("Business").into(),
+                durability: words("Recoverable").into(),
                 party: Some(words("partner-x")),
                 stream: Some(4),
                 ..XmipMessageFacts::default()

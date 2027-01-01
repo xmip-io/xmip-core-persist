@@ -100,87 +100,99 @@ impl Searched {
         }
     }
 
-    /// The row and the identifier of the record `bytes` hold, as it was
-    /// kept.
-    pub(super) fn row(self, bytes: &[u8]) -> Result<(Row, u128), PersistError> {
+    /// What `read` makes of the row and the identifier of the record `bytes`
+    /// hold, as it was kept.
+    pub(super) fn row<R>(
+        self,
+        bytes: &[u8],
+        read: impl FnOnce(&Row<'_>, u128) -> R,
+    ) -> Result<R, PersistError> {
         match self {
-            Self::Journey => row::<XmipJourneyRecord>(bytes),
-            Self::JourneyEntry => row::<XmipJourneyEntryRecord>(bytes),
-            Self::JourneyStanding => row::<XmipJourneyStandingRecord>(bytes),
-            Self::Message => row::<XmipMessageRecord>(bytes),
-            Self::Held => row::<Held>(bytes),
-            Self::Dead => row::<Dead>(bytes),
-            Self::Failed => row::<Failed>(bytes),
-            Self::Audit => row::<KeptAudit>(bytes),
-            Self::AuditStream => row::<XmipKeptStream>(bytes),
-            Self::ScopePause => row::<ScopePauseRecord>(bytes),
-            Self::Secret => row::<KeptSecret>(bytes),
-            Self::Membership => row::<MemberRecord>(bytes),
-            Self::Act => row::<ActRecord>(bytes),
-            Self::Instance => row::<InstanceRecord>(bytes),
-            Self::Hop => row::<HopRecord>(bytes),
-            Self::Crossing => row::<CrossingRecord>(bytes),
-            Self::Debugger => row::<Activation>(bytes),
-            Self::Breakpoint => row::<Breakpoint>(bytes),
-            Self::PausedJourney => row::<XmipPausedJourney>(bytes),
+            Self::Journey => row::<XmipJourneyRecord, R>(bytes, read),
+            Self::JourneyEntry => row::<XmipJourneyEntryRecord, R>(bytes, read),
+            Self::JourneyStanding => row::<XmipJourneyStandingRecord, R>(bytes, read),
+            Self::Message => row::<XmipMessageRecord, R>(bytes, read),
+            Self::Held => row::<Held, R>(bytes, read),
+            Self::Dead => row::<Dead, R>(bytes, read),
+            Self::Failed => row::<Failed, R>(bytes, read),
+            Self::Audit => row::<KeptAudit, R>(bytes, read),
+            Self::AuditStream => row::<XmipKeptStream, R>(bytes, read),
+            Self::ScopePause => row::<ScopePauseRecord, R>(bytes, read),
+            Self::Secret => row::<KeptSecret, R>(bytes, read),
+            Self::Membership => row::<MemberRecord, R>(bytes, read),
+            Self::Act => row::<ActRecord, R>(bytes, read),
+            Self::Instance => row::<InstanceRecord, R>(bytes, read),
+            Self::Hop => row::<HopRecord, R>(bytes, read),
+            Self::Crossing => row::<CrossingRecord, R>(bytes, read),
+            Self::Debugger => row::<Activation, R>(bytes, read),
+            Self::Breakpoint => row::<Breakpoint, R>(bytes, read),
+            Self::PausedJourney => row::<XmipPausedJourney, R>(bytes, read),
         }
     }
 
-    /// `bytes` stamped at `now` over `before`: the bytes to keep, the row,
-    /// and the identifier.
-    pub(super) fn stamped(
+    /// `bytes` stamped at `now` over `before`: the bytes to keep, and what
+    /// `read` makes of the row and the identifier.
+    pub(super) fn stamped<R>(
         self,
         bytes: &[u8],
         before: Option<&[u8]>,
         now: u64,
-    ) -> Result<(Vec<u8>, Row, u128), PersistError> {
+        read: impl FnOnce(&Row<'_>, u128) -> R,
+    ) -> Result<(Vec<u8>, R), PersistError> {
         match self {
-            Self::Journey => stamp::<XmipJourneyRecord>(bytes, before, now),
-            Self::JourneyEntry => stamp::<XmipJourneyEntryRecord>(bytes, before, now),
-            Self::JourneyStanding => stamp::<XmipJourneyStandingRecord>(bytes, before, now),
-            Self::Message => stamp::<XmipMessageRecord>(bytes, before, now),
-            Self::Held => stamp::<Held>(bytes, before, now),
-            Self::Dead => stamp::<Dead>(bytes, before, now),
-            Self::Failed => stamp::<Failed>(bytes, before, now),
-            Self::Audit => stamp::<KeptAudit>(bytes, before, now),
-            Self::AuditStream => stamp::<XmipKeptStream>(bytes, before, now),
-            Self::ScopePause => stamp::<ScopePauseRecord>(bytes, before, now),
-            Self::Secret => stamp::<KeptSecret>(bytes, before, now),
-            Self::Membership => stamp::<MemberRecord>(bytes, before, now),
-            Self::Act => stamp::<ActRecord>(bytes, before, now),
-            Self::Instance => stamp::<InstanceRecord>(bytes, before, now),
-            Self::Hop => stamp::<HopRecord>(bytes, before, now),
-            Self::Crossing => stamp::<CrossingRecord>(bytes, before, now),
-            Self::Debugger => stamp::<Activation>(bytes, before, now),
-            Self::Breakpoint => stamp::<Breakpoint>(bytes, before, now),
-            Self::PausedJourney => stamp::<XmipPausedJourney>(bytes, before, now),
+            Self::Journey => stamp::<XmipJourneyRecord, R>(bytes, before, now, read),
+            Self::JourneyEntry => stamp::<XmipJourneyEntryRecord, R>(bytes, before, now, read),
+            Self::JourneyStanding => {
+                stamp::<XmipJourneyStandingRecord, R>(bytes, before, now, read)
+            }
+            Self::Message => stamp::<XmipMessageRecord, R>(bytes, before, now, read),
+            Self::Held => stamp::<Held, R>(bytes, before, now, read),
+            Self::Dead => stamp::<Dead, R>(bytes, before, now, read),
+            Self::Failed => stamp::<Failed, R>(bytes, before, now, read),
+            Self::Audit => stamp::<KeptAudit, R>(bytes, before, now, read),
+            Self::AuditStream => stamp::<XmipKeptStream, R>(bytes, before, now, read),
+            Self::ScopePause => stamp::<ScopePauseRecord, R>(bytes, before, now, read),
+            Self::Secret => stamp::<KeptSecret, R>(bytes, before, now, read),
+            Self::Membership => stamp::<MemberRecord, R>(bytes, before, now, read),
+            Self::Act => stamp::<ActRecord, R>(bytes, before, now, read),
+            Self::Instance => stamp::<InstanceRecord, R>(bytes, before, now, read),
+            Self::Hop => stamp::<HopRecord, R>(bytes, before, now, read),
+            Self::Crossing => stamp::<CrossingRecord, R>(bytes, before, now, read),
+            Self::Debugger => stamp::<Activation, R>(bytes, before, now, read),
+            Self::Breakpoint => stamp::<Breakpoint, R>(bytes, before, now, read),
+            Self::PausedJourney => stamp::<XmipPausedJourney, R>(bytes, before, now, read),
         }
     }
 }
 
-fn row<T: Columned>(bytes: &[u8]) -> Result<(Row, u128), PersistError> {
+fn row<T: Columned, R>(
+    bytes: &[u8],
+    read: impl FnOnce(&Row<'_>, u128) -> R,
+) -> Result<R, PersistError> {
     let record = T::from_bytes(bytes)?;
-    Ok((record.row(), record.id()))
+    Ok(read(&record.row(), record.id()))
 }
 
-fn stamp<T: Columned>(
+fn stamp<T: Columned, R>(
     bytes: &[u8],
     before: Option<&[u8]>,
     now: u64,
-) -> Result<(Vec<u8>, Row, u128), PersistError> {
+    read: impl FnOnce(&Row<'_>, u128) -> R,
+) -> Result<(Vec<u8>, R), PersistError> {
     let mut record = T::from_bytes(bytes)?;
     let before = before.map(T::from_bytes).transpose()?;
-    Ok(lay(&mut record, before.as_ref(), now))
+    let (bytes, row, id) = lay(&mut record, before.as_ref(), now);
+    Ok((bytes, read(&row, id)))
 }
 
 /// `record` stamped at `now` over `before`, the record it replaces: the
 /// bytes to keep, the row, and the identifier — once, whether it was read
 /// from its bytes or made new as it is (`super::Columns::laid`).
-pub(super) fn lay<T: Columned>(
-    record: &mut T,
+pub(super) fn lay<'a, T: Columned>(
+    record: &'a mut T,
     before: Option<&T>,
     now: u64,
-) -> (Vec<u8>, Row, u128) {
+) -> (Vec<u8>, Row<'a>, u128) {
     record.stamp(now, before);
     (record.bytes(), record.row(), record.id())
 }

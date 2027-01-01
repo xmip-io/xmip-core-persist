@@ -123,7 +123,7 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
 
     /// The latest row of `node`: one, or none before it first wrote.
     fn latest_of(&self, node: &str) -> Result<Vec<u128>, PersistError> {
-        let equal = [Value::Flag(true), Value::Text(node.to_string())];
+        let equal = [Value::Flag(true), Value::Text(node)];
         self.administration_columns.find(
             &self.administration,
             LATEST,

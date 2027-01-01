@@ -92,17 +92,17 @@ pub struct Query {
 
 /// How a question is answered: which database, table and index, the
 /// values its first columns equal, and the span of the next.
-pub(crate) struct Plan {
+pub(crate) struct Plan<'a> {
     pub(crate) database: Database,
     pub(crate) table: &'static str,
     pub(crate) index: &'static str,
-    pub(crate) equal: Vec<Value>,
+    pub(crate) equal: Vec<Value<'a>>,
     pub(crate) range: Option<(u64, u64)>,
 }
 
 impl Ask {
     /// How it is answered.
-    pub(crate) fn plan(&self) -> Plan {
+    pub(crate) fn plan(&self) -> Plan<'_> {
         let (database, table, index) = self.index();
         let (equal, span) = self.values();
         Plan {
@@ -149,8 +149,8 @@ impl Ask {
 
     /// The values its index's first columns equal, and the span of the
     /// next where it asks one.
-    fn values(&self) -> (Vec<Value>, Option<Span>) {
-        let name = |text: &str| Value::Text(text.to_owned());
+    fn values(&self) -> (Vec<Value<'_>>, Option<Span>) {
+        let name = |text| Value::Text(text);
         match self {
             Self::MessagesInState { state, updated } => (vec![name(state)], Some(*updated)),
             Self::MessagesAtSendPort { send_port, state } => {
@@ -167,10 +167,7 @@ impl Ask {
                 step,
                 definition,
                 at,
-            } => (
-                vec![Value::Text(step.word().to_string()), name(definition)],
-                Some(*at),
-            ),
+            } => (vec![name(step.word()), name(definition)], Some(*at)),
             Self::MessagesCreated { created: span } | Self::AuditOccurred { occurred: span } => {
                 (Vec::new(), Some(*span))
             }
