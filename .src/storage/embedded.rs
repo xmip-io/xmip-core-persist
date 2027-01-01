@@ -206,7 +206,7 @@ mod tests {
             node.write_chunk(&XmipStreamChunk {
                 stream,
                 index,
-                bytes: bytes.to_vec(),
+                bytes: bytes.to_vec().into(),
             })
             .expect("chunk");
         }
@@ -214,15 +214,24 @@ mod tests {
         let mut whole = ChunkReader::shared(Arc::clone(&node), Chunked::Ledger(stream), 12);
         assert_eq!(
             whole.next_chunk().expect("first"),
-            Some(b"ISA*00*".to_vec())
+            Some(b"ISA*00*".to_vec().into())
         );
-        assert_eq!(whole.next_chunk().expect("second"), Some(b"GS*IN".to_vec()));
+        assert_eq!(
+            whole.next_chunk().expect("second"),
+            Some(b"GS*IN".to_vec().into())
+        );
         assert_eq!(whole.next_chunk().expect("its end"), None);
         let mut short = ChunkReader::shared(node, Chunked::Ledger(stream), 13);
         let mut piece = [0u8; 4];
         short.read_exact(&mut piece).expect("a piece");
-        assert_eq!(short.next_chunk().expect("the rest"), Some(b"00*".to_vec()));
-        assert_eq!(short.next_chunk().expect("second"), Some(b"GS*IN".to_vec()));
+        assert_eq!(
+            short.next_chunk().expect("the rest"),
+            Some(b"00*".to_vec().into())
+        );
+        assert_eq!(
+            short.next_chunk().expect("second"),
+            Some(b"GS*IN".to_vec().into())
+        );
         let refused = short.next_chunk().expect_err("13 kept, 12 there");
         assert_eq!(refused.kind(), std::io::ErrorKind::InvalidData);
     }
@@ -235,7 +244,7 @@ mod tests {
         let chunk = |bytes: &[u8]| XmipStreamChunk {
             stream,
             index: 0,
-            bytes: bytes.to_vec(),
+            bytes: bytes.to_vec().into(),
         };
         let ended = |length| XmipStreamRecord {
             stream,
@@ -284,7 +293,7 @@ mod tests {
         let chunk = XmipStreamChunk {
             stream: XmipStreamId::new(4),
             index: 1,
-            bytes: b"<Order/>".to_vec(),
+            bytes: b"<Order/>".to_vec().into(),
         };
         node.write_chunk(&chunk).expect("chunk");
         assert_eq!(

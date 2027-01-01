@@ -121,7 +121,7 @@ mod tests {
         let last = XmipStreamChunk {
             stream,
             index: 0,
-            bytes: b"order".to_vec(),
+            bytes: b"order".to_vec().into(),
         };
         let record = XmipStreamRecord {
             stream,

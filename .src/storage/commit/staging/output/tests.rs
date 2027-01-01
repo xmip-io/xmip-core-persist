@@ -9,7 +9,7 @@ fn piece(id: u128, index: u32) -> XmipStreamChunk {
     XmipStreamChunk {
         stream: XmipStreamId::new(id),
         index,
-        bytes: vec![7],
+        bytes: vec![7].into(),
     }
 }
 

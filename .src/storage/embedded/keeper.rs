@@ -306,7 +306,10 @@ impl<R: Engine + 'static, A: Engine> Embedded<R, A> {
     ) -> Result<Option<Vec<u8>>, PersistError> {
         match stream {
             None => self.kept_body_chunk(id, index),
-            Some(stream) => Ok(self.kept_chunk(id, stream, index)?.map(|chunk| chunk.bytes)),
+            Some(stream) => {
+                let chunk = self.kept_chunk(id, stream, index)?;
+                Ok(chunk.map(|chunk| chunk.bytes.into()))
+            }
         }
     }
 
@@ -387,7 +390,7 @@ mod tests {
             let piece = XmipStreamChunk {
                 stream,
                 index,
-                bytes: bytes.to_vec(),
+                bytes: bytes.to_vec().into(),
             };
             if index < last {
                 node.write_chunk(&piece).expect("chunk");
@@ -506,7 +509,9 @@ mod tests {
         let (id, stream) = (kept.id, XmipStreamId::new(9));
         let changed = node.kept_chunk(id, stream, 1).expect("read");
         let mut changed = changed.expect("a second chunk");
-        changed.bytes[0] ^= 1;
+        let mut bytes = Vec::from(changed.bytes);
+        bytes[0] ^= 1;
+        changed.bytes = bytes.into();
         let key = kept_chunk_key(id, stream, 1);
         node.audit()
             .put(KEPT_AUDIT_STREAM, &key, &changed.bytes())

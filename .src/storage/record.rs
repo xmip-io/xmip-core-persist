@@ -14,7 +14,7 @@ use codec::cursor::Cursor;
 use codec::field;
 use codec::form::Form;
 use codec::writer::ByteWriter;
-use xcore::{XmipJourneyId, XmipMessageId, XmipStreamId};
+use xcore::{SharedBytes, XmipJourneyId, XmipMessageId, XmipStreamId};
 
 use super::facts::{XmipJourneyEntryFacts, XmipJourneyFacts, XmipMessageFacts};
 use crate::PersistError;
@@ -28,7 +28,8 @@ pub struct XmipStreamChunk {
     pub stream: XmipStreamId,
     /// Its number in the Stream, from zero.
     pub index: u32,
-    pub bytes: Vec<u8>,
+    /// Shared with the Xmip Stream they are of, where it keeps them.
+    pub bytes: SharedBytes,
 }
 
 /// A Message as a step wrote it to the Ledger.
@@ -120,7 +121,7 @@ impl Form for XmipStreamChunk {
         Ok(Self {
             stream: XmipStreamId::new(cursor.u128_be()?),
             index: cursor.u32_be()?,
-            bytes: field::read_counted(cursor)?.to_vec(),
+            bytes: field::read_counted(cursor)?.to_vec().into(),
         })
     }
 }
@@ -243,7 +244,7 @@ mod tests {
         let chunk = XmipStreamChunk {
             stream: XmipStreamId::new(9),
             index: 3,
-            bytes: b"<Order/>".to_vec(),
+            bytes: b"<Order/>".to_vec().into(),
         };
         assert_eq!(
             XmipStreamChunk::from_bytes(&chunk.bytes()).expect("chunk"),

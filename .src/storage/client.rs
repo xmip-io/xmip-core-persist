@@ -436,7 +436,7 @@ mod tests {
         let chunk = |index, bytes: &[u8]| XmipStreamChunk {
             stream,
             index,
-            bytes: bytes.to_vec(),
+            bytes: bytes.to_vec().into(),
         };
         connect()
             .prepare_chunk(chunk(0, b"one"), None)

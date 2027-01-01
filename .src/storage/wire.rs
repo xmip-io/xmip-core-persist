@@ -697,7 +697,7 @@ mod tests {
         let last = XmipStreamChunk {
             stream: XmipStreamId::new(1),
             index: 0,
-            bytes: b"order".to_vec(),
+            bytes: b"order".to_vec().into(),
         };
         for request in [
             Request::WriteStream(last, record),

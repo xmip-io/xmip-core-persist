@@ -67,7 +67,7 @@ fn a_new_writer_reclaims_a_private_stream_after_its_worker_disappears() {
                 XmipStreamChunk {
                     stream,
                     index: 0,
-                    bytes: vec![42],
+                    bytes: vec![42].into(),
                 },
             ))
             .expect("durable child");

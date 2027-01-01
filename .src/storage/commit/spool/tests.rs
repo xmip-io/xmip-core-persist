@@ -21,7 +21,7 @@ fn an_expired_private_child_behind_a_sealed_one_is_still_reclaimed() {
                 XmipStreamChunk {
                     stream: XmipStreamId::new(id),
                     index: 0,
-                    bytes: vec![7],
+                    bytes: vec![7].into(),
                 },
             )
             .expect("prepared");
@@ -76,7 +76,7 @@ fn storage_opened_again_publishes_every_child_sealed_before_it_stopped() {
         let chunk = XmipStreamChunk {
             stream: XmipStreamId::new(id),
             index: 0,
-            bytes: vec![7],
+            bytes: vec![7].into(),
         };
         let index = u64::try_from(id - 1).expect("index");
         (storage.prepare_child(parent, index, child, chunk)).expect("prepared");
@@ -103,7 +103,7 @@ fn releasing_through_a_parent_leaves_later_groups_for_their_own_workers() {
                 XmipStreamChunk {
                     stream: XmipStreamId::new(id),
                     index: 0,
-                    bytes: vec![7],
+                    bytes: vec![7].into(),
                 },
             )
             .expect("prepared");
@@ -131,7 +131,7 @@ fn the_decision_precedes_every_delivery_and_recovery_continues_at_the_next_child
             XmipStreamChunk {
                 stream: XmipStreamId::new(id),
                 index: 0,
-                bytes: vec![7],
+                bytes: vec![7].into(),
             },
         )
     };

@@ -143,7 +143,7 @@ fn a_stream_longer_than_a_page_holds_is_handed_over_in_parts_ahead_of_it() {
         let chunk = XmipStreamChunk {
             stream,
             index,
-            bytes: piece.to_vec(),
+            bytes: piece.to_vec().into(),
         };
         if index as usize + 1 < pieces.len() {
             node.write_chunk(&chunk).expect("a chunk");

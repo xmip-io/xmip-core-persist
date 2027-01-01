@@ -18,7 +18,7 @@ fn input(storage: &dyn XmipStorage, id: u128) -> BatchInput {
     let piece = XmipStreamChunk {
         stream,
         index: 0,
-        bytes: vec![7],
+        bytes: vec![7].into(),
     };
     let end = XmipStreamRecord {
         stream,

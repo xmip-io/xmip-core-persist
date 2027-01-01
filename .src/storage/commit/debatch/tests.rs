@@ -20,7 +20,7 @@ fn abandoned_children_expire_in_pages_while_renewed_and_published_streams_surviv
                 XmipStreamChunk {
                     stream: XmipStreamId::new(id),
                     index: 0,
-                    bytes: vec![1],
+                    bytes: vec![1].into(),
                 },
             )
             .expect("stage");
@@ -84,12 +84,14 @@ fn inline_children_are_atomic_and_a_retry_checks_the_bytes() {
     let chunk = XmipStreamChunk {
         stream,
         index: 0,
-        bytes: vec![1, 2],
+        bytes: vec![1, 2].into(),
     };
     let mut child = publication(1..2);
     child.message.facts.stream = Some(222);
     let mut changed = chunk.clone();
-    changed.bytes.push(3);
+    let mut longer = Vec::from(changed.bytes.clone());
+    longer.push(3);
+    changed.bytes = longer.into();
     assert!(
         storage
             .publish_inline(
@@ -129,7 +131,7 @@ fn a_rejected_debatch_leaves_no_child_streams_and_a_retry_cannot_replace_them() 
     let part = XmipStreamChunk {
         stream,
         index: 0,
-        bytes: b"one".to_vec(),
+        bytes: b"one".to_vec().into(),
     };
     let mut children = vec![publication(1..2), publication(2..3)];
     children[0].message.facts.stream = Some(444);

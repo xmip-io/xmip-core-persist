@@ -53,7 +53,7 @@ fn the_writer_sees_a_complete_ordered_batch_once_even_after_a_lost_reply() {
                 XmipStreamChunk {
                     stream: XmipStreamId::new(id),
                     index: 0,
-                    bytes: vec![42],
+                    bytes: vec![42].into(),
                 },
             )
             .expect("stage");

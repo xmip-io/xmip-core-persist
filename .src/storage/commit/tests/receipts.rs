@@ -135,7 +135,7 @@ fn legacy_private_children_reenter_cleanup_only_with_matching_evidence() {
         let chunk = XmipStreamChunk {
             stream,
             index: 0,
-            bytes: vec![7],
+            bytes: vec![7].into(),
         };
         let mut digest = XmipStreamDigest::default();
         digest.update(&chunk.bytes);

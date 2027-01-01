@@ -34,10 +34,9 @@ use codec::CodecError;
 use codec::cursor::Cursor;
 use codec::form::Form;
 use codec::writer::ByteWriter;
-use xcore::{AuditId, XmipStreamId};
+use xcore::{AuditId, SharedBytes, XmipStreamId};
 
 use super::XmipStorage;
-use super::record::XmipStreamChunk;
 use crate::PersistError;
 use ended::unread;
 
@@ -156,7 +155,7 @@ pub struct ChunkReader<'a> {
     from: Chunked,
     length: u64,
     next: u32,
-    held: Vec<u8>,
+    held: SharedBytes,
     at: usize,
     /// How many bytes the chunks taken so far hold.
     read: u64,
@@ -236,7 +235,7 @@ impl<'a> ChunkReader<'a> {
             from,
             length,
             next: 0,
-            held: Vec::new(),
+            held: SharedBytes::default(),
             at: 0,
             read: 0,
             ended: false,
@@ -291,11 +290,11 @@ impl<'a> ChunkReader<'a> {
     /// # Errors
     ///
     /// As a read fails, and of the same kind.
-    pub fn next_chunk(&mut self) -> io::Result<Option<Vec<u8>>> {
+    pub fn next_chunk(&mut self) -> io::Result<Option<SharedBytes>> {
         if self.at < self.held.len() {
-            let rest = self.held.split_off(self.at);
-            (self.held, self.at) = (Vec::new(), 0);
-            return Ok(Some(rest));
+            let rest = self.held[self.at..].to_vec();
+            (self.held, self.at) = (SharedBytes::default(), 0);
+            return Ok(Some(rest.into()));
         }
         if self.ended {
             return Ok(None);
@@ -309,20 +308,22 @@ impl<'a> ChunkReader<'a> {
             digest.update(&chunk);
         }
         self.next += 1;
-        (self.held, self.at) = (Vec::new(), 0);
+        (self.held, self.at) = (SharedBytes::default(), 0);
         Ok(Some(chunk))
     }
 
-    fn chunk(&self) -> Result<Option<Vec<u8>>, PersistError> {
-        let chunk = |chunk: Option<XmipStreamChunk>| chunk.map(|chunk| chunk.bytes);
+    fn chunk(&self) -> Result<Option<SharedBytes>, PersistError> {
         let storage = self.storage.storage();
-        match self.from {
-            Chunked::Ledger(stream) => storage.read_chunk(stream, self.next).map(chunk),
-            Chunked::Audit(audit, stream, _) => {
-                storage.read_kept_audit_chunk(audit, Some(stream), self.next)
+        let (audit, stream) = match self.from {
+            Chunked::Ledger(stream) => {
+                let chunk = storage.read_chunk(stream, self.next)?;
+                return Ok(chunk.map(|chunk| chunk.bytes));
             }
-            Chunked::AuditBody(audit, _) => storage.read_kept_audit_chunk(audit, None, self.next),
-        }
+            Chunked::Audit(audit, stream, _) => (audit, Some(stream)),
+            Chunked::AuditBody(audit, _) => (audit, None),
+        };
+        let chunk = storage.read_kept_audit_chunk(audit, stream, self.next)?;
+        Ok(chunk.map(SharedBytes::from))
     }
 }
 
