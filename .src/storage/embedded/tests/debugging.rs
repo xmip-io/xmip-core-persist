@@ -111,7 +111,7 @@ fn a_breakpoint_that_cannot_be_and_one_too_many_are_refused_and_nothing_written(
             ..at(1)
         },
         Breakpoint {
-            expression: Some("Customer = (".to_string()),
+            expression: Some("message.Customer == (".to_string()),
             ..at(1)
         },
     ];
